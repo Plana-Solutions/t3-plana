@@ -40,13 +40,11 @@ export const selectedProject = Atom.family(
       const view = get(planaSidebarView(environmentId, app.id));
       if (view._tag !== "project") return null;
       const { desk, caseKey: key } = view;
-      const current = get(activeCaseResult(environmentId, app.id, desk, key));
-      const matches = (item: ProjectCase) => item.desk === desk && item.key === key;
-      const displayed = decodeProjectCase(current?.case).find(matches);
+      const displayed = get(activeCaseResult({ environmentId, app: app.id, desk, key }));
       if (displayed) return { ...view, project: displayed };
       const result = get(projectCaseRead(environmentId, app, desk, key));
       const data = AsyncResult.getOrElse(result, () => null);
-      return { ...view, project: decodeProjectCase(data?.structuredContent).find(matches) };
+      return { ...view, project: decodeProjectCase(data?.structuredContent, desk, key) };
     }),
 );
 
@@ -85,9 +83,7 @@ export async function resolveProjectChatLink(
       Effect.orElseSucceed(() => null),
     ),
   );
-  const project = decodeProjectCase(data?.structuredContent).find(
-    (item) => item.desk === desk && item.key === key,
-  );
+  const project = decodeProjectCase(data?.structuredContent, desk, key);
   return projectChatTarget(environmentId, app, project);
 }
 

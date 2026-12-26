@@ -32,8 +32,9 @@ const BUILT_IN_APP = "executor";
 const Apps = Schema.Array(
   Schema.Struct({ id: Schema.String, slug: Schema.String, name: Schema.String }),
 );
-type App = (typeof Apps.Type)[number];
-const AppSource = Schema.Struct({ revision: Schema.Struct({ commit: Schema.String }) });
+const Revision = Schema.Struct({ commit: Schema.NonEmptyString });
+const AppSource = Schema.Struct({ revision: Revision });
+const History = Schema.NonEmptyArray(Revision);
 const CreatedApp = Schema.Struct({ id: Schema.String });
 const Deployed = Schema.Struct({
   app: Schema.Struct({ activeDeployment: Schema.String }),
@@ -302,14 +303,6 @@ export const seedExecutor = Effect.fn("executor-seed.seedExecutor")(function* (
     }),
   ];
 
-  const local = yield* startLocalExecutor(options.dataDir);
-  // Without --host the CLI prefers EXECUTOR_HOST or the signed-in host over the local server.
-  const localApps = <A>(schema: Schema.Codec<A>, args: ReadonlyArray<string>) =>
-    executorJson(schema, ["apps", ...args, "--host", local.url], {
-      EXECUTOR_API_KEY: local.password,
-      EXECUTOR_ACCESS_TOKEN: undefined,
-    });
-
   const listSource = executorJson(Apps, source(["list"]));
   const apps = yield* listSource.pipe(
     Effect.catchIf(
@@ -328,55 +321,55 @@ export const seedExecutor = Effect.fn("executor-seed.seedExecutor")(function* (
     options.slugs.length > 0 ? options.slugs.includes(app.slug) : app.slug !== BUILT_IN_APP,
   );
 
+  const local = yield* startLocalExecutor(options.dataDir);
+  // Without --host the CLI prefers EXECUTOR_HOST or the signed-in host over the local server.
+  const localApps = <A>(schema: Schema.Codec<A>, args: ReadonlyArray<string>) =>
+    executorJson(schema, ["apps", ...args, "--host", local.url], {
+      EXECUTOR_API_KEY: local.password,
+      EXECUTOR_ACCESS_TOKEN: undefined,
+    });
+
   const stateFile = path.join(options.dataDir, "seed-state.json");
-  const saved = Option.getOrElse(yield* readJsonFile(SeedState, stateFile), (): SeedState => ({}));
+  let state: SeedState = Option.getOrElse(yield* readJsonFile(SeedState, stateFile), () => ({}));
   const work = yield* fs.makeTempDirectoryScoped({ prefix: "executor-seed-" });
   // A run stopped between `create` and saving state leaves an app this run must adopt.
   const localAppList = yield* localApps(Apps, ["list"]);
   const localBySlug = new Map(localAppList.map((app) => [app.slug, app.id]));
   const localIds = new Set(localAppList.map((app) => app.id));
 
-  const copy = Effect.fn("executor-seed.copy")(function* (state: SeedState, app: App) {
+  for (const app of selected) {
+    const saved = state[app.id];
+    const seeded = saved && localIds.has(saved.local) ? saved : undefined;
+    // Executor history starts at the working branch head. A deployment can lag behind it.
+    if (seeded) {
+      const [head] = yield* executorJson(History, source(["history", "--app", app.id]));
+      if (head.commit === seeded.commit) {
+        yield* Console.error(`${app.slug}: up to date (${head.commit})`);
+        continue;
+      }
+    }
+
     const out = path.join(work, app.id);
     const { commit } = (yield* executorJson(
       AppSource,
       source(["source", "--app", app.id, "--out", out]),
     )).revision;
-    const savedApp = state[app.id];
-    const seeded = savedApp && localIds.has(savedApp.local) ? savedApp : undefined;
-    if (seeded?.commit === commit) {
-      yield* Console.error(`${app.slug}: up to date (${commit})`);
-      return state;
-    }
-
     yield* Console.error(`${app.slug}: deploying ${commit}`);
     const existing = seeded?.local ?? localBySlug.get(app.slug);
     const localId =
       existing ?? (yield* localApps(CreatedApp, ["create", "--name", app.name, "--files", out])).id;
-    if (existing === undefined) {
-      const head = (yield* localApps(AppSource, ["source", "--app", localId])).revision.commit;
-      yield* localApps(Deployed, ["deploy", "--app", localId, "--commit", head]);
-    } else {
-      yield* localApps(Deployed, [
-        "deploy",
-        "--app",
-        localId,
-        "--files",
-        out,
-        "--message",
-        `Seed from ${options.sourceHost} ${commit}`,
-      ]);
-    }
+    const target =
+      existing === undefined
+        ? ["--commit", (yield* localApps(History, ["history", "--app", localId]))[0].commit]
+        : ["--files", out, "--message", `Seed from ${options.sourceHost} ${commit}`];
+    yield* localApps(Deployed, ["deploy", "--app", localId, ...target]);
     const retained = Object.fromEntries(
       Object.entries(state).filter(([, entry]) => entry.local !== localId),
     );
-    const next = { ...retained, [app.id]: { local: localId, commit } };
-    yield* writePrivateFile(stateFile, yield* encodeSeedState(next));
+    state = { ...retained, [app.id]: { local: localId, commit } };
+    yield* writePrivateFile(stateFile, yield* encodeSeedState(state));
     yield* Console.error(`${app.slug}: deployed ${commit} as ${localId}`);
-    return next;
-  });
-
-  yield* Effect.reduce(selected, () => saved, copy);
+  }
 
   return { url: local.url, password: local.password, mcpUrl: `${local.url}/mcp` };
 }, Effect.scoped);

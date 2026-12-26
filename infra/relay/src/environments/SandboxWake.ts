@@ -7,7 +7,6 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
@@ -245,11 +244,17 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
         schedule: Schedule.spaced(SERVER_PROBE_INTERVAL),
         until: (p) => p !== "not_ready",
       }),
-      Effect.timeoutOption(timeout),
-      Effect.map(Option.getOrElse((): SandboxServerProbe => "not_ready")),
+      Effect.timeoutOrElse({
+        duration: timeout,
+        orElse: () => Effect.succeed("not_ready" as const),
+      }),
     );
     if (probe === "ready") {
       if (clearRestart) yield* operations.restartAttemptedAt.set(undefined);
+      readyCache = {
+        httpBaseUrl: target.httpBaseUrl,
+        untilMillis: (yield* Clock.currentTimeMillis) + Duration.toMillis(READY_KEPT),
+      };
       return READY;
     }
     if (probe === "mismatch") {
@@ -309,39 +314,33 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
     return (yield* probeServer(target, true)) ?? failed("timed_out");
   });
 
-  const launchSingleFlight = <A>(
+  // The Durable Object owns the work even if every HTTP caller times out.
+  const share = <A>(
     slot: Slot<A>,
     fallback: A,
     crashMessage: string,
-    run: Effect.Effect<A, never, R>,
+    run: () => Effect.Effect<A, never, R>,
   ) =>
-    Effect.uninterruptible(
+    Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
+        if (slot.current) return yield* restore(Deferred.await(slot.current));
         const started = Deferred.makeUnsafe<A>();
         slot.current = started;
         const release = Effect.sync(() => {
           if (slot.current === started) slot.current = undefined;
         });
-        yield* Effect.suspend(() =>
-          operations.background(
-            run.pipe(
-              Effect.catchCause((cause) =>
-                Effect.logError(crashMessage, { cause }).pipe(Effect.as(fallback)),
-              ),
-              Effect.tap(() => release),
-              Effect.flatMap((result) => Deferred.succeed(started, result)),
-              Effect.ensuring(release),
-              Effect.asVoid,
-            ),
+        const work = Effect.suspend(run).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logError(crashMessage, { cause }).pipe(Effect.as(fallback)),
           ),
-        ).pipe(
-          Effect.onExit((exit) =>
-            exit._tag === "Failure"
-              ? release.pipe(Effect.andThen(Deferred.succeed(started, fallback)))
-              : Effect.void,
-          ),
+          Effect.ensuring(release),
+          Deferred.into(started),
+          Effect.asVoid,
         );
-        return started;
+        yield* Effect.suspend(() => operations.background(work)).pipe(
+          Effect.onError(() => release.pipe(Effect.andThen(Deferred.succeed(started, fallback)))),
+        );
+        return yield* restore(Deferred.await(started));
       }),
     );
 
@@ -358,60 +357,31 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
     ) {
       return READY;
     }
-    const wakeResult =
-      inflight.current ??
-      (yield* launchSingleFlight(
-        inflight,
-        failed("wake_failed"),
-        "Sandbox wake crashed",
-        wake(target).pipe(
-          Effect.tap((readiness) =>
-            readiness.status === "ready"
-              ? Clock.currentTimeMillis.pipe(
-                  Effect.map((now) => {
-                    readyCache = {
-                      httpBaseUrl: target.httpBaseUrl,
-                      untilMillis: now + Duration.toMillis(READY_KEPT),
-                    };
-                  }),
-                )
-              : Effect.void,
-          ),
-        ),
-      ));
-    return yield* Deferred.await(wakeResult);
+    return yield* share(inflight, failed("wake_failed"), "Sandbox wake crashed", () =>
+      wake(target),
+    );
   });
 
   return {
     awaitReady: (target: SandboxWakeTarget, wait: Duration.Duration) =>
       waitForServer(target).pipe(
-        Effect.timeoutOption(wait),
-        Effect.map(Option.getOrElse(() => STARTING)),
+        Effect.timeoutOrElse({ duration: wait, orElse: () => Effect.succeed(STARTING) }),
       ),
-    ensureUnlinked: Effect.fnUntraced(function* (userId: string, orgId: string, linkGrant: string) {
-      const ensureResult =
-        inflightUnlinked.current ??
-        (yield* Effect.sync(() => {
+    ensureUnlinked: (userId: string, orgId: string, linkGrant: string) =>
+      share<SandboxUnlinkedEnsureResult>(
+        inflightUnlinked,
+        { status: "failed", reason: "ensure_failed" },
+        "Unlinked sandbox ensure crashed",
+        () => {
           readyCache = undefined;
-        }).pipe(
-          Effect.andThen(
-            launchSingleFlight<SandboxUnlinkedEnsureResult>(
-              inflightUnlinked,
-              { status: "failed", reason: "ensure_failed" },
-              "Unlinked sandbox ensure crashed",
-              operations.ensureUnlinked(userId, orgId, linkGrant).pipe(
-                Effect.catch((error) =>
-                  Effect.succeed<SandboxUnlinkedEnsureResult>({
-                    status: "failed",
-                    reason: error.reason,
-                  }),
-                ),
-              ),
-            ),
-          ),
-        ));
-      return yield* Deferred.await(ensureResult);
-    }),
+          return operations.ensureUnlinked(userId, orgId, linkGrant).pipe(
+            Effect.match({
+              onFailure: ({ reason }) => ({ status: "failed" as const, reason }),
+              onSuccess: (result) => result,
+            }),
+          );
+        },
+      ),
     clear: Effect.fnUntraced(function* () {
       readyCache = undefined;
       yield* operations.restartAttemptedAt.set(undefined);
@@ -423,13 +393,9 @@ export const serverAnswers = (target: SandboxWakeTarget) =>
   makeEnvironmentHttpApiClient(target.httpBaseUrl).pipe(
     Effect.flatMap((client) => client.metadata.descriptor()),
     Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-    Effect.timeoutOption(SERVER_PROBE_TIMEOUT),
-    Effect.map(
-      Option.match({
-        onNone: (): SandboxServerProbe => "not_ready",
-        onSome: (d): SandboxServerProbe =>
-          d.environmentId === target.environmentId ? "ready" : "mismatch",
-      }),
+    Effect.timeout(SERVER_PROBE_TIMEOUT),
+    Effect.map((d): SandboxServerProbe =>
+      d.environmentId === target.environmentId ? "ready" : "mismatch",
     ),
     Effect.orElseSucceed((): SandboxServerProbe => "not_ready"),
   );

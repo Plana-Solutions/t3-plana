@@ -50,7 +50,6 @@ const PropertyRef = Schema.Struct({
   title: Schema.String,
   modelContext: Schema.optionalKey(McpAppContextObject),
 });
-export type PropertySelection = typeof PropertyRef.Type;
 
 const ProjectCase = Schema.Struct({
   ...ExecutorCase.fields,
@@ -66,7 +65,7 @@ const Property = Schema.Struct({
   ...PropertyRef.fields,
   subtitle: Text,
 });
-const decodeItemsPage = Schema.decodeUnknownOption(ExecutorItemsPage);
+export type PropertySelection = typeof Property.Type;
 
 const ListPage = Schema.Struct({
   ...ExecutorItemsPage.fields,
@@ -78,16 +77,21 @@ export const decodeListPage = (raw: unknown) => Option.getOrUndefined(decodeList
 const decodeItems = <A>(item: Schema.Codec<A, unknown>) => {
   const decodeItem = Schema.decodeUnknownOption(item);
   return (structured: unknown): ReadonlyArray<A> =>
-    Option.match(decodeItemsPage(structured), {
-      onNone: () => [],
-      onSome: (page) => page.items.flatMap((raw) => Option.toArray(decodeItem(raw))),
-    });
+    decodeListPage(structured)?.items.flatMap((raw) => Option.toArray(decodeItem(raw))) ?? [];
 };
 
 export const decodeProjectCases = decodeItems(ProjectCase);
 const decodeOneCase = Schema.decodeUnknownOption(ProjectCase);
-export const decodeProjectCase = (structured: unknown): ReadonlyArray<ProjectCase> =>
-  Option.toArray(decodeOneCase(structured));
+export function decodeProjectCase(structured: unknown, desk: string, key: string) {
+  const item = Option.getOrUndefined(decodeOneCase(structured));
+  return item?.desk === desk && item.key === key ? item : undefined;
+}
+
+export function projectFromPage(data: unknown, { desk, key }: { desk: string; key: string }) {
+  return data && typeof data === "object" && "case" in data
+    ? decodeProjectCase(data.case, desk, key)
+    : undefined;
+}
 export const decodeProperties = decodeItems(Property);
 
 export interface ProjectFileTarget {

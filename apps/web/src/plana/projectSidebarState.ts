@@ -25,6 +25,7 @@ import { globalEnvironmentIdAtom, serverEnvironment } from "../state/server";
 import {
   decodeListPage,
   decodeProjectFileAccess,
+  projectFromPage,
   findPropertyApp,
   ROOT_VIEW,
   type PlanaSidebarView,
@@ -50,14 +51,8 @@ export const projectPageFile = Atom.make<
 // A visible case refreshes in place. Keep its header until the replacement arrives.
 export const visibleCaseCall = Atom.make<McpAppToolCall | null>(null).pipe(Atom.keepAlive);
 
-export const activeCaseResult = (
-  environmentId: EnvironmentId,
-  app: string,
-  desk: string,
-  key: string,
-) => caseResults({ environmentId, app, desk, key });
 // The current case frame's own result, so the sidebar header needs no second read.
-const caseResults = Atom.family(
+export const activeCaseResult = Atom.family(
   ({
     environmentId,
     app,
@@ -69,7 +64,7 @@ const caseResults = Atom.family(
     readonly desk: string;
     readonly key: string;
   }) =>
-    Atom.make((get): { readonly case: unknown } | null => {
+    Atom.make((get) => {
       const frame = get(mcpAppPages.framePool).find((entry) => {
         const args = entry.toolCall.arguments;
         return (
@@ -83,9 +78,9 @@ const caseResults = Atom.family(
         );
       });
       const result = frame?.toolCall.result;
-      if (!result || result.isError) return null;
-      const data = result.structuredContent;
-      return { case: data && typeof data === "object" && "case" in data ? data.case : null };
+      return result?.isError
+        ? undefined
+        : projectFromPage(result?.structuredContent, { desk, key });
     }).pipe(Atom.withLabel(`plana:case-result:${app}:${desk}:${key}`)),
 );
 

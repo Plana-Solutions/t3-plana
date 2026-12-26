@@ -10,7 +10,7 @@ import {
 import { deepEqual, Link, useMatchRoute, useSearch } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { AppWindowIcon, PlusIcon, SlidersHorizontalIcon } from "lucide-react";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type ComponentProps, type ReactNode } from "react";
 
 import { ManagedControl } from "../components/ManagedPolicy";
 import { SidebarSection } from "../components/sidebar/SidebarSection";
@@ -289,6 +289,30 @@ export function prefetchAppPage(
   if (readOnly) mcpAppPages.prefetchPage(appAtomRegistry, input);
 }
 
+export function AppPageButton({
+  target,
+  label,
+  detail,
+  icon,
+  size = "sm",
+}: {
+  readonly target: ComponentProps<typeof SidebarMenuButton>;
+  readonly label: string;
+  readonly detail?: string | undefined;
+  readonly icon?: ReactNode;
+  readonly size?: "sm" | "default";
+}) {
+  return (
+    <SidebarMenuButton size={size} {...target}>
+      {icon}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {detail === undefined ? null : (
+        <span className="max-w-[45%] truncate text-muted-foreground text-xs">{detail}</span>
+      )}
+    </SidebarMenuButton>
+  );
+}
+
 export function AppPagesMenu({
   environmentId,
   apps,
@@ -330,19 +354,18 @@ export function AppPagesMenu({
             );
             return (
               <SidebarMenuItem key={`${row.pageTool}:${row.id}`}>
-                <SidebarMenuButton size="sm" {...target}>
-                  {row.action === "create" ? (
-                    <PlusIcon className="size-4" />
-                  ) : flat ? (
-                    <AppWindowIcon className="size-4" />
-                  ) : null}
-                  <span className="max-w-full shrink-0 truncate">{row.title}</span>
-                  {row.subtitle === undefined ? null : (
-                    <span className="min-w-0 flex-1 truncate text-right text-muted-foreground text-xs">
-                      {row.subtitle}
-                    </span>
-                  )}
-                </SidebarMenuButton>
+                <AppPageButton
+                  target={target}
+                  icon={
+                    row.action === "create" ? (
+                      <PlusIcon className="size-4" />
+                    ) : flat ? (
+                      <AppWindowIcon className="size-4" />
+                    ) : null
+                  }
+                  label={row.title}
+                  detail={row.subtitle}
+                />
               </SidebarMenuItem>
             );
           });
@@ -376,12 +399,12 @@ export function AppPagesMenu({
               const target = link(page.pageTool, onNavigate, flat ? {} : undefined, page.readOnly);
               return (
                 <SidebarMenuItem key={page.pageTool}>
-                  <SidebarMenuButton size={flat ? "sm" : "default"} {...target}>
-                    <AppWindowIcon className="size-4" />
-                    <span className={flat ? "min-w-0 flex-1 truncate" : "flex-1 truncate"}>
-                      {formatAppPageTitle(page.title, page.pageTool)}
-                    </span>
-                  </SidebarMenuButton>
+                  <AppPageButton
+                    target={target}
+                    size={flat ? "sm" : "default"}
+                    icon={<AppWindowIcon className="size-4" />}
+                    label={formatAppPageTitle(page.title, page.pageTool)}
+                  />
                 </SidebarMenuItem>
               );
             })}

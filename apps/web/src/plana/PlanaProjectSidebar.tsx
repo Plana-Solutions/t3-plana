@@ -13,7 +13,6 @@ import {
   AuthOrchestrationOperateScope,
   PLANA_SHARED_CHATS,
   PlanaSharedChat,
-  executorDeskScope,
   parseExecutorDeskScope,
   threadIssueKeysEqual,
   type EnvironmentId,
@@ -66,6 +65,7 @@ import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { type NewThreadHandler, useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { Skeleton } from "../components/ui/skeleton";
 import {
+  AppPageButton,
   AppPagesMenu,
   appPageLinkProps,
   prefetchAppPage,
@@ -225,23 +225,20 @@ export function usePlanaChat(
   if (!catalog || !thread || catalog.environmentId !== thread.environmentId)
     return draft ? { title: draft.title, sendBlock: gt`Unavailable` } : null;
   if (!project) return { title: null };
-  const matchesProject = (item: ProjectCase) =>
-    item.key === project.key &&
-    app != null &&
-    executorDeskScope(app.id, item.desk) === project.scope;
-  const fetched = app
-    ? decodeProjectCase(projects.data?.structuredContent).find(matchesProject)
-    : undefined;
+  const fetched =
+    scope && app?.id === scope.app
+      ? decodeProjectCase(projects.data?.structuredContent, scope.desk, project.key)
+      : undefined;
   const loading = app ? projects.isPending : catalog.loading;
   // Use the cached open-project list for presentation only; keep draft sending blocked until
   // the authoritative `page.cases.get` response confirms the project has not been deleted.
   const fallback =
-    !background && !fetched && loading && app
+    !background && !fetched && loading && scope && app?.id === scope.app
       ? decodeProjectCases(
           readCachedSidebarTool(
             sidebarCacheKey(catalog.environmentId, `${app.id}.page.cases.list`, OPEN_PROJECTS),
           ),
-        ).find(matchesProject)
+        ).find((item) => item.desk === scope.desk && item.key === project.key)
       : undefined;
   const current = fetched ?? fallback;
   const sendBlock = loading ? gt`Loading…` : fetched && !fetched.deletedAt ? null : gt`Unavailable`;
@@ -263,73 +260,37 @@ function EmptyRow(props: { readonly children: ReactNode }) {
   return <p className="px-2 py-1 text-muted-foreground text-xs">{props.children}</p>;
 }
 
-function useRowMenu() {
-  const [open, onOpenChange] = useState(false);
-  return {
-    menu: { open, onOpenChange },
-    onContextMenu(event: React.MouseEvent) {
-      // React bubbles events from portaled dialogs opened by the row.
-      if (!event.currentTarget.contains(event.target as Node)) return;
-      if (!event.currentTarget.querySelector('button[aria-haspopup="menu"]:enabled')) return;
-      event.preventDefault();
-      onOpenChange(true);
-    },
-  };
-}
-
-function RowMenu({
-  menu,
+function RowWithMenu({
   label,
+  menu,
   children,
 }: {
-  readonly menu: ReturnType<typeof useRowMenu>["menu"];
   readonly label: string;
+  readonly menu: ReactNode;
   readonly children: ReactNode;
 }) {
-  return (
-    <div className="shrink-0 pointer-fine:opacity-0 group-hover/menu-item:opacity-100 group-focus-within/menu-item:opacity-100 has-[[data-popup-open]]:opacity-100">
-      <Menu open={menu.open} onOpenChange={menu.onOpenChange}>
-        <MenuTrigger render={<Button size="icon-xs" variant="ghost" />} aria-label={label}>
-          <EllipsisIcon className="size-4" />
-        </MenuTrigger>
-        <MenuPopup align="end">{children}</MenuPopup>
-      </Menu>
-    </div>
-  );
-}
-
-function PageRow(props: {
-  readonly environmentId: EnvironmentId;
-  readonly pageTool: string;
-  readonly args?: Readonly<Record<string, unknown>>;
-  readonly readOnly?: boolean;
-  readonly icon: ReactNode;
-  readonly label: string;
-  readonly action?: ReactNode;
-  readonly onContextMenu?: React.MouseEventHandler | undefined;
-  readonly detail?: string | undefined;
-  readonly onClick?: () => void;
-}) {
-  const link = useAppPageLink(props.environmentId);
-  const target = link(
-    props.pageTool,
-    props.onClick,
-    props.args === undefined ? {} : { args: props.args },
-    props.readOnly,
-  );
+  const [open, onOpenChange] = useState(false);
   return (
     <SidebarMenuItem
-      onContextMenu={props.onContextMenu}
-      className={props.action ? "flex items-center" : undefined}
+      className="flex items-center"
+      onContextMenu={(event) => {
+        // React bubbles events from portaled dialogs opened by the row.
+        if (!menu || !event.currentTarget.contains(event.target as Node)) return;
+        event.preventDefault();
+        onOpenChange(true);
+      }}
     >
-      <SidebarMenuButton size="sm" {...target}>
-        {props.icon}
-        <span className="min-w-0 flex-1 truncate">{props.label}</span>
-        {props.detail === undefined ? null : (
-          <span className="max-w-[45%] truncate text-muted-foreground text-xs">{props.detail}</span>
-        )}
-      </SidebarMenuButton>
-      {props.action}
+      {children}
+      {menu && (
+        <div className="shrink-0 pointer-fine:opacity-0 group-hover/menu-item:opacity-100 group-focus-within/menu-item:opacity-100 has-[[data-popup-open]]:opacity-100">
+          <Menu open={open} onOpenChange={onOpenChange}>
+            <MenuTrigger render={<Button size="icon-xs" variant="ghost" />} aria-label={label}>
+              <EllipsisIcon className="size-4" />
+            </MenuTrigger>
+            <MenuPopup align="end">{menu}</MenuPopup>
+          </Menu>
+        </div>
+      )}
     </SidebarMenuItem>
   );
 }
@@ -385,7 +346,6 @@ function ChatRow(props: {
   readonly onNavigate: () => void;
 }) {
   const { chat, actions } = props;
-  const row = useRowMenu();
   const gt = useGT();
   const [editing, setEditing] = useState<{ original: string; title: string } | null>(null);
   if (editing !== null && actions) {
@@ -408,7 +368,22 @@ function ChatRow(props: {
     );
   }
   return (
-    <SidebarMenuItem className="flex items-center" onContextMenu={row.onContextMenu}>
+    <RowWithMenu
+      label={gt`Thread actions for ${{ title: chat.title }}`}
+      menu={
+        actions && (
+          <>
+            <MenuItem
+              onClick={() => setEditing({ original: chat.title, title: chat.title })}
+            >{gt`Rename`}</MenuItem>
+            <MenuSeparator />
+            <MenuItem variant="destructive" onClick={() => void actions.remove(chat)}>{gt({
+              context: "verb, delete the thread",
+            })`Delete`}</MenuItem>
+          </>
+        )
+      }
+    >
       <SidebarMenuButton
         size="sm"
         render={
@@ -425,18 +400,7 @@ function ChatRow(props: {
         <MessageSquareIcon className="size-4" />
         <span className="min-w-0 flex-1 truncate">{chat.title}</span>
       </SidebarMenuButton>
-      {actions && (
-        <RowMenu menu={row.menu} label={gt`Thread actions for ${{ title: chat.title }}`}>
-          <MenuItem
-            onClick={() => setEditing({ original: chat.title, title: chat.title })}
-          >{gt`Rename`}</MenuItem>
-          <MenuSeparator />
-          <MenuItem variant="destructive" onClick={() => void actions.remove(chat)}>{gt({
-            context: "verb, delete the thread",
-          })`Delete`}</MenuItem>
-        </RowMenu>
-      )}
-    </SidebarMenuItem>
+    </RowWithMenu>
   );
 }
 
@@ -472,6 +436,7 @@ function ProjectApps(props: {
   readonly onNavigate: () => void;
 }) {
   const { target } = props;
+  const link = useAppPageLink(target.environmentId);
   const pages = target.shown.flatMap((app) =>
     app.pages.filter((page) => page.pageTool === app.projectTool),
   );
@@ -481,16 +446,13 @@ function ProjectApps(props: {
     <SidebarSection section="project-apps" title={<T>Apps</T>}>
       <SidebarMenu>
         {pages.map((page) => (
-          <PageRow
-            key={page.pageTool}
-            environmentId={target.environmentId}
-            pageTool={page.pageTool}
-            args={{ project }}
-            readOnly={page.readOnly === true}
-            icon={<AppWindowIcon className="size-4" />}
-            label={formatAppPageTitle(page.title, page.pageTool)}
-            onClick={props.onNavigate}
-          />
+          <SidebarMenuItem key={page.pageTool}>
+            <AppPageButton
+              target={link(page.pageTool, props.onNavigate, { args: { project } }, page.readOnly)}
+              icon={<AppWindowIcon className="size-4" />}
+              label={formatAppPageTitle(page.title, page.pageTool)}
+            />
+          </SidebarMenuItem>
         ))}
       </SidebarMenu>
     </SidebarSection>
@@ -717,65 +679,6 @@ function propertyReference(
   );
 }
 
-function PropertyRow({
-  target,
-  property,
-  onNavigate,
-}: {
-  target: PlanaSidebarTarget;
-  property: PropertySelection & { readonly subtitle?: string | null | undefined };
-  onNavigate: () => void;
-}) {
-  const gt = useGT();
-  const route = useThreadRouteTarget();
-  const { environmentId, app } = target;
-  const ref = propertyReference(target, property);
-  const draft = useComposerDraftStore((state) => {
-    if (route?.kind === "server" && route.threadRef.environmentId === environmentId)
-      return route.threadRef;
-    if (
-      route?.kind === "draft" &&
-      state.getDraftSession(route.draftId)?.environmentId === environmentId
-    )
-      return route.draftId;
-    return null;
-  });
-  const attached = useComposerDraftStore(
-    (state) =>
-      draft !== null &&
-      state.getComposerDraft(draft)?.environmentContexts.some((r) => r.contextId === ref.contextId),
-  );
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const row = useRowMenu();
-  return (
-    <PageRow
-      environmentId={environmentId}
-      pageTool={app.showPropertyTool}
-      args={ref.arguments}
-      readOnly={isReadOnlyPageTool(target.apps, app.showPropertyTool)}
-      icon={<Building2Icon className="size-4" />}
-      label={property.title}
-      detail={property.subtitle ?? undefined}
-      onClick={onNavigate}
-      onContextMenu={row.onContextMenu}
-      action={
-        canOperate &&
-        draft !== null && (
-          <RowMenu menu={row.menu} label={gt`Property actions` + " · " + property.title}>
-            <MenuItem
-              disabled={!!attached}
-              onClick={() => {
-                useComposerDraftStore.getState().addEnvironmentContexts(draft, [ref]);
-                onNavigate();
-              }}
-            >{gt`Add to chat`}</MenuItem>
-          </RowMenu>
-        )
-      }
-    />
-  );
-}
-
 const sharedChats = Atom.family((user: string) =>
   Atom.make(
     HttpClient.get(new URL(PLANA_SHARED_CHATS, window.location.origin)).pipe(
@@ -886,6 +789,63 @@ function LoadingRows() {
   );
 }
 
+function PropertyLinks({
+  target,
+  onNavigate,
+  properties,
+}: Pick<ProjectSidebarProps, "target" | "onNavigate"> & {
+  properties: ReadonlyArray<PropertySelection>;
+}) {
+  const { environmentId, app } = target;
+  const gt = useGT();
+  const route = useThreadRouteTarget();
+  const link = useAppPageLink(environmentId);
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const draft = useComposerDraftStore((state) => {
+    if (!canOperate) return null;
+    if (route?.kind === "server" && route.threadRef.environmentId === environmentId)
+      return route.threadRef;
+    if (
+      route?.kind === "draft" &&
+      state.getDraftSession(route.draftId)?.environmentId === environmentId
+    )
+      return route.draftId;
+    return null;
+  });
+  const contexts = useComposerDraftStore(
+    (state) => draft && state.getComposerDraft(draft)?.environmentContexts,
+  );
+  const attached = new Set(contexts?.map((record) => record.contextId));
+  const readOnly = isReadOnlyPageTool(target.apps, app.showPropertyTool);
+  return properties.map((property) => {
+    const ref = propertyReference(target, property);
+    return (
+      <RowWithMenu
+        key={property.id}
+        label={gt`Property actions` + " · " + property.title}
+        menu={
+          draft && (
+            <MenuItem
+              disabled={attached.has(ref.contextId)}
+              onClick={() => {
+                useComposerDraftStore.getState().addEnvironmentContexts(draft, [ref]);
+                onNavigate();
+              }}
+            >{gt`Add to chat`}</MenuItem>
+          )
+        }
+      >
+        <AppPageButton
+          target={link(app.showPropertyTool, onNavigate, { args: ref.arguments }, readOnly)}
+          icon={<Building2Icon className="size-4" />}
+          label={property.title}
+          detail={property.subtitle ?? undefined}
+        />
+      </RowWithMenu>
+    );
+  });
+}
+
 function PropertyRows({ target, onNavigate }: Pick<ProjectSidebarProps, "target" | "onNavigate">) {
   const properties = useAppItems(
     target,
@@ -897,14 +857,7 @@ function PropertyRows({ target, onNavigate }: Pick<ProjectSidebarProps, "target"
     <>
       {properties.loading && properties.items.length === 0 ? <LoadingRows /> : null}
       <SidebarMenu>
-        {properties.items.map((property) => (
-          <PropertyRow
-            key={property.id}
-            target={target}
-            property={property}
-            onNavigate={onNavigate}
-          />
-        ))}
+        <PropertyLinks target={target} onNavigate={onNavigate} properties={properties.items} />
         {properties.more && <ActionRow {...properties.more} />}
         {properties.items.length === 0 && !properties.loading ? (
           <EmptyRow>
@@ -922,6 +875,7 @@ function RootView(props: ProjectSidebarProps) {
   const gt = useGT();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openProject = useOpenProject(target, canOperate, props.onNavigate);
+  const link = useAppPageLink(environmentId);
   const createAction = (action: "newProject" | "newProperty", label: string) =>
     canOperate && app.overviewTool ? (
       <Button
@@ -953,14 +907,18 @@ function RootView(props: ProjectSidebarProps) {
       >
         <SidebarMenu>
           {app.overviewTool ? (
-            <PageRow
-              environmentId={environmentId}
-              pageTool={app.overviewTool}
-              readOnly={isReadOnlyPageTool(target.apps, app.overviewTool)}
-              icon={<AppWindowIcon className="size-4" />}
-              label={gt`All projects`}
-              onClick={props.onNavigate}
-            />
+            <SidebarMenuItem>
+              <AppPageButton
+                target={link(
+                  app.overviewTool,
+                  props.onNavigate,
+                  {},
+                  isReadOnlyPageTool(target.apps, app.overviewTool),
+                )}
+                icon={<AppWindowIcon className="size-4" />}
+                label={gt`All projects`}
+              />
+            </SidebarMenuItem>
           ) : null}
           <ProjectRows target={target} onOpen={openProject} />
         </SidebarMenu>
@@ -1130,21 +1088,18 @@ function ProjectView(
       </SidebarSection>
       <SidebarSection section="project-properties" title={<T>Properties</T>}>
         <SidebarMenu>
-          {properties.map((property) => (
-            <PropertyRow
-              key={property.id}
-              target={target}
-              property={property}
-              onNavigate={() => {
-                if (project)
-                  appAtomRegistry.set(
-                    planaSidebarView(environmentId, app.id),
-                    openProjectView(project),
-                  );
-                props.onNavigate();
-              }}
-            />
-          ))}
+          <PropertyLinks
+            target={target}
+            properties={properties}
+            onNavigate={() => {
+              if (project)
+                appAtomRegistry.set(
+                  planaSidebarView(environmentId, app.id),
+                  openProjectView(project),
+                );
+              props.onNavigate();
+            }}
+          />
           {project && properties.length === 0 ? (
             <EmptyRow>
               <T>No linked properties.</T>

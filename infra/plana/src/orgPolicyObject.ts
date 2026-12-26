@@ -1,9 +1,6 @@
+import { encodePolicyJson, decodeStoredPolicyJson } from "@t3tools/shared/managedPolicyDocument";
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import {
-  ManagedPolicyDocument,
-  type AuditLogEntry,
-  type StoredOrgPolicy,
-} from "@t3tools/contracts";
+import { type AuditLogEntry, type StoredOrgPolicy } from "@t3tools/contracts";
 import * as Alchemy from "alchemy";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -26,10 +23,6 @@ type Call<A> = Effect.Effect<A, never, Alchemy.RuntimeContext>;
 const RuntimeJson = Schema.fromJsonString(Runtime);
 const encodeRuntime = Schema.encodeEffect(RuntimeJson);
 const decodeRuntime = Schema.decodeUnknownEffect(RuntimeJson);
-
-const PolicyJson = Schema.fromJsonString(ManagedPolicyDocument);
-const encodePolicyJson = Schema.encodeEffect(PolicyJson);
-const decodePolicyJson = Schema.decodeUnknownEffect(PolicyJson);
 
 /** Per-organization SQLite Durable Object. Address it only through `euOrgObjects`. */
 export class OrgPolicyObject extends Cloudflare.DurableObject<
@@ -151,7 +144,7 @@ export const makeOrgPolicyHandler = Effect.fn("OrgPolicyObject.makeHandler")(fun
       );
       if (!row) return null;
       const { documentJson, ...rest } = row;
-      return { ...rest, document: yield* decodePolicyJson(documentJson) };
+      return { ...rest, document: yield* decodeStoredPolicyJson(documentJson) };
     }, Effect.orDie),
 
     writePolicyAndAudit: Effect.fn("OrgPolicyObject.writePolicyAndAudit")(function* (

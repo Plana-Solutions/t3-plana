@@ -4,7 +4,6 @@ import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Deferred from "effect/Deferred";
 import * as Queue from "effect/Queue";
 import * as Layer from "effect/Layer";
@@ -262,12 +261,12 @@ describe("McpAppEvents", () => {
         ).pipe(Scope.provide(serviceScope));
 
         // No connected clients yet -> no subscribe call.
-        yield* events.syncSubscription;
+        yield* TestClock.adjust(0);
         assert.equal(rpcCalls.length, 0);
 
         // Connect a client -> triggers events/subscribe.
         yield* SubscriptionRef.set(activeSubscribers, 1);
-        yield* events.syncSubscription;
+        yield* TestClock.adjust(0);
         assert.equal(rpcCalls.length, 1);
         assert.equal(rpcCalls[0]?.method, "events/subscribe");
         assert.equal(rpcCalls[0]?.params.name, "executor.app_event");
@@ -330,16 +329,17 @@ describe("McpAppEvents", () => {
 
     it.effect("turns the server's tools/list_changed into one catalog change per burst", () =>
       Effect.gen(function* () {
-        const { activeSubscribers, changes, events, listens } = yield* setup(() =>
+        const { activeSubscribers, changes, listens } = yield* setup(() =>
           sse([ack, toolsChanged, toolsChanged, toolsChanged], true, 2),
         );
         // Nobody is connected, so nothing listens.
-        yield* events.syncSubscription;
+        yield* TestClock.adjust(0);
         assert.equal(listens.length, 0);
 
         yield* SubscriptionRef.set(activeSubscribers, 1);
-        yield* events.syncSubscription;
-        yield* events.syncSubscription;
+        yield* TestClock.adjust(0);
+        yield* SubscriptionRef.set(activeSubscribers, 2);
+        yield* TestClock.adjust(0);
         assert.deepEqual(yield* Queue.takeAll(changes), [{ catalog: true }]);
 
         // One stream, however often sync runs.
@@ -359,11 +359,11 @@ describe("McpAppEvents", () => {
 
     it.effect("reconnects a closed stream, then re-lists for what the gap missed", () =>
       Effect.gen(function* () {
-        const { activeSubscribers, changes, events, listens } = yield* setup((call) =>
+        const { activeSubscribers, changes, listens } = yield* setup((call) =>
           call === 1 ? sse([ack, toolsChanged]) : sse([ack], false),
         );
         yield* SubscriptionRef.set(activeSubscribers, 1);
-        yield* events.syncSubscription;
+        yield* TestClock.adjust(0);
         assert.deepEqual(yield* Queue.take(changes), { catalog: true });
         assert.equal(listens.length, 1);
 
@@ -373,7 +373,7 @@ describe("McpAppEvents", () => {
 
         // The last client leaving ends the stream for good.
         yield* SubscriptionRef.set(activeSubscribers, 0);
-        yield* events.syncSubscription;
+        yield* TestClock.adjust(0);
         yield* TestClock.adjust(Duration.seconds(60));
         assert.equal(listens.length, 2);
       }),
@@ -382,7 +382,7 @@ describe("McpAppEvents", () => {
     it.effect("asks a server that cannot push once, and not again", () =>
       Effect.gen(function* () {
         const requested = Promise.withResolvers<void>();
-        const { activeSubscribers, changes, events, listens } = yield* setup(() => {
+        const { activeSubscribers, changes, listens } = yield* setup(() => {
           requested.resolve();
           return new Response(
             JSON.stringify({
@@ -393,9 +393,9 @@ describe("McpAppEvents", () => {
           );
         });
         yield* SubscriptionRef.set(activeSubscribers, 1);
-        yield* events.syncSubscription;
+        yield* TestClock.adjust(0);
         yield* Effect.promise(() => requested.promise);
-        yield* events.syncSubscription;
+        yield* SubscriptionRef.set(activeSubscribers, 2);
         yield* TestClock.adjust(Duration.minutes(5));
         assert.equal(listens.length, 1);
         assert.equal(yield* Queue.size(changes), 0);
@@ -415,11 +415,12 @@ describe("McpAppEvents", () => {
           error: { code: -32601, message: "Method not found" },
         });
       });
-      const { activeSubscribers, events } = yield* makeEvents(http, "https://env.example.test");
+      const { activeSubscribers } = yield* makeEvents(http, "https://env.example.test");
 
       yield* SubscriptionRef.set(activeSubscribers, 1);
-      yield* events.syncSubscription;
-      yield* events.syncSubscription;
+      yield* TestClock.adjust(0);
+      yield* SubscriptionRef.set(activeSubscribers, 2);
+      yield* TestClock.adjust(0);
       // Only attempted once; marked unsupported for this server fingerprint.
       assert.equal(calls, 1);
     }),
@@ -449,19 +450,11 @@ describe("McpAppEvents", () => {
           "https://env.example.test",
         );
 
-        // First sync hits stalled body -> times out after 15s and releases syncLock cleanly.
         yield* SubscriptionRef.set(activeSubscribers, 1);
-        const stalledFiber = yield* Effect.forkChild(events.syncSubscription);
         yield* TestClock.adjust(Duration.seconds(15));
-        yield* Fiber.join(stalledFiber);
-        assert.isAtLeast(attempt, 1);
-
-        // Ensure an SSE subscribe completes immediately without waiting for EOF and activates the subscription.
-        const attemptsBeforeSse = attempt;
-        if (capturedSecret === "") {
-          yield* events.syncSubscription;
-          assert.equal(attempt, attemptsBeforeSse + 1);
-        }
+        assert.equal(attempt, 1);
+        yield* TestClock.adjust(Duration.seconds(15));
+        assert.equal(attempt, 2);
         assert.isTrue(capturedSecret.startsWith("whsec_"));
 
         const result = yield* deliver(events, capturedSecret, {

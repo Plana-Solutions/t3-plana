@@ -15,6 +15,7 @@ import {
 } from "../provisioning/model.ts";
 import {
   Email,
+  findMembership,
   findOwner,
   inviteMember,
   isActivated,
@@ -184,11 +185,7 @@ const provisionCustomer = async (
     });
     const unavailable =
       candidate &&
-      (isActivated(candidate) ||
-        (await context.adapter.findOne({
-          model: "member",
-          where: [{ field: "userId", value: candidate.user.id }],
-        })));
+      (isActivated(candidate) || (await findMembership(context.adapter, candidate.user.id, null)));
     if (existingMember || unavailable) {
       throw new APIError("CONFLICT", {
         message: "Initial setup requires an empty organization and an unassigned owner",

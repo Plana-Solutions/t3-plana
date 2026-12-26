@@ -7,6 +7,8 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { RuntimeContext } from "alchemy";
 
+import type { Member } from "better-auth/plugins/organization";
+import { findMembership } from "./invite.ts";
 import { PlanaAuth } from "./planaAuth.ts";
 import { primaryRole } from "@t3tools/shared/planaRoles";
 
@@ -59,7 +61,7 @@ export const makePolicyAuth = Effect.fn("PlanaToken.makePolicyAuth")(function* (
       function* (userId: string) {
         const { adapter } = yield* auth.context;
         const members = yield* Effect.promise(() =>
-          adapter.findMany<{ id: string; organizationId: string; createdAt: Date }>({
+          adapter.findMany<Member>({
             model: "member",
             where: [{ field: "userId", value: userId }],
           }),
@@ -77,15 +79,7 @@ export const makePolicyAuth = Effect.fn("PlanaToken.makePolicyAuth")(function* (
     resolveUserOrgRole: Effect.fn("PlanaAuth.resolveUserOrgRole")(
       function* ({ userId, orgId }: { readonly userId: string; readonly orgId: string }) {
         const { adapter } = yield* auth.context;
-        const member = yield* Effect.promise(() =>
-          adapter.findOne<{ role: string }>({
-            model: "member",
-            where: [
-              { field: "userId", value: userId },
-              { field: "organizationId", value: orgId },
-            ],
-          }),
-        );
+        const member = yield* Effect.promise(() => findMembership(adapter, userId, orgId));
         return member?.role ?? null;
       },
       withRuntime,

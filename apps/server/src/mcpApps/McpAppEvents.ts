@@ -16,7 +16,6 @@ import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import {
   HttpClient,
@@ -166,7 +165,6 @@ export class McpAppEvents extends Context.Service<
       readonly webhookTimestamp: string | undefined;
       readonly webhookSignature: string | undefined;
     }) => Effect.Effect<{ readonly status: number; readonly body: unknown }>;
-    readonly syncSubscription: Effect.Effect<void>;
   }
 >()("t3/mcpApps/McpAppEvents") {}
 
@@ -227,12 +225,8 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
   );
 
   // Layer 2 (webhooks) + Layer 3 (SSE tools/list_changed)
-  const syncLock = yield* Semaphore.make(1);
   const unsupportedFingerprints = new Set<string>();
   const unsupportedListeners = new Set<string>();
-  // The sync can clear the timer, so run it on the change stream instead of the timer fiber.
-  const renewals = yield* Queue.dropping<void>(1);
-  const renewHandle = yield* FiberHandle.make<void, never>();
   const listener = yield* FiberHandle.make<void, never>();
   let active: ActiveSubscription | undefined;
   let pendingSecret: string | undefined;
@@ -262,7 +256,6 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
   );
 
   const unsubscribeCurrent = Effect.gen(function* () {
-    yield* FiberHandle.clear(renewHandle);
     const current = active;
     active = pendingSecret = undefined;
     if (!current) return;
@@ -271,15 +264,6 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
       Effect.ignoreCause,
     );
   });
-
-  const scheduleNextSync = (delayMs: number) =>
-    FiberHandle.run(
-      renewHandle,
-      Effect.sleep(Duration.millis(delayMs)).pipe(
-        Effect.andThen(Queue.offer(renewals, undefined)),
-        Effect.asVoid,
-      ),
-    );
 
   const syncWebhook = Effect.fn("McpAppEvents.syncWebhook")(function* (
     server: McpAppPagesResolvedServer,
@@ -291,7 +275,7 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
     const publicBaseUrl = yield* resolvePublicBaseUrl;
     if (!publicBaseUrl?.startsWith("https://")) {
       if (active) yield* unsubscribeCurrent;
-      return yield* scheduleNextSync(RETRY_DELAY_MS);
+      return RETRY_DELAY_MS;
     }
     const webhookUrl = `${publicBaseUrl}${MCP_APP_EVENTS_WEBHOOK_PATH}`;
     const nowMs = yield* Clock.currentTimeMillis;
@@ -301,7 +285,7 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
       active.webhookUrl === webhookUrl &&
       nowMs < active.renewAtMs
     ) {
-      return;
+      return active.renewAtMs - nowMs;
     }
     if (active) yield* unsubscribeCurrent;
 
@@ -327,14 +311,14 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
         unsupportedFingerprints.add(server.fingerprint);
         return;
       }
-      return yield* scheduleNextSync(RETRY_DELAY_MS);
+      return RETRY_DELAY_MS;
     }
     const { result, error } = subscribed.success;
     if (unsupported(200, error)) {
       unsupportedFingerprints.add(server.fingerprint);
       return;
     }
-    if (!Predicate.isObject(result)) return yield* scheduleNextSync(RETRY_DELAY_MS);
+    if (!Predicate.isObject(result)) return RETRY_DELAY_MS;
     // Current Executor identifies the subscription by event, filters and callback URL.
     const unsubscribe =
       typeof result.id === "string" && result.id
@@ -343,7 +327,7 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
           ? { subscriptionId: result.subscriptionId }
           : undefined;
     if (!unsubscribe) {
-      return yield* scheduleNextSync(RETRY_DELAY_MS);
+      return RETRY_DELAY_MS;
     }
     const rawRefresh =
       typeof result.refreshBefore === "string"
@@ -354,7 +338,7 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
         ? Math.max(MIN_RENEW_DELAY_MS, rawRefresh - nowMs - RENEW_LEAD_MS)
         : DEFAULT_RENEW_DELAY_MS;
     active = { server, webhookUrl, secret, unsubscribe, renewAtMs: nowMs + delay };
-    yield* scheduleNextSync(delay);
+    return delay;
   });
 
   const listenLoop = Effect.fn("McpAppEvents.listenLoop")(function* (
@@ -424,36 +408,42 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
     }
   });
 
-  const syncSubscription: Effect.Effect<void> = syncLock.withPermits(1)(
-    Effect.gen(function* () {
-      const server =
-        (yield* pages.activeSubscriberCount) > 0 ? yield* pages.resolveActiveServer : undefined;
-      if (!server || unsupportedListeners.has(server.fingerprint)) {
-        yield* FiberHandle.clear(listener);
-      } else if (
-        listeningTo !== server.fingerprint ||
-        Option.isNone(yield* FiberHandle.get(listener))
-      ) {
-        yield* FiberHandle.clear(listener);
-        listeningTo = server.fingerprint;
-        yield* FiberHandle.run(listener, listenLoop(server));
-      }
-      yield* server ? syncWebhook(server) : unsubscribeCurrent;
-    }),
-  );
+  const syncSubscription = Effect.gen(function* () {
+    const server =
+      (yield* pages.activeSubscriberCount) > 0 ? yield* pages.resolveActiveServer : undefined;
+    if (!server || unsupportedListeners.has(server.fingerprint)) {
+      yield* FiberHandle.clear(listener);
+    } else if (
+      listeningTo !== server.fingerprint ||
+      Option.isNone(yield* FiberHandle.get(listener))
+    ) {
+      yield* FiberHandle.clear(listener);
+      listeningTo = server.fingerprint;
+      yield* FiberHandle.run(listener, listenLoop(server));
+    }
+    if (server) return yield* syncWebhook(server);
+    yield* unsubscribeCurrent;
+  });
 
   yield* Effect.addFinalizer(() =>
     FiberHandle.clear(listener).pipe(Effect.andThen(unsubscribeCurrent)),
   );
 
-  yield* Stream.merge(pages.activeSubscriberChanges, Stream.unwrap(settings.subscribeChanges)).pipe(
-    Stream.merge(Stream.fromQueue(renewals)),
-    Stream.runForEach(() => syncSubscription),
-    Effect.ignoreCause,
-    Effect.forkScoped,
-  );
+  // Every wake reads current settings and subscriber count, so bursts need only one pending signal.
+  const changes = yield* Stream.merge(
+    pages.activeSubscriberChanges,
+    Stream.unwrap(settings.subscribeChanges),
+  ).pipe(Stream.toQueue({ capacity: 1, strategy: "sliding" }));
+  yield* Effect.gen(function* () {
+    yield* Queue.take(changes);
+    while (true) {
+      const delay = yield* syncSubscription;
+      const changed = Queue.take(changes);
+      if (delay === undefined) yield* changed;
+      else yield* changed.pipe(Effect.timeoutOption(Duration.millis(delay)));
+    }
+  }).pipe(Effect.ignoreCause, Effect.forkScoped);
   return McpAppEvents.of({
-    syncSubscription,
     handleWebhook: Effect.fn("McpAppEvents.handleWebhook")(function* (input) {
       const secrets = [active?.secret, pendingSecret].filter((s): s is string => s !== undefined);
       if (secrets.length === 0) {

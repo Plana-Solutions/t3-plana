@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 
 import { policyOrigin } from "../policyOrigin.ts";
@@ -33,24 +34,9 @@ const managed = Schema.decodeUnknownEffect(
   }),
 );
 
-const identical = (
-  original: ReadonlyArray<(typeof files.Type)[number]>,
-  candidate: typeof files.Type,
-) => {
-  const paths = new Map(original.map((file) => [file.path, file]));
-  return (
-    paths.size === original.length &&
-    candidate.length === original.length &&
-    candidate.every((file) => {
-      const match = paths.get(file.path);
-      return (
-        match &&
-        match.content === file.content &&
-        match.encoding === file.encoding &&
-        paths.delete(file.path)
-      );
-    })
-  );
+const byPath = (entries: ReadonlyArray<(typeof files.Type)[number]>) => {
+  const paths = new Map(entries.map((file) => [file.path, file]));
+  return paths.size === entries.length ? paths : undefined;
 };
 
 export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, R>(
@@ -109,6 +95,8 @@ export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, 
         }
       : file,
   );
+  const pinned = byPath(snapshotFiles);
+  if (!pinned) return yield* Effect.fail("Duplicate base file");
   let copy = matches[0];
   if (!intent && !copy) {
     yield* remember(source + "/" + commit);
@@ -120,7 +108,8 @@ export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, 
 
   const target = root + "/" + copy.id;
   const snapshot = yield* workspace(yield* request(target + "/workspace"));
-  if (!identical(snapshotFiles, snapshot.files)) return yield* Effect.fail("Working files changed");
+  if (!Equal.equals(pinned, byPath(snapshot.files)))
+    return yield* Effect.fail("Working files changed");
   if (!copy.hostDeployment) {
     yield* request(target + "/deploy", { commit: snapshot.revision.commit });
   }
@@ -128,7 +117,7 @@ export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, 
   if (
     (copy.hostDeployment && copy.hostDeployment !== deployed.id) ||
     deployed.sourceCommit !== snapshot.revision.commit ||
-    !identical(snapshotFiles, deployed.files)
+    !Equal.equals(pinned, byPath(deployed.files))
   )
     return yield* Effect.fail("Check deployed copy");
   return { ...copy, hostDeployment: deployed.id };

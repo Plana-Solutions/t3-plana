@@ -1,6 +1,7 @@
+import { decodePolicy, policyDigest } from "@t3tools/shared/managedPolicyDocument";
 import { orgPolicyProblem } from "@t3tools/client-runtime/org-policy";
 import {
-  ManagedPolicyDocument,
+  type ManagedPolicyDocument,
   type AuditLogEntry,
   type StoredOrgPolicy,
 } from "@t3tools/contracts";
@@ -80,24 +81,16 @@ export class PolicyControlPlane extends Context.Service<
   }
 >()("t3code-plana-policy/service/PolicyControlPlane") {}
 
-const encoder = new TextEncoder();
-const encodePolicyJson = Schema.encodeEffect(Schema.fromJsonString(ManagedPolicyDocument));
-const decodePolicyStrict = Schema.decodeUnknownEffect(ManagedPolicyDocument, {
-  onExcessProperty: "error",
-});
-
 export const computePolicyEtag = Effect.fn("PolicyControlPlane.computePolicyEtag")(function* (
   document: ManagedPolicyDocument,
 ) {
-  const json = yield* encodePolicyJson(document).pipe(Effect.orDie);
-  const digest = yield* Digest.Digest;
-  const hex = yield* digest.digestHex(Digest.sha256, encoder.encode(json));
+  const hex = yield* policyDigest(document);
   return `"${hex.slice(0, 24)}"`;
 }, Effect.provide(Digest.layerWebCrypto));
 
 const validateOrgPolicyDocument = Effect.fn("PolicyControlPlane.validateOrgPolicyDocument")(
   function* (raw: unknown) {
-    const document = yield* decodePolicyStrict(raw).pipe(
+    const document = yield* decodePolicy(raw).pipe(
       Effect.mapError(
         (e) =>
           new PolicyValidationError({

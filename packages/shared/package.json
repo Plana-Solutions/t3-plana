@@ -460,6 +460,10 @@
       "types": "./src/AgentScope.ts",
       "import": "./src/AgentScope.ts"
     },
+    "./managedPolicyDocument": {
+      "types": "./src/managedPolicyDocument.ts",
+      "import": "./src/managedPolicyDocument.ts"
+    },
     "./managedPolicyFile": {
       "types": "./src/managedPolicyFile.ts",
       "import": "./src/managedPolicyFile.ts"

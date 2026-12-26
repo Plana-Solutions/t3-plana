@@ -8,6 +8,19 @@ export interface McpAppPageLink {
 
 const ROW_FRAGMENT = "#row=";
 
+export function rowRequest(
+  state: McpAppPagesState | null,
+  ids: readonly string[],
+  rowId: string | null,
+) {
+  if (state?._tag !== "ready" || !rowId) return undefined;
+  const lookup = (id: string) => state.apps.some((app) => app.id === id && app.lookupOnly);
+  const rowApps = ids.filter((id) => state.rowApps?.includes(id) || lookup(id));
+  if (!rowApps.length) return undefined;
+  // A collection returns all its rows. Only an ID lookup needs a separate query per record.
+  return rowApps.some(lookup) ? { rowApps, rowId } : { rowApps };
+}
+
 /**
  * The page a `ui://` link opens: one advertising the link, or the link as Executor wraps an app's
  * own URI (`ui://<slug>/<encoded uri>`). Among pages sharing it, the current page wins, then a
@@ -18,10 +31,7 @@ export function resolveMcpAppPageLink(
   link: string,
   currentPageTool: string,
   hidden: ReadonlyArray<string>,
-):
-  | McpAppPageLink
-  | { readonly rowApps: ReadonlyArray<string>; readonly rowId: string }
-  | undefined {
+): McpAppPageLink | ReturnType<typeof rowRequest> {
   if (state?._tag !== "ready") return undefined;
   const fragment = link.indexOf("#");
   const url = fragment === -1 ? link : link.slice(0, fragment);
@@ -58,8 +68,7 @@ export function resolveMcpAppPageLink(
           candidate.id === rowId && matches.some((page) => page.pageTool === candidate.pageTool),
       );
       if (row !== undefined) return { pageTool: row.pageTool, rowId };
-      if (matches.length && (app.lookupOnly || state.rowApps?.includes(app.id)))
-        deferred.push(app.id);
+      if (matches.length) deferred.push(app.id);
       continue;
     }
     const chosen =
@@ -68,5 +77,5 @@ export function resolveMcpAppPageLink(
       matches[0];
     if (chosen !== undefined) return { pageTool: chosen.pageTool, rowId: null };
   }
-  return deferred.length && rowId ? { rowApps: deferred, rowId } : undefined;
+  return rowRequest(state, deferred, rowId);
 }

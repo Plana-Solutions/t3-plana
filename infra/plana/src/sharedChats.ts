@@ -1,3 +1,4 @@
+import type { RuntimeContext } from "alchemy";
 import type * as Cloudflare from "@alchemy.run/cloudflare";
 import {
   GUEST_ACCESS_MESSAGES,
@@ -185,16 +186,18 @@ export const sharedChats = (config: {
       .first<ProjectFilesIdentity>();
     const owner = yield* lookup;
     if (!owner || owner.environmentId !== sandboxEnvironmentIdForUser(owner.userId)) return denied;
-    const wake = yield* config
+    const ready = yield* config
       .sendAccountEvent({ type: "sandbox.wake", data: { id: owner.userId } })
-      .pipe(Effect.result);
-    if (wake._tag === "Failure") return HttpServerResponse.empty({ status: 503, headers: noStore });
+      .pipe(Effect.isSuccess);
+    if (!ready) return HttpServerResponse.empty({ status: 503, headers: noStore });
     // The owner can revoke access while the relay waits. Mint a fresh proof only after readiness.
-    const recheck = Effect.gen(function* () {
+    const stream = route === "stream";
+    const check = Effect.gen(function* () {
       const active = yield* current;
       if (active?.id !== viewer || !Equal.equals(yield* lookup, owner)) return null;
       return active;
-    });
+    }).pipe(Effect.provideContext(yield* Effect.context<RuntimeContext>()));
+    const recheck = stream ? yield* Effect.cachedWithTTL(check, "30 seconds") : check;
     const active = yield* recheck;
     if (!active) return denied;
     const host = yield* endpoint(owner);
@@ -258,7 +261,6 @@ export const sharedChats = (config: {
     if (upstream.status !== 200)
       return HttpServerResponse.empty({ status: upstream.status, headers: noStore });
     // A sandbox cannot set dashboard cookies, redirect a user, or run scripts on the dashboard origin.
-    const stream = route === "stream";
     const type = upstream.headers["content-type"]?.split(";")[0] ?? "";
     const contentType = stream
       ? "text/event-stream"
@@ -270,21 +272,9 @@ export const sharedChats = (config: {
             : "application/octet-stream"
           : "application/json";
     const disposition = upstream.headers["content-disposition"];
-    let body = upstream.stream;
-    if (stream) {
-      const ctx = yield* Effect.context<import("alchemy").RuntimeContext>();
-      let checked = now;
-      body = body.pipe(
-        Stream.takeWhileEffect(() =>
-          Effect.gen(function* () {
-            const time = yield* Clock.currentTimeMillis;
-            if (time - checked < 30000) return true;
-            checked = time;
-            return (yield* recheck) !== null;
-          }).pipe(Effect.provideContext(ctx)),
-        ),
-      );
-    }
+    const body = stream
+      ? upstream.stream.pipe(Stream.takeWhileEffect(() => recheck.pipe(Effect.map(Boolean))))
+      : upstream.stream;
     return HttpServerResponse.stream(body, {
       headers: {
         ...noStore,

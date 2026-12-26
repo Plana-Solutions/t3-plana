@@ -10,6 +10,7 @@ import {
   ProviderDriverKind,
   type RuntimeMode,
 } from "@t3tools/contracts";
+import * as Arr from "effect/Array";
 import * as Exit from "effect/Exit";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -257,14 +258,11 @@ export function validateManagedClientSettings(
       reason: `"clientSettings.${lost.path}" is not a client setting this version can manage, or its value is invalid`,
     };
   }
-  const lockedByHead = new Map<string, typeof parsed>();
-  for (const entry of parsed) {
-    const head = entry.segments[0];
-    if (entry.locked && head !== undefined) {
-      lockedByHead.set(head, [...(lockedByHead.get(head) ?? []), entry]);
-    }
-  }
-  for (const [head, group] of lockedByHead) {
+  const lockedByHead = Arr.groupBy(
+    parsed.filter((entry) => entry.locked),
+    (entry) => entry.segments[0]!,
+  );
+  for (const [head, group] of Object.entries(lockedByHead)) {
     if (!group.some((e) => e.segments.length > 1)) continue;
     const lockedDecoded = decodeClientSettingsExit(applyEntries(builtIn, group));
     if (

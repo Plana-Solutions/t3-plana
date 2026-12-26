@@ -214,6 +214,10 @@ describe("resolveMcpAppPageLink", () => {
     const link = "ui://items/index.html#row=1";
     expect(resolveMcpAppPageLink(catalog, link, "inbox.open", [])).toEqual({
       rowApps: ["items"],
+    });
+    const lookup = ready({ ...app("items"), lookupOnly: true }, "inbox");
+    expect(resolveMcpAppPageLink(lookup, link, "inbox.open", [])).toEqual({
+      rowApps: ["items"],
       rowId: "1",
     });
     expect(resolveMcpAppPageLink(catalog, link, "items.open", ["items"])).toBeUndefined();

@@ -1,3 +1,4 @@
+import { policyDigest } from "@t3tools/shared/managedPolicyDocument";
 /**
  * ManagedPolicy - administrator policy from a swappable `PolicySource` (OS MDM/file or remote URL).
  * Startup is fail-closed; live reloads keep the last valid policy on transient/validation errors.
@@ -5,7 +6,7 @@
 import * as NodeModule from "node:module";
 
 import {
-  ManagedPolicyDocument,
+  type ManagedPolicyDocument,
   type ManagedPolicyLimits,
   type ManagedPolicySummary,
 } from "@t3tools/contracts";
@@ -13,21 +14,19 @@ import { RELAY_HOST_POLICY_PATH } from "@t3tools/contracts/relay";
 import { validateManagedClientSettings } from "@t3tools/shared/managedPolicySettings";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
-import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
-import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
-import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as Struct from "effect/Struct";
 import { FetchHttpClient } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
@@ -96,22 +95,16 @@ export class ManagedPolicy extends Context.Service<
 
 type LimitsSummary = NonNullable<ManagedPolicySummary["limits"]>;
 
-const encodeDocumentJson = Schema.encodeEffect(Schema.fromJsonString(ManagedPolicyDocument));
-
 /** What `t3 policy show` compares to tell whether a running server loaded the installed policy. */
 export const loadedPolicy = Effect.fn("ManagedPolicy.loadedPolicy")(function* (
   policy: Pick<ManagedPolicySnapshot, "path" | "document">,
 ) {
   if (policy.document === undefined) return null;
-  const json = yield* encodeDocumentJson(policy.document).pipe(Effect.orDie);
-  const digest = yield* (yield* Digest.Digest).digest(
-    Digest.sha256,
-    new TextEncoder().encode(json),
-  );
+  const digest = yield* policyDigest(policy.document);
   return {
     source: policy.path,
     organization: policy.document.organization,
-    fingerprint: Hex.encode(digest).slice(0, 12),
+    fingerprint: digest.slice(0, 12),
   };
 });
 
@@ -354,50 +347,26 @@ export const layerFromSource = Layer.effect(
     let currentSnapshot = initial;
     // Only the sandbox launcher rechecks update policy before handing off a staged release.
     const sandboxUpdates = (yield* HostProcess.Environment).T3CODE_SANDBOX_UPDATES === "1";
-    const extractBootOnlyLimits = (
-      limits: ManagedPolicyLimits | undefined,
-    ): Partial<ManagedPolicyLimits> => {
-      if (!limits) return {};
-      const { providers: _p, maxRuntimeMode: _m, ...bootOnly } = limits;
-      if (sandboxUpdates) delete bootOnly.updates;
-      return Object.fromEntries(Object.entries(bootOnly).filter(([, v]) => v !== undefined));
-    };
-    const startupBootOnlyLimits = extractBootOnlyLimits(initial.document?.limits);
+    const liveKeys: ReadonlyArray<keyof ManagedPolicyLimits> = sandboxUpdates
+      ? ["providers", "maxRuntimeMode", "updates"]
+      : ["providers", "maxRuntimeMode"];
+    const startupBootOnlyLimits = Struct.omit(initial.document?.limits ?? {}, liveKeys);
     const startupLimitsOnly: ManagedPolicyDocument | undefined =
       Object.keys(startupBootOnlyLimits).length > 0
         ? {
             schemaVersion: 1,
             organization: initial.document!.organization,
-            limits: startupBootOnlyLimits as ManagedPolicyLimits,
+            limits: startupBootOnlyLimits,
           }
         : undefined;
     let lastWarnedBootLimits = startupBootOnlyLimits;
     const reloadLock = yield* Semaphore.make(1);
     const changesPubSub = yield* PubSub.unbounded<ManagedPolicySnapshot>();
 
-    const withStartupBootOnlyLimits = (document: ManagedPolicyDocument | undefined) => {
-      if (!document) return startupLimitsOnly;
-      const liveLimits: Record<string, unknown> = {
-        ...startupBootOnlyLimits,
-        ...(sandboxUpdates && document.limits?.updates !== undefined
-          ? { updates: document.limits.updates }
-          : {}),
-        ...(document.limits?.providers !== undefined
-          ? { providers: document.limits.providers }
-          : {}),
-        ...(document.limits?.maxRuntimeMode !== undefined
-          ? { maxRuntimeMode: document.limits.maxRuntimeMode }
-          : {}),
-      };
-      const { limits: _ignored, ...rest } = document;
-      return Object.keys(liveLimits).length === 0
-        ? rest
-        : { ...rest, limits: liveLimits as ManagedPolicyLimits };
-    };
     const reload = reloadLock.withPermits(1)(
       Effect.gen(function* () {
         const { path, document, accept } = yield* source.read;
-        const incomingBootOnlyLimits = extractBootOnlyLimits(document?.limits);
+        const incomingBootOnlyLimits = Struct.omit(document?.limits ?? {}, liveKeys);
         const bootLimitsChanged = !Equal.equals(incomingBootOnlyLimits, startupBootOnlyLimits);
         if (bootLimitsChanged && !Equal.equals(incomingBootOnlyLimits, lastWarnedBootLimits)) {
           lastWarnedBootLimits = incomingBootOnlyLimits;
@@ -406,7 +375,13 @@ export const layerFromSource = Layer.effect(
             { path },
           );
         }
-        const next = yield* snapshotFromDocument(path, withStartupBootOnlyLimits(document)).pipe(
+        let effective = startupLimitsOnly;
+        if (document) {
+          const { limits: incoming = {}, ...rest } = document;
+          const limits = { ...startupBootOnlyLimits, ...Struct.pick(incoming, liveKeys) };
+          effective = Object.keys(limits).length ? { ...rest, limits } : rest;
+        }
+        const next = yield* snapshotFromDocument(path, effective).pipe(
           Effect.provideService(HostProcess.Platform, platform),
         );
         if (accept) yield* accept;

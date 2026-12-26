@@ -111,14 +111,15 @@ const noRetries = Cloudflare.Workflows.withStepConfig({
   retries: { limit: 0, delay: "1 second" },
 });
 
+const progressColumns =
+  "step, generation, blocked, verified_at AS verifiedAt, storage, executor, consent_url AS consentUrl, reporting_id AS reportingId, outcome_profile AS outcomeProfile, execution";
+
 const read = Effect.fn("Provisioning.read")(function* (
   db: Cloudflare.D1.QueryDatabaseClient,
   orgId: string,
 ) {
   const row = yield* db
-    .prepare(
-      "SELECT step, generation, blocked, verified_at AS verifiedAt, storage, executor, consent_url AS consentUrl, reporting_id AS reportingId, outcome_profile AS outcomeProfile, execution FROM plana_provisioning WHERE org_id = ?",
-    )
+    .prepare(`SELECT ${progressColumns} FROM plana_provisioning WHERE org_id = ?`)
     .bind(orgId)
     .first();
   return row ? yield* decodeProgress(row).pipe(Effect.orDie) : null;
@@ -341,15 +342,17 @@ const implementation = Workflows.layer(
             return yield* setBlocked("storage");
           }
           const now = yield* Clock.currentTimeMillis;
-          const verifiedAt = yield* db
+          const updated = yield* db
             .prepare(
-              "UPDATE plana_provisioning SET verified_at=coalesce(verified_at,?) WHERE org_id=? AND generation=? RETURNING verified_at",
+              `UPDATE plana_provisioning SET verified_at=coalesce(verified_at,?)
+               WHERE org_id=? AND generation=? AND app_id=? AND step='verify' AND blocked IS NULL
+               RETURNING ${progressColumns}`,
             )
-            .bind(now, orgId, generation)
-            .first<number>("verified_at");
-          if (verifiedAt === null) return false;
-          const current = yield* readCurrent;
-          if (!current || current.executor?.app !== app || current.blocked) return false;
+            .bind(now, orgId, generation, app)
+            .first();
+          if (!updated) return false;
+          const current = yield* decodeProgress(updated).pipe(Effect.orDie);
+          if (current.executor?.app !== app || current.verifiedAt === null) return false;
           const activated = yield* objects.getByName(orgId).activate(
             {
               orgId,
@@ -358,7 +361,7 @@ const implementation = Workflows.layer(
               storage: row.storage,
               ...(current.reportingId && { reportingId: current.reportingId }),
               executor: current.executor,
-              verifiedAt,
+              verifiedAt: current.verifiedAt,
             },
             verified.success,
           );

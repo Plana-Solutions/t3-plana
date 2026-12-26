@@ -1,3 +1,4 @@
+import { decodePolicyJsonExit } from "@t3tools/shared/managedPolicyDocument";
 import { HOST_POLICY_CAPABILITY_HEADERS, ManagedPolicyDocument } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -35,10 +36,6 @@ type FetchOutcome =
 
 const REMOTE_POLICY_TIMEOUT = Duration.seconds(10);
 const REMOTE_POLICY_POLL_INTERVAL = Duration.seconds(30);
-const decodeRemoteDocumentJsonExit = Schema.decodeUnknownExit(
-  Schema.fromJsonString(ManagedPolicyDocument),
-  { onExcessProperty: "error" },
-);
 const PersistedPolicyCacheSchema = Schema.fromJsonString(
   Schema.Struct({
     url: Schema.String,
@@ -133,7 +130,7 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
       "timed out reading remote policy body",
     ).pipe(Effect.result);
     if (Result.isFailure(text)) return text.failure;
-    const decoded = decodeRemoteDocumentJsonExit(text.success);
+    const decoded = decodePolicyJsonExit(text.success);
     if (Exit.isFailure(decoded)) {
       return yield* new ManagedPolicyFileError({
         path: options.url,

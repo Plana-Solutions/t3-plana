@@ -15,7 +15,6 @@ import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentI
 import * as Alchemy from "alchemy";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import type * as Redacted from "effect/Redacted";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as RpcServer from "effect/rpc/RpcServer";
@@ -133,43 +132,36 @@ export const makeDaytonaWakeHandlers = ({
     return yield* client.waitUntilRunning(found.sandbox.sandboxId);
   });
 
-  const getOrCreate = Effect.fn("DaytonaWake.getOrCreate")(function* (input: {
-    readonly userId: string;
-    readonly environmentId: EnvironmentId;
-    readonly orgId?: string | undefined;
-  }) {
-    if (input.orgId === undefined) return yield* wakeExisting(input.environmentId);
-    if (!provisioning) return yield* new DaytonaWakeError({ message: "Provisioning is disabled" });
-
-    let backup: { readonly credentialsUrl: string; readonly token: string } | undefined;
-    let projectFiles: { readonly url: string; readonly token: string } | undefined;
-    if (provisioning.backup) {
-      const { key, credentialsUrl } = provisioning.backup;
-      backup = { credentialsUrl, token: yield* signSandboxBackupToken(key, input.environmentId) };
-      projectFiles = {
-        url: new URL(credentialsUrl).origin,
-        token: yield* signProjectFilesToken(key, {
-          environmentId: input.environmentId,
-          orgId: input.orgId,
-          userId: input.userId,
-        }),
-      };
-    }
-    if (!backup && provisioning.requireBackup) {
+  const getOrCreate = Effect.fn("DaytonaWake.getOrCreate")(function* (
+    config: NonNullable<DaytonaWakeHandlersOptions["provisioning"]>,
+    environmentId: EnvironmentId,
+    { userId, orgId }: SandboxEnsureRequest,
+  ) {
+    if (orgId === undefined) return yield* wakeExisting(environmentId);
+    const { backup, requireBackup, relayUrl, env } = config;
+    if (!backup && requireBackup) {
       return yield* new DaytonaWakeError({
         message: "PLANA_SANDBOX_BACKUP_KEY is required to provision sandboxes in prod",
       });
     }
     return yield* client.getOrCreate(
-      input.environmentId,
+      environmentId,
       planaSandboxInput({
-        environmentId: input.environmentId,
-        ownerUserId: input.userId,
-        orgId: input.orgId,
-        relayUrl: provisioning.relayUrl,
-        extraEnv: provisioning.env,
-        ...(backup ? { backup } : {}),
-        ...(projectFiles ? { projectFiles } : {}),
+        environmentId,
+        ownerUserId: userId,
+        orgId,
+        relayUrl,
+        extraEnv: env,
+        ...(backup && {
+          backup: {
+            credentialsUrl: backup.credentialsUrl,
+            token: yield* signSandboxBackupToken(backup.key, environmentId),
+          },
+          projectFiles: {
+            url: new URL(backup.credentialsUrl).origin,
+            token: yield* signProjectFilesToken(backup.key, { environmentId, orgId, userId }),
+          },
+        }),
       }),
     );
   });
@@ -224,7 +216,7 @@ export const makeDaytonaWakeHandlers = ({
       const sandbox = yield* runFor(
         environmentId,
         "ensure_failed",
-        getOrCreate({ userId: request.userId, environmentId, orgId: request.orgId }),
+        getOrCreate(provisioning, environmentId, request),
       );
       if (request.linked) return { status: "ready" as const, environmentId };
       yield* runFor(
@@ -364,10 +356,9 @@ export const makeDaytonaWakeHandlers = ({
       return yield* Effect.gen(function* () {
         const found = yield* client.find(environmentId);
         if (found?.status !== "running") return null;
-        const text = yield* found.sandbox.files
-          .readText(SANDBOX_BOOT_STATUS_PATH)
-          .pipe(Effect.option);
-        return Option.isSome(text) ? decodeSandboxBootPhase(text.value) : null;
+        return decodeSandboxBootPhase(
+          yield* found.sandbox.files.readText(SANDBOX_BOOT_STATUS_PATH),
+        );
       }).pipe(
         provideRuntime,
         Effect.orElseSucceed(() => null),

@@ -1,4 +1,5 @@
 import type { Auth, BetterAuthPlugin } from "better-auth";
+import type { Member } from "better-auth/plugins/organization";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -60,8 +61,21 @@ export const isInviteError = Schema.is(InviteError);
 const newToken = (): string =>
   Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
 
+export const findMembership = (
+  adapter: Pick<AuthContext["adapter"], "findOne">,
+  userId: string,
+  organizationId: string | null,
+) =>
+  adapter.findOne<Member>({
+    model: "member",
+    where: [
+      { field: "userId", value: userId },
+      ...(organizationId === null ? [] : [{ field: "organizationId", value: organizationId }]),
+    ],
+  });
+
 export const findOwner = async (context: InviteContext, organizationId: string) => {
-  const members = await context.adapter.findMany<{ userId: string; role: string }>({
+  const members = await context.adapter.findMany<Member>({
     model: "member",
     where: [
       { field: "organizationId", value: organizationId },
@@ -121,11 +135,7 @@ export const inviteMember = async (
   const initialOwner = input.ownerAction === "invite";
   const activated = isActivated({ user, accounts });
   const pendingMembership = async () => {
-    const memberships = await context.adapter.findMany<{
-      id: string;
-      organizationId: string;
-      role: string;
-    }>({
+    const memberships = await context.adapter.findMany<Member>({
       model: "member",
       where: [{ field: "userId", value: user.id }],
     });
@@ -256,21 +266,13 @@ export const planaInvitePlugin = (deps: InviteDeps) =>
         { method: "POST", body: InviteBody, use: [sessionMiddleware] },
         async (ctx) => {
           const { user, session } = ctx.context.session;
-          const organizationId: unknown = (session as Record<string, unknown>).activeOrganizationId;
-          const caller =
-            typeof organizationId === "string"
-              ? await ctx.context.adapter.findOne<{ role: string }>({
-                  model: "member",
-                  where: [
-                    { field: "organizationId", value: organizationId },
-                    { field: "userId", value: user.id },
-                  ],
-                })
-              : null;
+          const organizationId =
+            "activeOrganizationId" in session ? session.activeOrganizationId : undefined;
           if (
             typeof organizationId !== "string" ||
-            caller === null ||
-            !isOrgAdminRole(caller.role)
+            !isOrgAdminRole(
+              (await findMembership(ctx.context.adapter, user.id, organizationId))?.role,
+            )
           ) {
             throw new APIError("FORBIDDEN", { message: "Only organization admins can invite." });
           }

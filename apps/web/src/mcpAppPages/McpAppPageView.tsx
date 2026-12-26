@@ -63,7 +63,7 @@ import {
   startProjectChat,
 } from "../plana/projectChat";
 import {
-  decodeProjectCase,
+  projectFromPage,
   findPropertyApp,
   type ProjectCase,
   type PropertyApp,
@@ -82,7 +82,7 @@ import {
   type PooledPageFrame,
 } from "./framePool";
 import { formatAppPageTitle } from "./pageLabels";
-import { resolveMcpAppPageLink } from "./pageLinks";
+import { resolveMcpAppPageLink, rowRequest } from "./pageLinks";
 import { MCP_APP_HOST_CSS } from "./hostControls";
 import { mcpAppPages, mcpAppPagesConnectionKey } from "./state";
 
@@ -433,12 +433,12 @@ export function McpAppPageView({
   useAtomValue(mcpAppPages.pagesChangedListener(environmentId));
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const hosted = isHostedExecutorPages(settings);
-  const pagesQuery = useEnvironmentQuery(
-    mcpAppPages.pages({
-      environmentId,
-      input: rowId ? { rowApps: [pageAppId(pageTool)], rowId } : hosted ? { rowApps: [] } : {},
-    }),
+  const catalog = useEnvironmentQuery(
+    mcpAppPages.pages({ environmentId, input: hosted ? { rowApps: [] } : {} }),
   );
+  const input = rowRequest(catalog.data, [pageAppId(pageTool)], rowId);
+  const rows = useEnvironmentQuery(input ? mcpAppPages.pages({ environmentId, input }) : null);
+  const pagesQuery = input ? rows : catalog;
   const state = pagesQuery.data;
   const policy = useManagedPolicy(environmentId);
   const connection = settings === null ? null : mcpAppPagesConnectionKey(settings);
@@ -507,25 +507,15 @@ export function McpAppPageView({
     keepFrame(environmentId, connection, state, hidden),
   );
   const failureMessage = openResult.error;
-  const content = resolvedActive?.toolCall.result?.structuredContent;
-  const project =
-    hosted && canOperate && casePage && content && typeof content === "object" && "case" in content
-      ? decodeProjectCase(content.case)[0]
-      : undefined;
   const reopen = () => {
     mcpAppPages.reopen(appAtomRegistry, environmentId, wantKey);
   };
   const heading = row?.title?.trim() || formatAppPageTitle(found?.page.title, pageTool);
   const shown = (resolvedActive !== undefined || switchingInPlace) && failureMessage === null;
-  const displayedProject =
-    shown &&
-    project &&
-    !project.deletedAt &&
-    isContext(sidebarArguments) &&
-    project.key === sidebarArguments.key &&
-    project.desk === sidebarArguments.desk
-      ? project
-      : null;
+  const project =
+    shown && hosted && canOperate && casePage
+      ? projectFromPage(resolvedActive?.toolCall.result?.structuredContent, sidebarArguments)
+      : undefined;
   const projectApp =
     hosted && found && state?._tag === "ready" && state.server === EXECUTOR_MCP_SERVER
       ? findPropertyApp([found.app])
@@ -612,12 +602,9 @@ export function McpAppPageView({
             <FolderImport header environmentId={environmentId} app={found.app.id} />
           ) : null}
           {projectApp?.showCaseTool === pageTool ? (
-            displayedProject && (
-              <ProjectChatAction
-                environmentId={environmentId}
-                app={projectApp}
-                project={displayedProject}
-              />
+            project &&
+            !project.deletedAt && (
+              <ProjectChatAction environmentId={environmentId} app={projectApp} project={project} />
             )
           ) : hosted && !found && pageTool.endsWith(".show_case") ? null : (
             <div className="flex max-w-[60%] min-w-0 empty:hidden" ref={setActions} />

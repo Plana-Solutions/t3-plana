@@ -4,7 +4,7 @@ import { reserveOutputs, publishOutputs } from "@t3tools/shared/sandboxOutputs";
 import * as FileSystem from "effect/FileSystem";
 import * as Scope from "effect/Scope";
 import { describe, expect, it } from "@effect/vitest";
-import type { SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
+import { ProjectSlug, type SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -12,6 +12,7 @@ import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
+  projectOutputsMount,
   SANDBOX_FILES_MOUNTS,
   SandboxFilesCredentialsError,
   type SandboxFilesDeps,
@@ -19,10 +20,7 @@ import {
 } from "./sandboxFiles.ts";
 
 const HOUR = 3_600_000;
-const [filesMount, outputsMount] = SANDBOX_FILES_MOUNTS as [
-  (typeof SANDBOX_FILES_MOUNTS)[number],
-  (typeof SANDBOX_FILES_MOUNTS)[number],
-];
+const filesMount = SANDBOX_FILES_MOUNTS[0]!;
 
 const credentialsExpiringAt = (
   ms: number,
@@ -44,6 +42,7 @@ const makeHarness = (
   ) => Effect.Effect<SandboxBackupCredentials, SandboxFilesCredentialsError>,
 ) => {
   const events: Array<string> = [];
+  const caches: Array<string | undefined> = [];
   let fetches = 0;
   const deps: SandboxFilesDeps = {
     mount: (options) =>
@@ -51,13 +50,14 @@ const makeHarness = (
         const label = Redacted.value(
           options.credentials.secretAccessKey as Redacted.Redacted<string>,
         );
+        caches.push(options.cacheDir);
         events.push(`mount ${options.path} ${options.mode} ${options.prefix} ${label}`);
         yield* Effect.addFinalizer(() => Effect.sync(() => void events.push(`unmount ${label}`)));
         return options.path ?? "";
       }),
     fetchCredentials: () => Effect.suspend(() => fetchCredentials(fetches++)),
   };
-  return { events, deps, fetches: () => fetches };
+  return { events, caches, deps, fetches: () => fetches };
 };
 
 const supervise = (harness: ReturnType<typeof makeHarness>, mount = filesMount) =>
@@ -103,20 +103,26 @@ describe("superviseSandboxFilesMount", () => {
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("switches writers before draining the previous mount", () =>
+  it.effect("closes the old writer before reopening its persistent cache on renewal", () =>
     Effect.gen(function* () {
       const harness = makeHarness((attempt) =>
-        Effect.succeed(credentialsExpiringAt(HOUR * (attempt + 1), `c${attempt}`, "outputs")),
+        Effect.succeed(
+          credentialsExpiringAt(HOUR * (attempt + 1), `c${attempt}`, "projects/example/outputs"),
+        ),
       );
-      const fiber = yield* supervise(harness, outputsMount);
+      const project = projectOutputsMount(ProjectSlug.make("example"));
+      const fiber = yield* supervise(harness, project);
       yield* TestClock.adjust(HOUR - 11 * 60_000);
       expect(harness.fetches()).toBe(1);
       yield* TestClock.adjust(2 * 60_000);
       expect(harness.events.slice(1)).toEqual([
-        "mount /mnt/plana/outputs read-write orgs/org-1/outputs/ c1",
+        "unmount c0",
+        "mount /mnt/plana/project-outputs/example read-write orgs/org-1/projects/example/outputs/ c1",
       ]);
-      yield* TestClock.adjust(2 * 60_000);
-      expect(harness.events.at(-1)).toBe("unmount c0");
+      expect(harness.caches).toEqual([
+        "/mnt/plana/project-outputs/example.vfs-cache",
+        "/mnt/plana/project-outputs/example.vfs-cache",
+      ]);
       yield* Fiber.interrupt(fiber);
       expect(harness.events.at(-1)).toBe("unmount c1");
     }),

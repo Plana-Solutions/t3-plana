@@ -83,6 +83,8 @@ const toMountOptions = (
 ): Cloudflare.R2.MountAnyBucketOptions => ({
   path: mount.path,
   mode: mount.mode,
+  // rclone resumes interrupted uploads when the same remote reopens its VFS cache.
+  ...(mount.mode === "read-write" ? { cacheDir: `${mount.path}.vfs-cache` } : {}),
   prefix: credentials.Prefix,
   credentials: {
     endpoint: credentials.Endpoint,
@@ -160,7 +162,7 @@ export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount
         });
         if (denied || (held && now >= held.expiresAt)) yield* release;
       } else {
-        if (mount.mode === "read-only") yield* release;
+        yield* release;
         const scope = yield* Scope.make();
         const mounted = yield* deps.mount(toMountOptions(mount, fetched.success)).pipe(
           Effect.provideService(Scope.Scope, scope),
@@ -168,22 +170,13 @@ export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount
           Effect.result,
         );
         if (mounted._tag === "Failure") {
-          if (held && now >= held.expiresAt) yield* release;
           yield* Effect.logWarning("Sandbox files mount failed", {
             mount: mount.path,
             error: mounted.failure._tag,
           });
         } else {
-          const previous = held;
           const expiresAt = Date.parse(fetched.success.Expiration);
           held = { scope, renewAt: expiresAt - Duration.toMillis(RENEW_MARGIN), expiresAt };
-          if (previous) {
-            // Existing file handles keep writing to the old mount after the symlink switches.
-            const drainUntil = Math.min(now + 2 * 60_000, previous.expiresAt, held.renewAt);
-            yield* Effect.sleep(Math.max(0, drainUntil - now)).pipe(
-              Effect.ensuring(Scope.close(previous.scope, Exit.void)),
-            );
-          }
         }
       }
     }

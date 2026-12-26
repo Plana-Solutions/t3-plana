@@ -14,6 +14,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import {
   projectOutputsMount,
@@ -33,6 +34,41 @@ const runtimeContext: Alchemy.BaseRuntimeContext = {
 
 const MountBucketHost = Cloudflare.R2.MountBucketLive.pipe(
   Layer.provide(Layer.succeed(Self, { Type: "Plana.Sandbox", LogicalId: "SandboxFiles" })),
+  // Alchemy exposes cacheDir but not writeback or locking. Exec in place so the OS lock
+  // follows rclone through shutdown, including across simultaneous --project helpers.
+  Layer.updateService(ChildProcessSpawner.ChildProcessSpawner, (spawner) =>
+    ChildProcessSpawner.make((command) => {
+      if (
+        command._tag !== "StandardCommand" ||
+        command.command !== "rclone" ||
+        command.args[0] !== "mount" ||
+        command.args.includes("--read-only")
+      ) {
+        return spawner.spawn(command);
+      }
+      const index = command.args.indexOf("--cache-dir");
+      const cacheDir = command.args[index + 1];
+      if (index < 0 || typeof cacheDir !== "string") {
+        return Effect.die("Writable rclone mount requires a persistent cache directory");
+      }
+      return spawner.spawn(
+        ChildProcess.make(
+          "setpriv",
+          [
+            "--pdeathsig=TERM",
+            "flock",
+            "--nonblock",
+            "--no-fork",
+            `${cacheDir}.lock`,
+            "rclone",
+            ...command.args,
+            "--vfs-write-back=0s",
+          ],
+          command.options,
+        ),
+      );
+    }),
+  ),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, FetchHttpClient.layer)),
 );
 
@@ -67,10 +103,7 @@ const program = Effect.gen(function* () {
       fs.makeTempDirectory({ directory, prefix: ".outputs-" }),
       (dir) => fs.remove(dir).pipe(Effect.ignore),
     );
-    const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: "plana-cache-" });
-    yield* mount({ ...options, path: target, cacheDir });
-    // rclone buffers random-access writes for five seconds after close.
-    yield* Effect.addFinalizer(() => Effect.sleep("7 seconds"));
+    yield* mount({ ...options, path: target });
     yield* publishOutputs(path, target).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, paths),

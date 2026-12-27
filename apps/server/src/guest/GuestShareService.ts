@@ -365,10 +365,11 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(() => inactive));
       if (threadId === hint) return yield* inactive;
       if (threadId === null) {
-        memberThreadHints.delete(shareId);
+        if (memberThreadHints.get(shareId) === hint) memberThreadHints.delete(shareId);
         return yield* new GuestShareAccessError({ reason: "invalid" });
       }
       const current = yield* liveShare(threadId, shareId, kind, author);
+      if (memberThreadHints.get(shareId) !== hint) return current;
       memberThreadHints.set(current.share.id, threadId);
       if (memberThreadHints.size > MEMBER_THREAD_HINT_LIMIT) {
         memberThreadHints.delete(memberThreadHints.keys().next().value!);

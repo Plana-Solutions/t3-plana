@@ -170,14 +170,15 @@ describe("runSandboxBoot", () => {
       yield* Effect.promise(() => setReplication(false));
       yield* TestClock.adjust("1 second");
       expect(attempts).toBe(2);
+      expect(yield* Ref.get(harness.syncCount)).toBe(1);
       expect(started).toEqual(["t3"]);
       yield* Effect.promise(() => setReplication(true));
       yield* TestClock.adjust("60 seconds");
       expect(started).toEqual(["t3", "litestream"]);
-      expect(yield* Ref.get(harness.syncCount)).toBe(1);
+      expect(yield* Ref.get(harness.syncCount)).toBe(2);
       yield* Deferred.succeed(harness.shutdown, undefined);
       yield* Fiber.join(fiber);
-      expect(yield* Ref.get(harness.syncCount)).toBe(2);
+      expect(yield* Ref.get(harness.syncCount)).toBe(3);
       expect(yield* Ref.get(harness.stopped)).toEqual(["t3", "litestream"]);
       expect(attempts).toBe(2);
     }),

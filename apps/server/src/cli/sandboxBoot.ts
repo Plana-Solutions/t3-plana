@@ -219,28 +219,32 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
       "2 seconds",
     );
 
+  let booted = false;
   const startBackups = Effect.fn("SandboxBoot.startBackups")(function* (
     initial: SandboxBackupCredentials,
     refresh: Effect.Effect<SandboxBackupCredentials, SandboxBootStepError>,
   ) {
     if (managed) yield* Deferred.succeed(replicaTarget, initial);
     else yield* replicate(initial);
-    let target = initial;
-    const sync = Effect.gen(function* () {
-      target = yield* refresh.pipe(Effect.orElseSucceed(() => target));
-      yield* deps
-        .syncFiles(target)
+    const syncFiles = (credentials: SandboxBackupCredentials) =>
+      deps
+        .syncFiles(credentials)
         .pipe(
           Effect.catch((error) =>
             Effect.logWarning("Periodic R2 file sync failed.", { detail: error.detail }),
           ),
         );
+    let target = initial;
+    const sync = Effect.gen(function* () {
+      target = yield* refresh.pipe(Effect.orElseSucceed(() => target));
+      yield* syncFiles(target);
     });
     yield* Effect.addFinalizer(() => sync);
-    yield* sync.pipe(Effect.schedule(Schedule.spaced("60 seconds")), Effect.forkScoped);
+    const periodic = sync.pipe(Effect.schedule(Schedule.spaced("60 seconds")));
+    // If T3 could already accept writes, sync edits from the outage before the first periodic tick.
+    yield* Effect.forkScoped(booted ? Effect.andThen(syncFiles(initial), periodic) : periodic);
   });
 
-  let booted = false;
   const serve = Effect.scoped(
     Effect.gen(function* () {
       // Each launcher starts with replication stopped, including recovery of a pending trial.

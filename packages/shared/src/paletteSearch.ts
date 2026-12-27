@@ -951,14 +951,13 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
     // Written together as typed: the snippet starts there. Apostrophes are
     // straight in the query, and straightening keeps offsets.
     const straight = (value: string) => value.replace(CURLY_APOSTROPHES, "'");
-    const phraseAt = (pattern: RegExp | null, searched: string) =>
-      pattern === null ? null : (findPhrase(text, searched, pattern)?.start ?? null);
     const together =
-      phraseAt(phrase, straight(plain)) ??
-      (queryNonAscii || NON_ASCII.test(text)
-        ? phraseAt(foldedPhrase, straight((folded ??= foldInPlace(text))))
+      (phrase && findPhrase(text, straight(plain), phrase)) ??
+      (foldedPhrase && (queryNonAscii || NON_ASCII.test(text))
+        ? findPhrase(text, straight(folded ?? foldInPlace(text)), foldedPhrase)
         : null);
-    if (together !== null) return { quality: quality + MESSAGE_PHRASE_BONUS, offset: together };
+    if (together !== null)
+      return { quality: quality + MESSAGE_PHRASE_BONUS, offset: together.start };
     // An exact query matches only written together; a single word must be whole.
     if (exact && (words.length > 1 || quality < 1)) return null;
     // Else the shortest stretch that holds every word: the snippet starts

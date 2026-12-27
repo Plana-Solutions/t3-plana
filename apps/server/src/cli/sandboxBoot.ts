@@ -230,19 +230,22 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
       deps
         .syncFiles(credentials)
         .pipe(
-          Effect.catch((error) =>
+          Effect.tapError((error) =>
             Effect.logWarning("Periodic R2 file sync failed.", { detail: error.detail }),
           ),
         );
     let target = initial;
     const sync = Effect.gen(function* () {
       target = yield* refresh.pipe(Effect.orElseSucceed(() => target));
-      yield* syncFiles(target);
+      yield* syncFiles(target).pipe(Effect.ignore);
     });
     yield* Effect.addFinalizer(() => sync);
     const periodic = sync.pipe(Effect.schedule(Schedule.spaced("60 seconds")));
     // If T3 could already accept writes, sync edits from the outage before the first periodic tick.
-    yield* Effect.forkScoped(booted ? Effect.andThen(syncFiles(initial), periodic) : periodic);
+    const catchUp = booted
+      ? syncFiles(initial).pipe(Effect.retry(Schedule.duration("2 seconds")), Effect.ignore)
+      : Effect.void;
+    yield* Effect.forkScoped(Effect.andThen(catchUp, periodic));
   });
 
   const serve = Effect.scoped(

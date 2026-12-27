@@ -184,6 +184,43 @@ describe("runSandboxBoot", () => {
     }),
   );
 
+  it.effect("retries a failed recovery sync once without fetching credentials again", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeDeps({ dbExists: () => Effect.succeed(true) });
+      let requests = 0;
+      let writes = 0;
+      const deps: SandboxBootDeps = {
+        ...harness.deps,
+        fetchBackupTarget: (url, token) =>
+          Effect.gen(function* () {
+            if (++requests === 1) return yield* offline;
+            const target = yield* harness.deps.fetchBackupTarget(url, token);
+            // Inside the refresh margin, an accidental refresh would make another request.
+            return { ...target, Expiration: "1970-01-01T00:02:00Z" };
+          }),
+        syncFiles: (target) =>
+          Effect.gen(function* () {
+            if (++writes === 1) {
+              return yield* new SandboxBootStepError({
+                reason: "backup_restore_failed",
+                detail: "upload failed",
+              });
+            }
+            yield* harness.deps.syncFiles(target);
+          }),
+      };
+      const fiber = yield* Effect.forkChild(runSandboxBoot(BASE_CONFIG, deps));
+      yield* TestClock.adjust("2 seconds");
+      expect(writes).toBe(1);
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* Ref.get(harness.syncCount)).toBe(1);
+      expect(requests).toBe(2);
+      yield* Deferred.succeed(harness.shutdown, undefined);
+      yield* Fiber.join(fiber);
+      expect(yield* Ref.get(harness.syncCount)).toBe(2);
+    }),
+  );
+
   it.effect("interrupts a pending credential retry on shutdown without starting backups", () =>
     Effect.gen(function* () {
       let attempts = 0;

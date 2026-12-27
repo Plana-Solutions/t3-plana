@@ -1,3 +1,4 @@
+import { useNavigate } from "@tanstack/react-router";
 import {
   isHiddenPlanaUploadPath,
   isTemporaryPlanaUpload,
@@ -11,6 +12,8 @@ import { FolderUpIcon } from "lucide-react";
 import { Fragment, useRef, useState } from "react";
 
 import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
+import { Checkbox } from "../components/ui/checkbox";
+import { useFolderIntakeAvailable } from "./projectSidebarState";
 import { Button } from "../components/ui/button";
 import {
   Dialog,
@@ -27,6 +30,8 @@ import { mcpAppPages } from "../mcpAppPages/state";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { authClient, getPlanaToken } from "../auth/planaAuthClient";
 import { resolvePolicyApiUrl } from "./policyApiUrl";
+
+import { newFolderReview, useFolderReview } from "./useFolderReview";
 
 interface Props {
   readonly environmentId: EnvironmentId;
@@ -58,7 +63,10 @@ function prepareFolder(orgId: string, selection: FileList, folder?: string) {
       files.push({ file, path });
     }
   }
-  return { files, omitted };
+  const oversized =
+    !folder &&
+    new TextEncoder().encode(JSON.stringify(files.map(({ path }) => path))).length > 512 * 1024;
+  return { files, omitted, oversized, review: folder || oversized ? null : newFolderReview() };
 }
 
 interface Progress {
@@ -72,7 +80,9 @@ async function uploadFolder(
   { added, skipped }: Progress,
   signal: AbortSignal,
   onProgress: (progress: Progress) => void,
+  review?: { paths: Set<string>; retryPath: string | undefined },
 ) {
+  if (added + skipped === files.length) return { added, skipped };
   try {
     let token = await getPlanaToken();
     const url = new URL(orgFilesPath(encodeURIComponent(orgId)), apiUrl);
@@ -97,9 +107,16 @@ async function uploadFolder(
         signal.throwIfAborted();
         response = await put(token);
       }
-      if (response.status === 409) skipped++;
-      else if (response.status === 201) added++;
-      else return response.status;
+      if (response.status === 409) {
+        skipped++;
+        if (path === review?.retryPath) {
+          if (!signal.aborted) onProgress({ added, skipped });
+          return path;
+        }
+      } else if (response.status === 201) {
+        added++;
+        review?.paths.add(path);
+      } else return response.status;
       if (!signal.aborted) onProgress({ added, skipped });
     }
     return { added, skipped };
@@ -134,6 +151,9 @@ function FolderPicker(
 ) {
   const gt = useGT();
   const destination = props.destination;
+  const navigate = useNavigate();
+  const review = useFolderReview(props.environmentId, props.app, props.orgId);
+  const [reviewFailed, setReviewFailed] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const active = useRef<AbortController | null>(null);
   const attachPicker = useStableCallback((input: HTMLInputElement | null) => {
@@ -144,8 +164,14 @@ function FolderPicker(
     };
   });
   const [selection, setSelection] = useState<ReturnType<typeof prepareFolder> | null>(null);
+  const available = useFolderIntakeAvailable(
+    props.environmentId,
+    selection && !destination ? props.app : null,
+  );
+  const [reviewRequested, setReviewRequested] = useState(false);
   const [progress, setProgress] = useState<Progress>({ added: 0, skipped: 0 });
   const [busy, setBusy] = useState(false);
+  const [uncertain, setUncertain] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [failure, setFailure] = useState<number | null>(null);
   const files = selection?.files ?? [];
@@ -164,15 +190,47 @@ function FolderPicker(
     setSelection(null);
     destination?.close();
   };
-  const start = async () => {
-    if (active.current || !files.length) return;
+  const start = async (includeRetry = false) => {
+    if (active.current || !selection || !files.length) return;
+    if (uncertain && includeRetry) selection.review?.paths.add(uncertain);
+    setUncertain(null);
+    setReviewFailed(false);
     const controller = new AbortController();
     active.current = controller;
     setBusy(true);
     setFailure(null);
-    const result = await uploadFolder(props, files, progress, controller.signal, setProgress);
+    const batch = reviewRequested ? selection.review : null;
+    const result = await uploadFolder(
+      props,
+      files,
+      progress,
+      controller.signal,
+      setProgress,
+      batch
+        ? {
+            paths: batch.paths,
+            retryPath: failure !== null ? files[done]?.path : undefined,
+          }
+        : undefined,
+    );
     mcpAppPages.applyPagesChanged(appAtomRegistry, props.environmentId, { app: props.app });
     if (controller.signal.aborted) return;
+    if (typeof result === "string") {
+      setUncertain(result);
+      active.current = null;
+      setBusy(false);
+      return;
+    }
+    if (typeof result !== "number" && batch && batch.paths.size > 0) {
+      const accepted = await review(batch, controller.signal).catch(() => false);
+      if (controller.signal.aborted) return;
+      if (!accepted) {
+        setReviewFailed(true);
+        active.current = null;
+        setBusy(false);
+        return;
+      }
+    }
     active.current = null;
     setBusy(false);
     if (typeof result === "number") {
@@ -182,6 +240,17 @@ function FolderPicker(
     const { added, skipped } = result;
     toastManager.add({
       type: "success",
+      ...(batch &&
+        batch.paths.size > 0 && {
+          actionProps: {
+            children: gt`Open thread`,
+            onClick: () =>
+              void navigate({
+                to: "/$environmentId/$threadId",
+                params: { environmentId: props.environmentId, threadId: batch.threadId },
+              }),
+          },
+        }),
       title: gt`Uploaded ${{ added }} files. Skipped ${{ skipped }} existing files.`,
     });
     setSelection(null);
@@ -201,6 +270,9 @@ function FolderPicker(
     }
     setProgress({ added: 0, skipped: 0 });
     setFailure(null);
+    setReviewFailed(false);
+    setUncertain(null);
+    setReviewRequested(false);
     setSelection(batch);
   };
   const Container = props.header ? Fragment : SidebarMenuItem;
@@ -259,6 +331,24 @@ function FolderPicker(
                 are skipped.
               </T>
             </p>
+            {selection?.review && files.length > 0 && (available || reviewRequested) && (
+              <label className="mt-3 flex items-center gap-2 text-sm">
+                <Checkbox
+                  checked={reviewRequested}
+                  disabled={busy || done > 0 || failure !== null}
+                  onCheckedChange={setReviewRequested}
+                />
+                {gt`Review uploaded folder`}
+              </label>
+            )}
+            {available && selection?.oversized && (
+              <p role="alert">
+                <T>
+                  This folder is too large for automatic review. Upload smaller folders for review
+                  or continue with file storage only.
+                </T>
+              </p>
+            )}
             {destination && (
               <div
                 className="my-4 flex flex-col items-center gap-2 rounded-lg border border-dashed p-6 text-sm data-dragging:border-primary data-dragging:bg-primary/10"
@@ -316,11 +406,24 @@ function FolderPicker(
                 </ul>
               </div>
             )}
-            {files.length > 0 && (
+            {files.length > 0 && (busy || done > 0 || failure !== null) && (
               <div className="mt-3 text-muted-foreground text-sm">
                 {done} / {files.length}
                 {(busy || failure !== null) && <p className="break-all">{files[done]?.path}</p>}
               </div>
+            )}
+            {uncertain && (
+              <p role="alert" className="mt-2 break-all text-sm">
+                <T>
+                  We found <Var>{uncertain}</Var> after retrying. It may have been there before this
+                  upload. Include it in the review?
+                </T>
+              </p>
+            )}
+            {reviewFailed && (
+              <p role="alert" className="mt-2 text-destructive text-sm">
+                <T>Could not confirm the review. Retry without uploading again.</T>
+              </p>
             )}
             {failure !== null && (
               <p role="alert" className="mt-2 text-destructive text-sm">
@@ -337,18 +440,26 @@ function FolderPicker(
             <Button variant="outline" onClick={close}>
               <T>Cancel</T>
             </Button>
-            {files.length > 0 && retryable && (
-              <Button disabled={busy} onClick={() => void start()}>
-                {failure !== null ? (
-                  gt`Retry`
-                ) : busy ? (
-                  gt`Uploading…`
-                ) : destination ? (
-                  gt`Upload`
-                ) : (
-                  <T>Upload folder</T>
-                )}
-              </Button>
+            {uncertain ? (
+              <>
+                <Button variant="outline" onClick={() => void start()}>{gt`Skip`}</Button>
+                <Button onClick={() => void start(true)}>{gt`Include in review`}</Button>
+              </>
+            ) : (
+              files.length > 0 &&
+              retryable && (
+                <Button disabled={busy} onClick={() => void start()}>
+                  {failure !== null || reviewFailed ? (
+                    gt`Retry`
+                  ) : busy ? (
+                    gt`Uploading…`
+                  ) : destination ? (
+                    gt`Upload`
+                  ) : (
+                    <T>Upload folder</T>
+                  )}
+                </Button>
+              )
             )}
           </DialogFooter>
         </DialogPopup>

@@ -24771,5 +24771,17 @@
   "a3c77235143b874e": "Oczekiwanie na wczytanie logowania.",
   "fc3218b755579619": "Sprawdzanie połączenia…",
   "4fb7ff89f6c5f46c": "Kosz",
-  "7b0aa21dde485b57": "Otwórz"
+  "7b0aa21dde485b57": "Otwórz",
+  "9e7b685e8a85890f": "Sprawdź przesłany folder",
+  "e9c89ccc4c57818c": "Folder jest za duży do automatycznego przeglądu. Prześlij mniejsze foldery lub kontynuuj bez przeglądu.",
+  "5dea671dffeff81a": "Uwzględnij w przeglądzie",
+  "a7fb3c4a87763816": [
+    "Po ponownej próbie znaleziono plik ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Być może istniał już wcześniej. Uwzględnić go w przeglądzie?"
+  ],
+  "19ee56eba78b72da": "Nie udało się potwierdzić przeglądu. Spróbuj ponownie bez przesyłania plików."
 }

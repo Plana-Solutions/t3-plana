@@ -22979,5 +22979,17 @@
   "a3c77235143b874e": "Väntar på att inloggningen ska laddas.",
   "fc3218b755579619": "Kontrollerar anslutningen…",
   "4fb7ff89f6c5f46c": "Papperskorg",
-  "7b0aa21dde485b57": "Öppna"
+  "7b0aa21dde485b57": "Öppna",
+  "9e7b685e8a85890f": "Granska uppladdad mapp",
+  "e9c89ccc4c57818c": "Mappen är för stor för automatisk granskning. Ladda upp mindre mappar för granskning eller fortsätt med enbart lagring.",
+  "5dea671dffeff81a": "Ta med i granskningen",
+  "a7fb3c4a87763816": [
+    "Vi hittade ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vid det nya försöket. Filen kan ha funnits där sedan tidigare. Vill du ta med den i granskningen?"
+  ],
+  "19ee56eba78b72da": "Granskningen kunde inte bekräftas. Försök igen utan att ladda upp på nytt."
 }

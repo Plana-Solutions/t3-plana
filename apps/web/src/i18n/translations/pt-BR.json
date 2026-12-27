@@ -23147,5 +23147,17 @@
   "a3c77235143b874e": "Aguardando o login carregar.",
   "fc3218b755579619": "Verificando a conexão…",
   "4fb7ff89f6c5f46c": "Lixeira",
-  "7b0aa21dde485b57": "Abrir"
+  "7b0aa21dde485b57": "Abrir",
+  "9e7b685e8a85890f": "Analisar pasta enviada",
+  "e9c89ccc4c57818c": "A pasta é grande demais para a análise automática. Envie pastas menores para análise ou continue apenas com o armazenamento.",
+  "5dea671dffeff81a": "Incluir na análise",
+  "a7fb3c4a87763816": [
+    "Ao tentar novamente, encontramos ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Esse arquivo pode já ter existido antes do envio. Deseja incluí-lo na análise?"
+  ],
+  "19ee56eba78b72da": "Não foi possível confirmar a análise. Tente novamente sem reenviar os arquivos."
 }

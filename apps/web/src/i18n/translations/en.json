@@ -22834,5 +22834,17 @@
   "a3c77235143b874e": "Waiting for sign-in to load.",
   "fc3218b755579619": "Checking connection…",
   "4fb7ff89f6c5f46c": "Trash",
-  "7b0aa21dde485b57": "Open"
+  "7b0aa21dde485b57": "Open",
+  "9e7b685e8a85890f": "Review uploaded folder",
+  "e9c89ccc4c57818c": "This folder is too large for automatic review. Upload smaller folders for review or continue with file storage only.",
+  "5dea671dffeff81a": "Include in review",
+  "a7fb3c4a87763816": [
+    "We found ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " after retrying. It may have been there before this upload. Include it in the review?"
+  ],
+  "19ee56eba78b72da": "Could not confirm the review. Retry without uploading again."
 }

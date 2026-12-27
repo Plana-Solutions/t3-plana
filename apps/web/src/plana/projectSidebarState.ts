@@ -1,3 +1,6 @@
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { mcpAppEnvironment } from "../state/mcpApps";
+import { useEnvironmentQuery } from "../state/query";
 import type { McpAppToolCall } from "../components/chat/McpAppFrame";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
@@ -247,4 +250,54 @@ export const appTool = (
 export function showMoreItems(registry: AtomRegistry.AtomRegistry, key: PageRead) {
   const { result, more } = registry.get(sidebarItems(key));
   if (!result.waiting) more();
+}
+
+function intakeTarget(app: string, action: "register" | "dispatched") {
+  return { pageTool: app + ".show_case", name: app + ".intake." + action };
+}
+
+export function useFolderIntakeAvailable(environmentId: EnvironmentId, app: string | null) {
+  const register = useEnvironmentQuery(
+    app
+      ? mcpAppEnvironment.toolInfoQuery({ environmentId, input: intakeTarget(app, "register") })
+      : null,
+  );
+  const dispatched = useEnvironmentQuery(
+    app
+      ? mcpAppEnvironment.toolInfoQuery({ environmentId, input: intakeTarget(app, "dispatched") })
+      : null,
+  );
+  return register.data?.callable && dispatched.data?.callable;
+}
+
+export async function folderIntake(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  app: string,
+  action: "register" | "dispatched",
+  args: { id: string; orgId?: string; paths?: string[] },
+) {
+  const command = mcpAppEnvironment.callTool;
+  const result = await runAtomCommand(
+    registry,
+    command,
+    {
+      environmentId,
+      input: { ...intakeTarget(app, action), arguments: args },
+    },
+    { label: command.label, reportFailure: false, reportDefect: true },
+  );
+  if (result._tag !== "Success" || result.value.isError) return null;
+  const data = result.value.structuredContent;
+  return data &&
+    typeof data === "object" &&
+    "id" in data &&
+    data.id === args.id &&
+    "dispatched" in data &&
+    typeof data.dispatched === "boolean"
+    ? {
+        dispatched: data.dispatched,
+        context: "context" in data && isPageArguments(data.context) ? data.context : null,
+      }
+    : null;
 }

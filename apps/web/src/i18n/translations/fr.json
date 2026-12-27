@@ -23245,5 +23245,17 @@
   "a3c77235143b874e": "En attente du chargement de la connexion.",
   "fc3218b755579619": "Vérification de la connexion…",
   "4fb7ff89f6c5f46c": "Corbeille",
-  "7b0aa21dde485b57": "Ouvrir"
+  "7b0aa21dde485b57": "Ouvrir",
+  "9e7b685e8a85890f": "Examiner le dossier importé",
+  "e9c89ccc4c57818c": "Ce dossier est trop volumineux pour l’examen automatique. Importez de plus petits dossiers ou continuez sans examen.",
+  "5dea671dffeff81a": "Inclure dans l’examen",
+  "a7fb3c4a87763816": [
+    "Nous avons trouvé ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " au nouvel essai. Ce fichier existait peut-être déjà. Voulez-vous l’inclure dans l’examen ?"
+  ],
+  "19ee56eba78b72da": "Impossible de confirmer l’examen. Réessayez sans les importer à nouveau."
 }

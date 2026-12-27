@@ -23134,5 +23134,17 @@
   "a3c77235143b874e": "Esperando a que cargue el inicio de sesión.",
   "fc3218b755579619": "Comprobando la conexión…",
   "4fb7ff89f6c5f46c": "Papelera",
-  "7b0aa21dde485b57": "Abrir"
+  "7b0aa21dde485b57": "Abrir",
+  "9e7b685e8a85890f": "Revisar carpeta subida",
+  "e9c89ccc4c57818c": "Esta carpeta es demasiado grande para la revisión automática. Sube carpetas más pequeñas para revisarlas o continúa solo con el almacenamiento.",
+  "5dea671dffeff81a": "Incluir en la revisión",
+  "a7fb3c4a87763816": [
+    "Al reintentar, encontramos ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Puede que el archivo ya existiera. ¿Quieres incluirlo en la revisión?"
+  ],
+  "19ee56eba78b72da": "No se pudo confirmar la revisión. Vuelve a intentarlo sin subirlos de nuevo."
 }

@@ -23208,5 +23208,17 @@
   "a3c77235143b874e": "Warte, bis die Anmeldung geladen ist.",
   "fc3218b755579619": "Verbindung wird geprüft…",
   "4fb7ff89f6c5f46c": "Papierkorb",
-  "7b0aa21dde485b57": "Öffnen"
+  "7b0aa21dde485b57": "Öffnen",
+  "9e7b685e8a85890f": "Hochgeladenen Ordner prüfen",
+  "e9c89ccc4c57818c": "Dieser Ordner ist zu groß für die automatische Prüfung. Lade kleinere Ordner zur Prüfung hoch oder speichere nur die Dateien.",
+  "5dea671dffeff81a": "In Prüfung einbeziehen",
+  "a7fb3c4a87763816": [
+    "Beim erneuten Versuch wurde ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " gefunden. Die Datei war möglicherweise schon vorher vorhanden. Soll sie geprüft werden?"
+  ],
+  "19ee56eba78b72da": "Die Prüfung konnte nicht bestätigt werden. Ohne erneutes Hochladen wiederholen."
 }

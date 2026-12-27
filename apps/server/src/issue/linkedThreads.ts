@@ -46,8 +46,14 @@ export const listLinkedIssueThreads = Effect.fn("listLinkedIssueThreads")(
           THEN json_extract(t.payload_json, '$.issues[0].key')
           ELSE 0
         END IN (${issueKey}, 0)
-        AND CASE WHEN json_extract(link.value, '$.key') = ${issueKey}
-          THEN json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
+        AND CASE
+          WHEN link.type != 'object' THEN 0
+          WHEN json_extract(link.value, '$.key') = ${issueKey} THEN
+            json_type(link.value, '$.key') = 'text'
+            AND json_type(link.value, '$.tracker') = 'text'
+            AND json_type(link.value, '$.host') = 'text'
+            AND json_type(link.value, '$.scope') = 'text'
+            AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
           ELSE 0
         END
       ORDER BY "updatedAt" DESC, id ASC

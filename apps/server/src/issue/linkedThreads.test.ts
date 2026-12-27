@@ -16,7 +16,7 @@ it.effect("finds every thread linked to exactly one issue, newest activity first
     const issue = { tracker: "linear", host: "linear.app", scope: "eng", key: "ENG-7" };
     const fixtures = [
       { id: "older", day: 1, issues: [issue] },
-      { id: "newer", day: 2, issues: [{ ...issue, key: "ENG-8" }, issue] },
+      { id: "newer", day: 2, issues: [{ ...issue, key: "ENG-8" }, "broken link", issue] },
       { id: "settled", day: 3, issues: [issue], payload: { settledOverride: "settled" } },
       { id: "archived", day: 4, issues: [issue], archived: true },
       { id: "deleted", day: 5, issues: [issue], deleted: true },
@@ -24,6 +24,7 @@ it.effect("finds every thread linked to exactly one issue, newest activity first
       { id: "other-key", day: 5, issues: [{ ...issue, key: "ENG-70" }] },
       { id: "other-scope", day: 5, issues: [{ ...issue, scope: "design" }] },
       { id: "other-tracker", day: 5, issues: [{ ...issue, tracker: "github" }] },
+      { id: "missing-host", day: 5, issues: [{ ...issue, host: null }] },
       { id: "unlinked", day: 5, issues: [] },
     ];
     for (const fixture of fixtures) {

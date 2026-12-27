@@ -251,6 +251,9 @@ jobs:
           if [[ "$STAGE" == "prod" ]]; then
             policy_url="https://policy.planasolutions.ai"
             jwks_url="https://dashboard.planasolutions.ai/api/plana-auth/jwks"
+          elif [[ "$STAGE" == "dev" ]]; then
+            policy_url="https://plana-policy-api-dev.plana-marketing-site.workers.dev"
+            jwks_url="https://staging.dashboard.planasolutions.ai/api/plana-auth/jwks"
           else
             policy_url=$(sed -nE "s/.*[[:space:]\"']url[[:space:]\"']*:?[[:space:]]*[\"']?(https:\/\/[^[:space:]\"',}]+)[\"']?.*/\1/p" "$RUNNER_TEMP/plana-policy-deploy.log" | tail -n 1 || true)
             if [[ -z "$policy_url" ]]; then

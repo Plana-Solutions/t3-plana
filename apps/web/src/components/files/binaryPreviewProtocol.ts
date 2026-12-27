@@ -10,17 +10,27 @@ export {
 export const BINARY_PREVIEW_MAX_BYTES = ARCHIVE_MAX_BYTES;
 export const SQLITE_PAGE_SIZE = 50;
 
-export function formatArchiveModifiedDate(
-  modified: string | null,
-  locales?: Intl.LocalesArgument,
-): string {
-  if (!modified) return "-";
-  // ZIP times are zone-less wall-clock (no "Z"); formatting them in UTC keeps their calendar
-  // date even when the viewer's zone skips that hour for daylight saving time.
-  const wallClock = !modified.endsWith("Z");
-  const date = new Date(wallClock ? `${modified}Z` : modified);
-  if (Number.isNaN(date.getTime())) return "-";
-  return date.toLocaleDateString(locales, wallClock ? { timeZone: "UTC" } : undefined);
+export function mapArchiveRows<T extends ArchiveRow, R>(
+  entries: Iterable<T>,
+  locales: Intl.LocalesArgument,
+  render: (item: T, modifiedDate: string) => R,
+): R[] {
+  let zipDateFormat: Intl.DateTimeFormat | undefined;
+  function formatModifiedDate(modified: string | null): string {
+    if (!modified) return "-";
+    // ZIP times are zone-less wall-clock (no "Z"); formatting them in UTC keeps their calendar
+    // date even when the viewer's zone skips that hour for daylight saving time.
+    const wallClock = !modified.endsWith("Z");
+    const date = new Date(wallClock ? `${modified}Z` : modified);
+    if (Number.isNaN(date.getTime())) return "-";
+    if (!wallClock) return date.toLocaleDateString(locales);
+    zipDateFormat ??= new Intl.DateTimeFormat(locales, { timeZone: "UTC" });
+    return zipDateFormat.format(date);
+  }
+
+  return [...entries]
+    .sort(compareArchiveRows)
+    .map((item) => render(item, formatModifiedDate(item.modified)));
 }
 
 export interface ArchiveEntry {
@@ -32,10 +42,10 @@ export interface ArchiveEntry {
   link?: string;
 }
 
-type ArchiveRowOrder = Pick<ArchiveEntry, "path" | "directory">;
+type ArchiveRow = Pick<ArchiveEntry, "path" | "directory" | "modified">;
 let archiveNameCollator: Intl.Collator | undefined;
 
-export function compareArchiveRows(a: ArchiveRowOrder, b: ArchiveRowOrder): number {
+function compareArchiveRows(a: ArchiveRow, b: ArchiveRow): number {
   if (a.directory !== b.directory) return a.directory ? -1 : 1;
   archiveNameCollator ??= new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
   return archiveNameCollator.compare(a.path, b.path);

@@ -26,8 +26,7 @@ import {
 } from "./fileSurfaceChrome";
 import {
   BINARY_PREVIEW_MAX_BYTES,
-  compareArchiveRows,
-  formatArchiveModifiedDate,
+  mapArchiveRows,
   SQLITE_PAGE_SIZE,
   type BinaryWorkerRequest,
   type BinaryWorkerResult,
@@ -448,7 +447,7 @@ export default function BinaryViewer(props: {
               </tr>
             </thead>
             <tbody>
-              {[...children.values()].sort(compareArchiveRows).map((item) => (
+              {mapArchiveRows(children.values(), locale, (item, modifiedDate) => (
                 <tr
                   key={item.directory ? `d:${item.path}` : `f:${item.entryPath}`}
                   className="hover:bg-muted/40"
@@ -489,7 +488,7 @@ export default function BinaryViewer(props: {
                     {formatAttachmentSize(item.size, messages, locale)}
                   </td>
                   <td className="w-28 border-b border-border/60 px-3 py-2 text-right whitespace-nowrap text-muted-foreground">
-                    {formatArchiveModifiedDate(item.modified, locale)}
+                    {modifiedDate}
                   </td>
                 </tr>
               ))}

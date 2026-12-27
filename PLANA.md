@@ -14,7 +14,7 @@ Use the [Plana glossary](docs/internals/00_glossary.md#plana) when explaining th
 - **File visibility.** Everyone in the organization can upload and read files. Uploads preserve existing originals and skip duplicate paths. Members can read project files, including outputs an agent saves to a project from a private chat. A file attached only to a private chat stays private.
 - **Projects and chats.** Opening a project starts at an empty project chat so moving from a property into a project feels distinct. Nothing runs until the user sends a message. The project overview stays accessible from the chat. Starting a chat inside a project links the chat to that project. Outside a project you can ask about any accessible property. A heating project can span Fålhagen 12:3 and Kungsängen 25:1, so its chats belong to the project even when a question concerns only one property.
 - **Properties.** Opening a property keeps the current sidebar. Its standalone MCP page shows details, files and linked projects without a separate chat history. Adding a property to a message supplies context for that question.
-- **Workspaces.** Each person has a [separate sandbox](docs/operations/06_plana-auth.md#terms). Keep T3 workspaces hidden. A linked workspace can provide skills and instructions without asking the user to classify their project. Creating a project or property never requires creating a workspace for that record.
+- **Workspaces.** Each person has a [separate sandbox](docs/operations/06_plana-auth.md#terms). Keep T3 workspaces hidden. Project chats start in the environment's scratch workspace. Creating a project or property never requires creating a workspace for that record.
 - **Project identity.** Within an organization, the Executor app, desk and case key together identify a Plana project. Bygglov and Förvärv can each have a case numbered 7.
 
 ## Product boundaries
@@ -36,7 +36,7 @@ The product owner approves changes to this model. When an explicit decision supe
 
 1. **Reuse upstream first.** Build on upstream primitives (managed policy, settings locks, MCP app frame, relay, `vp`, `client-runtime`) instead of parallel implementations.
 2. **Extend upstream directly for missing capabilities.** When upstream lacks a hook, flag, or seam, add a clean, idiomatic extension directly in the fork rather than layering wrapper scripts or monkey-patches around it.
-3. **Isolate Plana product code.** Put Plana-specific UI, domain logic, and infrastructure in fork-owned paths (`apps/web/src/plana/`, `packages/sandbox-core/`, `packages/shared/src/plana*`, `infra/plana/`, `infra/executor/`) and wire them into upstream through the smallest possible seam. Files that exist only in the fork never conflict on sync.
+3. **Isolate Plana product code.** Put Plana-specific UI, domain logic, and infrastructure in fork-owned paths (`apps/web/src/plana/`, `packages/shared/src/plana*`, `infra/plana/`, `infra/executor/`) and wire them into upstream through the smallest possible seam. Files that exist only in the fork never conflict on sync.
 4. **No polling, retries, or timers in React components—put lifecycle orchestration in `packages/client-runtime`.**
 5. **A `t3code/no-unreasoned-state-sync` disable in fork code without a named runtime owner service is a smell.**
 

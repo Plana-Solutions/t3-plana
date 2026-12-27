@@ -5,7 +5,11 @@ import {
   scopeThreadRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { canSnooze, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import {
@@ -21,7 +25,7 @@ import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-react";
+import { msg, useGT } from "gt-react";
 import { useRouter } from "@tanstack/react-router";
 
 import { getFallbackThreadIdAfterDelete, pinOrderKeyBetween } from "../components/Sidebar.logic";
@@ -226,6 +230,41 @@ export async function navigateAfterThreadDeletion(navigate: () => Promise<void>)
       }),
     );
   }
+}
+
+export function useRenameThread({ showErrorDetails = true } = {}) {
+  const gt = useGT();
+  const update = useOrchestrationCommand(threadEnvironment.updateMetadata, {
+    reportFailure: false,
+  });
+  return async (
+    { environmentId, threadId }: ScopedThreadRef,
+    originalTitle: string,
+    value: string,
+  ) => {
+    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
+    const title = value.trim();
+    if (!title) {
+      toastManager.add({ type: "warning", title: gt`Thread title cannot be empty` });
+      return;
+    }
+    if (title === originalTitle) return;
+    const result = await update({ environmentId, input: { threadId, title } });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Failed to rename thread`,
+          ...(showErrorDetails
+            ? {
+                description:
+                  thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`An error occurred.`,
+              }
+            : {}),
+        }),
+      );
+    }
+  };
 }
 
 function useMarkThreadUnread() {

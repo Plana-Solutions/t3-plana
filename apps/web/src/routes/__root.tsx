@@ -1,6 +1,7 @@
 import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
+  CatchBoundary,
   Outlet,
   Link,
   redirect,
@@ -12,25 +13,13 @@ import {
 } from "@tanstack/react-router";
 import { msg, T, useGT, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import {
-  Component,
-  lazy,
-  type ReactNode,
-  Suspense,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-} from "react";
+import { lazy, type ReactNode, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { PlanaFeedback } from "../plana/PlanaFeedback";
 import { McpAppPageHost } from "../mcpAppPages/McpAppPageHost";
-import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { PlanaSignInGate } from "../auth/PlanaSignInGate";
 import { isAuthPagePath } from "../auth/signInRedirect";
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { useAppName } from "../hooks/useAppName";
-import { STARTING_LOOK } from "../plana/startingLook";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
@@ -122,28 +111,18 @@ const ThemeEditorHost = lazy(() =>
   import("../components/settings/ThemeEditorHost").then((m) => ({ default: m.ThemeEditorHost })),
 );
 
-class OptionalHostBoundary extends Component<
-  { readonly children: ReactNode },
-  { readonly failed: boolean }
-> {
-  override state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  override componentDidCatch(error: unknown) {
-    if (isChunkLoadError(error) && reloadOnceForChunkLoadError()) return;
-    console.error("Optional host failed to render", error);
-  }
-  override render() {
-    return this.state.failed ? null : this.props.children;
-  }
-}
-
 function LazyHost({ children }: { readonly children: ReactNode }) {
   return (
-    <OptionalHostBoundary>
+    <CatchBoundary
+      getResetKey={() => 0}
+      errorComponent={() => null}
+      onCatch={(error) => {
+        if (isChunkLoadError(error) && reloadOnceForChunkLoadError()) return;
+        console.error("Optional host failed to render", error);
+      }}
+    >
       <Suspense fallback={null}>{children}</Suspense>
-    </OptionalHostBoundary>
+    </CatchBoundary>
   );
 }
 
@@ -196,7 +175,7 @@ export const Route = createRootRoute({
   errorComponent: RootRouteErrorView,
   notFoundComponent: RootRouteNotFoundView,
   head: () => ({
-    meta: [{ name: "title", content: STARTING_LOOK?.policy.ui?.appName ?? APP_DISPLAY_NAME }],
+    meta: [{ name: "title", content: APP_DISPLAY_NAME }],
   }),
 });
 
@@ -339,14 +318,13 @@ function RootRouteBranch() {
     </CommandPalette>
   );
 
-  const appShell = isPlanaAuthConfigured() ? <PlanaFeedback>{shell}</PlanaFeedback> : shell;
   return (
     <>
       <ChatGptWelcomeCoordinator />
       {isWelcome ? (
         <>
           {appHosts}
-          {appShell}
+          {shell}
         </>
       ) : (
         <FirstRunGate
@@ -357,7 +335,7 @@ function RootRouteBranch() {
           {primaryEnvironmentAuthenticated ? (
             <EventRouter skipInitialBootstrapNavigation={returningFromWelcome} />
           ) : null}
-          {appShell}
+          {shell}
         </FirstRunGate>
       )}
       {/* Above both shells and the router, so drafts survive navigation, including to /welcome. */}
@@ -458,9 +436,8 @@ const MAX_ERROR_CAUSE_DEPTH = 5;
 
 // Use only pathname to keep query tokens off the clipboard.
 function errorReport(error: unknown, pathname: string): string {
-  const brandName = STARTING_LOOK?.policy.ui?.appName ?? APP_DISPLAY_NAME;
   const lines = [
-    `${brandName} ${APP_VERSION}`,
+    `${APP_DISPLAY_NAME} ${APP_VERSION}`,
     `Path: ${pathname}`,
     `Time: ${new Date().toISOString()}`,
     "",

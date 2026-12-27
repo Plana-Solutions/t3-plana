@@ -9,7 +9,7 @@ ARG T3_STATE_ROOT
 ARG R2_MOUNT_INSTALL
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates curl file git jq less procps \
-    python3 ripgrep sudo tmux tzdata unzip wget xz-utils zip \
+    python3 ripgrep sudo tmux tzdata unzip util-linux wget xz-utils zip \
   && rm -rf /var/lib/apt/lists/* \
   && curl -fsSL "$CLOUDFLARED_URL" -o "$CLOUDFLARED_PATH" \
   && echo "$CLOUDFLARED_SHA256  $CLOUDFLARED_PATH" | sha256sum -c - \

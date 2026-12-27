@@ -214,13 +214,20 @@ describe("McpAppFrame", () => {
 });
 
 describe("McpAppFrameView as a page", () => {
+  const pageProps = (tool: string, args: Record<string, unknown> = {}) => ({
+    environmentId: EnvironmentId.make("environment"),
+    target: { pageTool: tool },
+    app: { attachmentId: "attachment", server: "executor", tool, resourceUri: "ui://items/list" },
+    toolCall: { tool: { name: tool }, arguments: args, result: { content: [] } },
+  });
+
   it.each([
-    { target: "button", destructive: false, writes: 1 },
-    { target: "button", destructive: true, writes: 0 },
-    { target: "div", destructive: false, writes: 0 },
+    { target: "button", destructive: false },
+    { target: "button", destructive: true },
+    { target: "div", destructive: false },
   ])(
-    "allows $writes writes before asking after a $target click (destructive $destructive)",
-    async ({ target, destructive, writes }) => {
+    "asks before writing after a $target click (destructive $destructive)",
+    async ({ target, destructive }) => {
       setup(
         injectMcpAppDocumentBootstrap(
           `
@@ -246,21 +253,12 @@ describe("McpAppFrameView as a page", () => {
         await using screen = await render(
           <div style={{ height: 300 }}>
             <McpAppFrameView
-              environmentId={EnvironmentId.make("environment")}
-              target={{ pageTool: "items.show" }}
-              app={{
-                attachmentId: "attachment",
-                server: "executor",
-                tool: "items.show",
-                resourceUri: "ui://items/list",
-              }}
-              toolCall={{ tool: { name: "items.show" }, arguments: {}, result: { content: [] } }}
+              {...pageProps("items.show")}
               active
               handlers={{
                 sendMessage: undefined,
                 updateModelContext,
                 afterChange,
-                skipToolConfirmation: (name) => name === "items.save",
               }}
             />
           </div>,
@@ -268,7 +266,7 @@ describe("McpAppFrameView as a page", () => {
         await vi.waitFor(() => expect(updateModelContext).toHaveBeenCalled());
         await userEvent.click(screen.getByTitle("executor app"));
         await vi.waitFor(() => expect(readConfirmDialogState().status).toBe("confirming"));
-        expect(afterChange).toHaveBeenCalledTimes(writes);
+        expect(afterChange).not.toHaveBeenCalled();
       } finally {
         unsubscribe();
       }
@@ -280,15 +278,7 @@ describe("McpAppFrameView as a page", () => {
     const updateModelContext = vi.fn(async () => {});
     await using _screen = await render(
       <McpAppFrameView
-        environmentId={EnvironmentId.make("environment")}
-        target={{ pageTool: "items.show_items" }}
-        app={{
-          attachmentId: "attachment",
-          server: "executor",
-          tool: "items.show_items",
-          resourceUri: "ui://items/list",
-        }}
-        toolCall={{ tool: { name: "items.show_items" }, arguments: {}, result: { content: [] } }}
+        {...pageProps("items.show_items")}
         active={false}
         handlers={{ sendMessage: undefined, updateModelContext }}
       />,
@@ -301,16 +291,16 @@ describe("McpAppFrameView as a page", () => {
     expect(commands.labels).toEqual([]);
   });
 
-  it("updates the stylesheet and row call without reloading the app", async () => {
+  it("updates the row call without reloading the app", async () => {
     setup(
       injectMcpAppDocumentBootstrap(
-        `<style>html{--source:template}</style><script>
+        `<script>
 addEventListener("message", (event) => {
   if (event.data?.id === "init" && event.data.result.hostContext.toolInfo?.tool.name === "items.show_item") {
     parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized" }, "*");
   }
   if (event.data?.method !== "ui/notifications/tool-input") return;
-  const text = event.data.params.arguments.id + ":" + getComputedStyle(document.documentElement).getPropertyValue("--source");
+  const text = event.data.params.arguments.id;
   parent.postMessage({ jsonrpc: "2.0", id: text, method: "ui/update-model-context", params: { content: [{ type: "text", text }] } }, "*");
 });
 parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params: {} }, "*");
@@ -323,43 +313,27 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
       seen.push(params.content);
     });
     // StrictMode attaches a late-mounting frame twice; the second host still needs the call.
-    const page = (id: string, documentCss?: string) => (
+    const page = (id: string) => (
       <StrictMode>
         <McpAppFrameView
-          environmentId={EnvironmentId.make("environment")}
-          target={{ pageTool: "items.show_item" }}
-          app={{
-            attachmentId: "attachment",
-            server: "executor",
-            tool: "items.show_item",
-            resourceUri: "ui://items/list",
-          }}
-          toolCall={{
-            tool: { name: "items.show_item" },
-            arguments: { id },
-            result: { content: [] },
-          }}
-          documentCss={documentCss}
+          {...pageProps("items.show_item", { id })}
           active
           handlers={{ sendMessage: undefined, updateModelContext }}
         />
       </StrictMode>
     );
     asset.loading = true;
-    await using screen = await render(page("1", "html{--source:host}"));
+    await using screen = await render(page("1"));
     asset.loading = false;
-    await screen.rerender(page("1", "html{--source:host}"));
+    await screen.rerender(page("1"));
     const frame = screen.getByTitle("executor app").element();
-    await vi.waitFor(() => expect(seen).toEqual([[{ type: "text", text: "1:host" }]]));
-    await screen.rerender(page("2", ""));
+    await vi.waitFor(() => expect(seen).toEqual([[{ type: "text", text: "1" }]]));
+    await screen.rerender(page("2"));
     await vi.waitFor(() =>
-      expect(seen).toEqual([
-        [{ type: "text", text: "1:host" }],
-        [{ type: "text", text: "2:template" }],
-      ]),
+      expect(seen).toEqual([[{ type: "text", text: "1" }], [{ type: "text", text: "2" }]]),
     );
-    await screen.rerender(page("3", "html{--source:late}"));
-    await vi.waitFor(() => expect(seen.at(-1)).toEqual([{ type: "text", text: "3:late" }]));
+    await screen.rerender(page("3"));
+    await vi.waitFor(() => expect(seen.at(-1)).toEqual([{ type: "text", text: "3" }]));
     expect(screen.getByTitle("executor app").element()).toBe(frame);
   });
 });

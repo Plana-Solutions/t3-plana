@@ -8,7 +8,6 @@ import {
   orgProjectsPrefix,
   projectFileKey,
   projectFilesPrefix,
-  projectOutputKey,
   projectOutputsPrefix,
   signProjectFilesToken,
   verifyProjectFilesToken,
@@ -32,16 +31,12 @@ describe("project file paths", () => {
     expect(projectFileKey(acme.orgId, slug, "Genova - Piloter/Ritningar/Plan 1 – kök.pdf")).toBe(
       "orgs/org_2AcmeAcmeAcme/projects/helgafjall/files/Genova - Piloter/Ritningar/Plan 1 – kök.pdf",
     );
-    expect(projectOutputKey(acme.orgId, slug, "rapport.md")).toBe(
-      "orgs/org_2AcmeAcmeAcme/projects/helgafjall/outputs/rapport.md",
-    );
   });
 
   it("accepts an unsorted folder before any project exists", () => {
     expect(projectFileKey("acme", undefined, "Fålhagen/Plan 1.pdf")).toBe(
       "orgs/acme/files/Fålhagen/Plan 1.pdf",
     );
-    expect(projectOutputKey("acme", undefined, "index.csv")).toBe("orgs/acme/outputs/index.csv");
     for (const id of ["", "..", "acme/projects", "acme/../other"]) {
       expect(() => projectFilesPrefix(id)).toThrow();
     }
@@ -50,7 +45,6 @@ describe("project file paths", () => {
   it("refuses paths that would leave their folder", () => {
     for (const path of ["", "../outputs/x", "a//b", "/abs", "a/./b", "a/"]) {
       expect(() => projectFileKey(acme.orgId, slug, path)).toThrow();
-      expect(() => projectOutputKey(acme.orgId, slug, path)).toThrow();
     }
   });
 });

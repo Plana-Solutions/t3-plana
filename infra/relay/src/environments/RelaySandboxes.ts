@@ -6,13 +6,13 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Stream from "effect/Stream";
 
+import { optionalNonEmptyRedacted } from "@t3tools/shared/planaOptionalConfig";
 import { isPreviewStage } from "../previewStages.ts";
 import { RelaySandboxEnsureDeadLetterQueue, RelaySandboxEnsureQueue } from "../queues.ts";
 import * as EnvironmentWakeClient from "./EnvironmentWakeClient.ts";
@@ -56,25 +56,8 @@ const layerWakeBinding = Layer.effect(
       Layer.provide(Layer.succeed(HttpClient.HttpClient, clientOpt.value)),
     );
     // Fresh client per call: Cloudflare refuses I/O objects made during another request.
-    const call = <A, E>(
-      use: (client: EnvironmentWakeClient.EnvironmentWakeRpcClient) => Effect.Effect<A, E>,
-    ) =>
-      RpcClient.make(EnvironmentWakeRpcs).pipe(
-        Effect.flatMap(use),
-        Effect.provide(protocol),
-        Effect.scoped,
-      );
-    return Option.some(
-      EnvironmentWakeClient.makeRpc({
-        retainIdleTunnel: (t) => call((c) => c.retainIdleTunnel(t)),
-        ensureSandbox: (r) => call((c) => c.ensureSandbox(r)),
-        restartSandbox: (r) => call((c) => c.restartSandbox(r)),
-        stopSandbox: (r) => call((c) => c.stopSandbox(r)),
-        deleteSandbox: (r) => call((c) => c.deleteSandbox(r)),
-        keepSandboxAwake: (r) => call((c) => c.keepSandboxAwake(r)),
-        probeBootPhase: (r) => call((c) => c.probeBootPhase?.(r) ?? Effect.succeed(null)),
-      }),
-    );
+    const client = RpcClient.make(EnvironmentWakeRpcs).pipe(Effect.provide(protocol));
+    return Option.some(EnvironmentWakeClient.makeRpc(client));
   }).pipe(Effect.orDie),
 );
 
@@ -90,70 +73,41 @@ const layerPolicyBinding = Layer.effect(
     const keyName = isPreviewStage(stage)
       ? "PLANA_PREVIEW_POLICY_SIGNING_KEY"
       : "PLANA_POLICY_SIGNING_KEY";
-    const signingKey = Option.filter(
-      yield* Config.option(Config.Redacted(keyName)),
-      (v) => Redacted.value(v).trim().length > 0,
-    );
+    const signingKey = yield* optionalNonEmptyRedacted(keyName);
     if (Option.isNone(policyClientOption) || Option.isNone(signingKey)) {
       return { client: policyClientOption, options: undefined };
     }
-    const policyClient = policyClientOption.value;
-    const policyBaseUrl = "http://plana-policy/";
-    const resolveMemberships = RelayPolicyProxy.makeOrgMembershipsResolver({
-      policyToken: signingKey.value,
-      policyBaseUrl,
-      policyClient,
-    });
+    const connection = {
+      policySigningKey: signingKey.value,
+      policyBaseUrl: "http://plana-policy/",
+      policyClient: policyClientOption.value,
+    };
     return {
       client: policyClientOption,
       options: {
-        surveyId: Option.getOrUndefined(
-          yield* Config.option(Config.String("PLANA_POSTHOG_SURVEY_ID")),
-        ),
-        projectToken: Option.getOrUndefined(
-          yield* Config.option(Config.Redacted("PLANA_POSTHOG_PROJECT_TOKEN")),
-        ),
-        policySigningKey: signingKey.value,
-        policyBaseUrl,
-        policyClient,
-        resolveMemberships,
+        ...connection,
+        resolveMemberships: RelayPolicyProxy.makeOrgMembershipsResolver(connection),
       },
     };
   }).pipe(Effect.orDie),
 );
 
-const makePolicyProxyLayer = (
-  runtimeContext: Alchemy.BaseRuntimeContext,
-  wakeObjects: Effect.Success<typeof SandboxWakeObject.SandboxWakeObject>,
+// Built once per isolate: `fetch` rebuilds its layers per request, which would empty the org cache.
+const makePolicyProxyLayer = Effect.fnUntraced(function* (
   options: RelayPolicyProxy.PolicyBinding["Service"]["options"],
-) => {
+) {
   if (!options) return RelayPolicyProxy.layerNoop;
   return Layer.succeed(
     RelayPolicyProxy.RelayPolicyProxy,
-    RelayPolicyProxy.makeLive({
+    yield* RelayPolicyProxy.makeLive({
       ...options,
       resolveOrgId: Effect.fn("RelaySandboxes.resolveOrgId")(function* (userId: string) {
-        const [selected, memberships] = yield* Effect.all(
-          [
-            wakeObjects
-              .getByName(userId)
-              .getSelectedOrgId()
-              .pipe(
-                Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
-                Effect.orElseSucceed(() => null),
-              ),
-            options.resolveMemberships(userId).pipe(Effect.map((result) => result.organizationIds)),
-          ],
-          { concurrency: 2 },
-        );
-        if (memberships.length === 0) return null;
-        return selected !== null && memberships.includes(selected)
-          ? selected
-          : (memberships[0] ?? null);
+        const { organizationIds } = yield* options.resolveMemberships(userId);
+        return organizationIds[0] ?? null;
       }),
     }),
   );
-};
+});
 
 export const layerBindings = SandboxWakeObject.layer.pipe(
   Layer.provideMerge(layerWakeBinding),
@@ -167,7 +121,7 @@ export const make = Effect.fnUntraced(function* (runtimeContext: Alchemy.BaseRun
   const binding = yield* EnvironmentWakeClient.SandboxWakeBinding;
   const wakeObjects = yield* SandboxWakeObject.SandboxWakeObject;
   const { client: policyClient, options } = yield* RelayPolicyProxy.PolicyBinding;
-  const policyProxyLayer = makePolicyProxyLayer(runtimeContext, wakeObjects, options);
+  const policyProxyLayer = yield* makePolicyProxyLayer(options);
   if (Option.isNone(binding)) {
     return {
       layer: Layer.mergeAll(
@@ -236,14 +190,6 @@ export const make = Effect.fnUntraced(function* (runtimeContext: Alchemy.BaseRun
           (o) => o.changeMembership(change),
           "Sandbox membership update failed",
           false,
-        ),
-      ),
-      setSelectedOrgId: Effect.fn("SandboxWake.setSelectedOrgId")((userId, orgId) =>
-        callObj(
-          userId,
-          (o) => o.setSelectedOrgId(orgId),
-          "Sandbox setSelectedOrgId failed",
-          undefined,
         ),
       ),
       clear: Effect.fn("SandboxWake.clear")((userId) =>

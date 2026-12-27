@@ -8,12 +8,11 @@ import { type AuthMcpApprovalDetails, EnvironmentId } from "@t3tools/contracts";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT } from "gt-react";
-import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useState } from "react";
 
 import { m } from "../../i18n/messages";
 
-import { signOutOfPlana, usePlanaAuth } from "../../auth/planaAuthClient";
-import { openSignIn } from "../../auth/signInRedirect";
+import { signOutOfPlana } from "../../auth/planaAuthClient";
 import { runConnectMcpApproval } from "../../state/connectMcpApproval";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -87,18 +86,7 @@ export function ApproveAgentSurface() {
   const [transport] = useState(() =>
     environmentId === null ? null : connectTransport(environmentId, setEnvironment),
   );
-  const { isLoaded, isSignedIn } = usePlanaAuth();
   const session = useAtomValue(managedRelaySessionAtom);
-  const signInOpened = useRef(false);
-
-  const openSignInOnLoad = useEffectEvent(openSignIn);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the sign-in page once the session has loaded and nobody is signed in
-  useEffect(() => {
-    if (!isLoaded || isSignedIn || signInOpened.current || framed) return;
-    signInOpened.current = true;
-    openSignInOnLoad();
-  }, [framed, isLoaded, isSignedIn]);
 
   if (environmentId === null || transport === null) {
     return (
@@ -118,7 +106,7 @@ export function ApproveAgentSurface() {
     );
   }
 
-  if (!isLoaded || (isSignedIn && session === null)) {
+  if (session === null) {
     return (
       <StandalonePage>
         <StandalonePageHeader
@@ -128,21 +116,6 @@ export function ApproveAgentSurface() {
         />
         <Spinner className="mt-6" size="lg" tone="muted" />
       </StandalonePage>
-    );
-  }
-
-  if (!isSignedIn) {
-    return (
-      <Message
-        title={gt`Sign in to approve`}
-        description={gt`Sign in to T3 Connect with the account this environment is linked to.`}
-      >
-        <div className="mt-6">
-          <Button type="button" onClick={openSignIn}>
-            <T>Sign in</T>
-          </Button>
-        </div>
-      </Message>
     );
   }
 
@@ -176,20 +149,11 @@ export function ApproveAgentSurface() {
   );
 }
 
-function Message({
-  title,
-  description,
-  children,
-}: {
-  readonly title: string;
-  readonly description: string;
-  readonly children?: ReactNode;
-}) {
+function Message({ title, description }: { readonly title: string; readonly description: string }) {
   const gt = useGT();
   return (
     <StandalonePage>
       <StandalonePageHeader context={gt`Agent sign-in`} title={title} description={description} />
-      {children}
     </StandalonePage>
   );
 }

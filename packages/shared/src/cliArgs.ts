@@ -9,6 +9,23 @@ export interface ParseCliArgsOptions {
   readonly valueFlags?: readonly string[];
 }
 
+export const quoteCliArg = (value: string) => `"${value.replace(/["\\$`]/g, "\\$&")}"`;
+
+// Preserve repeated options and everything after the first separator in a TOML override.
+export function splitCliFlag(token: string, compactFlags: string) {
+  const arg =
+    token.startsWith("-") &&
+    token.length > 2 &&
+    compactFlags.includes(token[1]!) &&
+    token[2] !== "="
+      ? token.slice(0, 2) + "=" + token.slice(2)
+      : token;
+  const eq = arg.indexOf("=");
+  return eq === -1
+    ? { arg, flag: arg, inline: undefined }
+    : { arg, flag: arg.slice(0, eq), inline: arg.slice(eq + 1) };
+}
+
 export function tokenizeCliArgs(args?: string): ReadonlyArray<string> {
   const input = args;
   if (!input) return [];

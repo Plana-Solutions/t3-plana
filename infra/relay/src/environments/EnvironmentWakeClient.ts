@@ -1,14 +1,12 @@
 import {
+  type EnvironmentWakeRpcs,
   type EnvironmentWakeTarget,
   type SandboxAccountRequest,
   type SandboxBootPhase,
-  type SandboxDeleteRequest,
   SandboxEnsureErrorReason as ContractSandboxEnsureErrorReason,
   type SandboxEnsureRequest,
   type SandboxEnsureResult,
   type SandboxEnsureRpcError,
-  type SandboxKeepAwakeRequest,
-  type SandboxRestartRequest,
 } from "@t3tools/contracts/sandbox";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Context from "effect/Context";
@@ -16,6 +14,9 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import type * as Scope from "effect/Scope";
+import type * as Rpc from "effect/rpc/Rpc";
+import type * as RpcGroup from "effect/rpc/RpcGroup";
 import type * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Schema from "effect/Schema";
 
@@ -42,17 +43,11 @@ export class SandboxEnsureError extends Schema.TaggedError<SandboxEnsureError>()
 
 type RpcCall<A> = Effect.Effect<A, SandboxEnsureRpcError | RpcClientError.RpcClientError>;
 
-export interface EnvironmentWakeRpcClient {
-  readonly retainIdleTunnel: (
-    target: EnvironmentWakeTarget,
-  ) => Effect.Effect<boolean, RpcClientError.RpcClientError>;
-  readonly keepSandboxAwake: (request: SandboxKeepAwakeRequest) => RpcCall<void>;
-  readonly ensureSandbox: (request: SandboxEnsureRequest) => RpcCall<SandboxEnsureResult>;
-  readonly restartSandbox: (request: SandboxRestartRequest) => RpcCall<void>;
-  readonly stopSandbox: (request: SandboxAccountRequest) => RpcCall<void>;
-  readonly deleteSandbox: (request: SandboxDeleteRequest) => RpcCall<void>;
-  readonly probeBootPhase?: (request: SandboxAccountRequest) => RpcCall<SandboxBootPhase | null>;
-}
+export type EnvironmentWakeRpcClient = {
+  readonly [R in RpcGroup.Rpcs<typeof EnvironmentWakeRpcs> as R["_tag"]]: (
+    request: Rpc.Payload<R>,
+  ) => Effect.Effect<Rpc.Success<R>, Rpc.Error<R> | RpcClientError.RpcClientError>;
+};
 
 export class SandboxWakeBinding extends Context.Service<
   SandboxWakeBinding,
@@ -68,13 +63,13 @@ export class EnvironmentWakeClient extends Context.Service<
       request: SandboxEnsureRequest,
     ) => Effect.Effect<SandboxEnsureResult, SandboxEnsureError>;
     readonly restartSandbox: (
-      request: SandboxRestartRequest,
+      request: SandboxAccountRequest,
     ) => Effect.Effect<void, SandboxEnsureError>;
     readonly stopSandbox: (
       request: SandboxAccountRequest,
     ) => Effect.Effect<void, SandboxEnsureError>;
     readonly deleteSandbox: (
-      request: SandboxDeleteRequest,
+      request: SandboxAccountRequest,
     ) => Effect.Effect<void, SandboxEnsureError>;
     readonly probeBootPhase: (userId: string) => Effect.Effect<SandboxBootPhase | null>;
   }
@@ -99,30 +94,37 @@ export const layerNoop = Layer.succeed(
   }),
 );
 
-const callWorker = <A>(call: RpcCall<A>, timeout: Duration.Input) =>
-  call.pipe(
-    Effect.timeoutOrElse({
-      duration: timeout,
-      orElse: () => Effect.fail(new SandboxEnsureError({ reason: "timed_out" })),
-    }),
-    Effect.catchTags({
-      SandboxEnsureRpcError: (cause) =>
-        Effect.fail(new SandboxEnsureError({ reason: cause.reason, cause })),
-      RpcClientError: (cause) =>
+export const makeRpc = (
+  acquire: Effect.Effect<EnvironmentWakeRpcClient, never, Scope.Scope>,
+): EnvironmentWakeClient["Service"] => {
+  const callWorker = <A>(
+    timeout: Duration.Input,
+    call: (client: EnvironmentWakeRpcClient) => RpcCall<A>,
+  ) =>
+    acquire.pipe(
+      Effect.flatMap(call),
+      Effect.scoped,
+      Effect.timeoutOrElse({
+        duration: timeout,
+        orElse: () => Effect.fail(new SandboxEnsureError({ reason: "timed_out" })),
+      }),
+      Effect.catchTags({
+        SandboxEnsureRpcError: (cause) =>
+          Effect.fail(new SandboxEnsureError({ reason: cause.reason, cause })),
+        RpcClientError: (cause) =>
+          Effect.fail(new SandboxEnsureError({ reason: "rpc_failed", cause })),
+      }),
+      // A rejected service-binding fetch surfaces as a defect, not an RPC error.
+      Effect.catchDefect((cause) =>
         Effect.fail(new SandboxEnsureError({ reason: "rpc_failed", cause })),
-    }),
-    // A rejected service-binding fetch surfaces as a defect, not an RPC error.
-    Effect.catchDefect((cause) =>
-      Effect.fail(new SandboxEnsureError({ reason: "rpc_failed", cause })),
-    ),
-  );
+      ),
+    );
 
-export const makeRpc = (client: EnvironmentWakeRpcClient): EnvironmentWakeClient["Service"] =>
-  EnvironmentWakeClient.of({
+  return EnvironmentWakeClient.of({
     // Fail safe: skip tunnel reclamation on transient RPC errors rather than deleting a live tunnel.
     retainIdleTunnel: Effect.fn("EnvironmentWakeClient.retainIdleTunnel")(function* (target) {
       if (target.environmentId !== sandboxEnvironmentIdForUser(target.userId)) return false;
-      return yield* callWorker(client.retainIdleTunnel(target), "2 seconds").pipe(
+      return yield* callWorker("2 seconds", (client) => client.retainIdleTunnel(target)).pipe(
         Effect.catch((error) =>
           Effect.logWarning("Environment wake RPC failed during idle-tunnel retention check", {
             environmentId: target.environmentId,
@@ -133,7 +135,9 @@ export const makeRpc = (client: EnvironmentWakeRpcClient): EnvironmentWakeClient
     }),
     keepSandboxAwake: Effect.fn("EnvironmentWakeClient.keepSandboxAwake")(function* (target) {
       if (target.environmentId !== sandboxEnvironmentIdForUser(target.userId)) return;
-      yield* callWorker(client.keepSandboxAwake({ userId: target.userId }), "6 seconds").pipe(
+      yield* callWorker("6 seconds", (client) =>
+        client.keepSandboxAwake({ userId: target.userId }),
+      ).pipe(
         Effect.catch((error) =>
           Effect.logWarning("Could not keep the sandbox awake", {
             environmentId: target.environmentId,
@@ -142,26 +146,22 @@ export const makeRpc = (client: EnvironmentWakeRpcClient): EnvironmentWakeClient
         ),
       );
     }),
-    ensureSandbox: Effect.fn("EnvironmentWakeClient.ensureSandbox")(function* (request) {
-      return yield* callWorker(client.ensureSandbox(request), "60 seconds");
-    }),
-    restartSandbox: Effect.fn("EnvironmentWakeClient.restartSandbox")(function* (request) {
-      return yield* callWorker(client.restartSandbox(request), "45 seconds");
-    }),
-    stopSandbox: Effect.fn("EnvironmentWakeClient.stopSandbox")((request) =>
-      callWorker(client.stopSandbox(request), "30 seconds"),
+    ensureSandbox: Effect.fn("EnvironmentWakeClient.ensureSandbox")((request) =>
+      callWorker("60 seconds", (client) => client.ensureSandbox(request)),
     ),
-    deleteSandbox: Effect.fn("EnvironmentWakeClient.deleteSandbox")(function* (request) {
-      return yield* callWorker(client.deleteSandbox(request), "45 seconds");
-    }),
-    probeBootPhase: Effect.fn("EnvironmentWakeClient.probeBootPhase")(function* (userId) {
-      return client.probeBootPhase
-        ? yield* callWorker(client.probeBootPhase({ userId }), "6 seconds").pipe(
-            Effect.orElseSucceed(() => null),
-          )
-        : null;
-    }),
+    restartSandbox: Effect.fn("EnvironmentWakeClient.restartSandbox")((request) =>
+      callWorker("45 seconds", (client) => client.restartSandbox(request)),
+    ),
+    stopSandbox: Effect.fn("EnvironmentWakeClient.stopSandbox")((request) =>
+      callWorker("30 seconds", (client) => client.stopSandbox(request)),
+    ),
+    deleteSandbox: Effect.fn("EnvironmentWakeClient.deleteSandbox")((request) =>
+      callWorker("45 seconds", (client) => client.deleteSandbox(request)),
+    ),
+    probeBootPhase: Effect.fn("EnvironmentWakeClient.probeBootPhase")((userId) =>
+      callWorker("6 seconds", (client) => client.probeBootPhase({ userId })).pipe(
+        Effect.orElseSucceed(() => null),
+      ),
+    ),
   });
-
-export const layerRpc = (client: EnvironmentWakeRpcClient) =>
-  Layer.succeed(EnvironmentWakeClient, makeRpc(client));
+};

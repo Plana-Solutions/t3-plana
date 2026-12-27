@@ -7,6 +7,11 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { McpAppPagesSettings, McpServers } from "@t3tools/contracts";
 import { readMcpServerSnippets } from "@t3tools/shared/agentTools";
 import * as Net from "@t3tools/shared/Net";
+import {
+  EXECUTOR_MCP_SERVER,
+  LOCAL_EXECUTOR_SERVICE_ENV,
+  localExecutorServiceEnv,
+} from "@t3tools/shared/planaExecutor";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
@@ -19,31 +24,17 @@ import * as Stream from "effect/Stream";
 import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-export const DEFAULT_SOURCE_HOST = "https://executor-next.planasolutions.ai";
+import { executorOrigin } from "../infra/executor/src/origin.ts";
+
 // Every Executor ships its own `executor` app, so copying it would only add a duplicate.
 const BUILT_IN_APP = "executor";
-const SERVICE_ENV = {
-  // Executor fixes key storage on a data directory's first start; file storage avoids a
-  // keychain prompt per worktree.
-  EXECUTOR_KEY_STORAGE: "file",
-  EXECUTOR_APPS_PLATFORM: "true",
-};
-
-const localServiceEnv = (dataDir: string) => ({
-  EXECUTOR_DATA_DIR: dataDir,
-  ...SERVICE_ENV,
-  EXECUTOR_ACCESS_TOKEN: undefined,
-  EXECUTOR_API_KEY: undefined,
-  EXECUTOR_ENCRYPTION_KEY: undefined,
-  EXECUTOR_PORT: undefined,
-  EXECUTOR_BROWSER_ORIGIN: undefined,
-});
 
 const Apps = Schema.Array(
   Schema.Struct({ id: Schema.String, slug: Schema.String, name: Schema.String }),
 );
-type App = (typeof Apps.Type)[number];
-const AppSource = Schema.Struct({ revision: Schema.Struct({ commit: Schema.String }) });
+const Revision = Schema.Struct({ commit: Schema.NonEmptyString });
+const AppSource = Schema.Struct({ revision: Revision });
+const History = Schema.NonEmptyArray(Revision);
 const CreatedApp = Schema.Struct({ id: Schema.String });
 const Deployed = Schema.Struct({
   app: Schema.Struct({ activeDeployment: Schema.String }),
@@ -52,7 +43,7 @@ const Deployed = Schema.Struct({
 const CliFailure = Schema.Struct({ error: Schema.Struct({ code: Schema.String }) });
 const SeedState = Schema.Record(
   Schema.String,
-  Schema.Struct({ local: Schema.String, commit: Schema.String, slug: Schema.String }),
+  Schema.Struct({ local: Schema.String, commit: Schema.String }),
 );
 type SeedState = typeof SeedState.Type;
 const ServiceSettings = Schema.Struct({
@@ -144,11 +135,11 @@ const executor = Effect.fn("executor-seed.executor")(function* (
     { concurrency: "unbounded" },
   );
   if (exitCode !== 0) {
-    const failure = decodeCliFailure(stdout);
+    const failure = Option.getOrUndefined(decodeCliFailure(stdout));
     return yield* new ExecutorCommandError({
       command,
       exitCode,
-      code: Option.getOrUndefined(Option.map(failure, ({ error }) => error.code)),
+      code: failure?.error.code,
       stderr,
     });
   }
@@ -185,9 +176,7 @@ const signIn = Effect.fn("executor-seed.signIn")(function* (options: SeedOptions
     stdout: "ignore",
     stderr: "inherit",
   });
-  const exitCode = yield* spawner.spawn(login).pipe(
-    Effect.flatMap((child) => child.exitCode),
-    Effect.scoped,
+  const exitCode = yield* spawner.exitCode(login).pipe(
     Effect.ensuring(
       Option.match(previous, {
         onNone: () => fs.remove(options.rememberedHostFile, { force: true }),
@@ -206,7 +195,7 @@ const startLocalExecutor = Effect.fn("executor-seed.startLocalExecutor")(functio
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const net = yield* Net.NetService;
-  const env = localServiceEnv(dataDir);
+  const env = localExecutorServiceEnv(dataDir);
   yield* fs.makeDirectory(dataDir, { recursive: true });
   // The data directory holds keys and the server password.
   yield* fs.writeFileString(path.join(dataDir, ".gitignore"), "*\n");
@@ -217,7 +206,7 @@ const startLocalExecutor = Effect.fn("executor-seed.startLocalExecutor")(functio
     const port = yield* net.reserveLoopbackPort();
     yield* executor(["service", "set", "port", String(port)], env);
   }
-  for (const [name, value] of Object.entries(SERVICE_ENV)) {
+  for (const [name, value] of Object.entries(LOCAL_EXECUTOR_SERVICE_ENV)) {
     if (current.env?.[name] !== value) yield* executor(["service", "set", "env", name, value], env);
   }
   yield* executor(["service", "start"], env);
@@ -266,13 +255,13 @@ const writeWorktreeDevSettings = Effect.fn("executor-seed.writeWorktreeDevSettin
         ),
       )
     : {};
-  const existing = settings.mcpServers?.executor;
+  const existing = settings.mcpServers?.[EXECUTOR_MCP_SERVER];
   const transport = existing?.transport.type === "http" ? existing.transport : undefined;
   const next = {
     ...settings,
     mcpServers: {
       ...settings.mcpServers,
-      executor: {
+      [EXECUTOR_MCP_SERVER]: {
         ...existing,
         enabled: existing?.enabled ?? true,
         transport: {
@@ -288,7 +277,7 @@ const writeWorktreeDevSettings = Effect.fn("executor-seed.writeWorktreeDevSettin
         },
       },
     },
-    mcpAppPages: { server: "executor", hidden: [], ...settings.mcpAppPages },
+    mcpAppPages: { server: EXECUTOR_MCP_SERVER, hidden: [], ...settings.mcpAppPages },
   };
   yield* fs.makeDirectory(dir, { recursive: true });
   yield* writePrivateFile(file, yield* encodeDevSettings(next));
@@ -314,21 +303,14 @@ export const seedExecutor = Effect.fn("executor-seed.seedExecutor")(function* (
     }),
   ];
 
-  const local = yield* startLocalExecutor(options.dataDir);
-  // Without --host the CLI prefers EXECUTOR_HOST or the signed-in host over the local server.
-  const localApps = <A>(schema: Schema.Codec<A>, args: ReadonlyArray<string>) =>
-    executorJson(schema, ["apps", ...args, "--host", local.url], {
-      EXECUTOR_API_KEY: local.password,
-      EXECUTOR_ACCESS_TOKEN: undefined,
-    });
-
-  const apps = yield* executorJson(Apps, source(["list"])).pipe(
+  const listSource = executorJson(Apps, source(["list"]));
+  const apps = yield* listSource.pipe(
     Effect.catchIf(
       (error) =>
         Option.isNone(accessToken) &&
         error._tag === "ExecutorCommandError" &&
         error.code === "NotSignedIn",
-      () => signIn(options).pipe(Effect.andThen(executorJson(Apps, source(["list"])))),
+      () => signIn(options).pipe(Effect.andThen(listSource)),
     ),
   );
   const missing = options.slugs.filter((slug) => !apps.some((app) => app.slug === slug));
@@ -339,60 +321,55 @@ export const seedExecutor = Effect.fn("executor-seed.seedExecutor")(function* (
     options.slugs.length > 0 ? options.slugs.includes(app.slug) : app.slug !== BUILT_IN_APP,
   );
 
+  const local = yield* startLocalExecutor(options.dataDir);
+  // Without --host the CLI prefers EXECUTOR_HOST or the signed-in host over the local server.
+  const localApps = <A>(schema: Schema.Codec<A>, args: ReadonlyArray<string>) =>
+    executorJson(schema, ["apps", ...args, "--host", local.url], {
+      EXECUTOR_API_KEY: local.password,
+      EXECUTOR_ACCESS_TOKEN: undefined,
+    });
+
   const stateFile = path.join(options.dataDir, "seed-state.json");
-  const saved = Option.getOrElse(yield* readJsonFile(SeedState, stateFile), (): SeedState => ({}));
+  let state: SeedState = Option.getOrElse(yield* readJsonFile(SeedState, stateFile), () => ({}));
   const work = yield* fs.makeTempDirectoryScoped({ prefix: "executor-seed-" });
   // A run stopped between `create` and saving state leaves an app this run must adopt.
   const localAppList = yield* localApps(Apps, ["list"]);
   const localBySlug = new Map(localAppList.map((app) => [app.slug, app.id]));
   const localIds = new Set(localAppList.map((app) => app.id));
 
-  const copy = Effect.fn("executor-seed.copy")(function* (state: SeedState, app: App) {
+  for (const app of selected) {
+    const saved = state[app.id];
+    const seeded = saved && localIds.has(saved.local) ? saved : undefined;
+    // Executor history starts at the working branch head. A deployment can lag behind it.
+    if (seeded) {
+      const [head] = yield* executorJson(History, source(["history", "--app", app.id]));
+      if (head.commit === seeded.commit) {
+        yield* Console.error(`${app.slug}: up to date (${head.commit})`);
+        continue;
+      }
+    }
+
     const out = path.join(work, app.id);
     const { commit } = (yield* executorJson(
       AppSource,
       source(["source", "--app", app.id, "--out", out]),
     )).revision;
-    const savedApp = state[app.id];
-    const seeded = savedApp && localIds.has(savedApp.local) ? savedApp : undefined;
-    if (seeded?.commit === commit) {
-      yield* Console.error(`${app.slug}: up to date (${commit})`);
-      return state;
-    }
-
     yield* Console.error(`${app.slug}: deploying ${commit}`);
     const existing = seeded?.local ?? localBySlug.get(app.slug);
     const localId =
       existing ?? (yield* localApps(CreatedApp, ["create", "--name", app.name, "--files", out])).id;
-    if (existing === undefined) {
-      const head = (yield* localApps(AppSource, ["source", "--app", localId])).revision.commit;
-      yield* localApps(Deployed, ["deploy", "--app", localId, "--commit", head]);
-    } else {
-      yield* localApps(Deployed, [
-        "deploy",
-        "--app",
-        localId,
-        "--files",
-        out,
-        "--message",
-        `Seed from ${options.sourceHost} ${commit}`,
-      ]);
-    }
+    const target =
+      existing === undefined
+        ? ["--commit", (yield* localApps(History, ["history", "--app", localId]))[0].commit]
+        : ["--files", out, "--message", `Seed from ${options.sourceHost} ${commit}`];
+    yield* localApps(Deployed, ["deploy", "--app", localId, ...target]);
     const retained = Object.fromEntries(
       Object.entries(state).filter(([, entry]) => entry.local !== localId),
     );
-    const next = { ...retained, [app.id]: { local: localId, commit, slug: app.slug } };
-    const temporaryState = yield* fs.makeTempFileScoped({
-      directory: options.dataDir,
-      prefix: ".seed-state-",
-    });
-    yield* fs.writeFileString(temporaryState, yield* encodeSeedState(next));
-    yield* fs.rename(temporaryState, stateFile);
+    state = { ...retained, [app.id]: { local: localId, commit } };
+    yield* writePrivateFile(stateFile, yield* encodeSeedState(state));
     yield* Console.error(`${app.slug}: deployed ${commit} as ${localId}`);
-    return next;
-  });
-
-  yield* Effect.reduce(selected, () => saved, copy);
+  }
 
   return { url: local.url, password: local.password, mcpUrl: `${local.url}/mcp` };
 }, Effect.scoped);
@@ -406,10 +383,12 @@ const command = Command.make(
     ),
     sourceHost: Flag.String("source-host").pipe(
       Flag.withDescription("Hosted Executor to copy apps from."),
-      Flag.optional,
+      Flag.withFallbackConfig(Config.String("EXECUTOR_SEED_SOURCE_HOST")),
+      Flag.withDefault(executorOrigin("prod")),
     ),
     organization: Flag.String("organization").pipe(
       Flag.withDescription("Source organization. Required with EXECUTOR_ACCESS_TOKEN."),
+      Flag.withFallbackConfig(Config.String("EXECUTOR_SEED_ORGANIZATION")),
       Flag.optional,
     ),
     settle: Flag.Boolean("settle").pipe(Flag.withDefault(false)),
@@ -437,17 +416,11 @@ const command = Command.make(
           );
           if (Option.isSome(registration)) yield* writePrivateFile(resume, registration.value.url);
         }
-        yield* executor(["service", "stop"], localServiceEnv(dataDir));
+        yield* executor(["service", "stop"], localExecutorServiceEnv(dataDir));
         yield* Console.error("Stopped this worktree's Executor.");
         return;
       }
-      const envSourceHost = yield* Config.String("EXECUTOR_SEED_SOURCE_HOST").pipe(
-        Config.withDefault(DEFAULT_SOURCE_HOST),
-      );
-      const envOrganization = yield* Config.option(Config.String("EXECUTOR_SEED_ORGANIZATION"));
       const envSlugs = yield* Config.String("EXECUTOR_SEED_SLUGS").pipe(Config.withDefault(""));
-      const resolvedHost = Option.getOrElse(sourceHost, () => envSourceHost);
-      const resolvedOrg = Option.orElse(organization, () => envOrganization);
       const resolvedSlugs =
         slugs.length > 0
           ? slugs
@@ -457,8 +430,8 @@ const command = Command.make(
               .filter(Boolean);
       const alreadyRegistered = yield* fs.exists(path.join(dataDir, "server.json"));
       const seeded = yield* seedExecutor({
-        sourceHost: resolvedHost,
-        organization: resolvedOrg,
+        sourceHost,
+        organization,
         slugs: resolvedSlugs,
         dataDir,
         rememberedHostFile: path.join(NodeOS.homedir(), ".local/state/executor/auth/host.json"),
@@ -468,7 +441,7 @@ const command = Command.make(
         Effect.onError(() =>
           alreadyRegistered
             ? Effect.void
-            : executor(["service", "stop"], localServiceEnv(dataDir)).pipe(Effect.ignore),
+            : executor(["service", "stop"], localExecutorServiceEnv(dataDir)).pipe(Effect.ignore),
         ),
       );
       yield* Console.log(yield* encodeLocalExecutor(seeded));

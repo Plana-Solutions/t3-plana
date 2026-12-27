@@ -10,7 +10,7 @@ import {
 import { deepEqual, Link, useMatchRoute, useSearch } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { AppWindowIcon, PlusIcon, SlidersHorizontalIcon } from "lucide-react";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type ComponentProps, type ReactNode } from "react";
 
 import { ManagedControl } from "../components/ManagedPolicy";
 import { SidebarSection } from "../components/sidebar/SidebarSection";
@@ -24,8 +24,8 @@ import { useEnvironmentQuery } from "../state/query";
 import { globalEnvironmentIdAtom, serverEnvironment } from "../state/server";
 import { useEnvironmentScope } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
+import { sidebarCatalog } from "./pageLinks";
 import { formatAppHeading, formatAppPageTitle } from "./pageLabels";
-import { preloadMcpAppPageView } from "./preload";
 import { mcpAppPages } from "./state";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 
@@ -50,17 +50,9 @@ function AppPagesNotice({
   );
 }
 
-export function ManageAppsButton({
-  environmentId,
-  server,
-  apps,
-  hidden,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly server: string;
-  readonly apps: ReadonlyArray<McpAppPagesApp>;
-  readonly hidden: ReadonlyArray<string>;
-}): ReactNode {
+type Catalog = ReturnType<typeof sidebarCatalog>;
+
+function ManageAppsButton({ environmentId, server, apps, hidden }: Catalog): ReactNode {
   const gt = useGT();
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const policy = useManagedPolicy(environmentId);
@@ -140,30 +132,17 @@ function AppPagesGroup({
   const hidden = settings?.mcpAppPages.hidden ?? NO_HIDDEN_APPS;
   if (state === null ? !(settings?.mcpAppPages.server ?? "") : state._tag === "off") return null;
 
-  const apps = state?._tag === "ready" ? state.apps : [];
-  const shownApps = apps.filter((app) => !hidden.includes(app.id));
-  const shownEntryCount = shownApps.reduce(
-    (count, app) => count + app.pages.filter((page) => page.sidebar).length + app.rows.length,
-    0,
-  );
-  const loading =
-    (state === null && query.error === null) || (query.isPending && state?._tag !== "ready");
-
+  if (state?._tag === "ready") {
+    return (
+      <AppPagesSection
+        catalog={sidebarCatalog(environmentId, state, hidden)}
+        onNavigate={onNavigate}
+      />
+    );
+  }
+  const loading = (state === null && query.error === null) || query.isPending;
   return (
-    <SidebarSection
-      section="apps"
-      title={<T>Apps</T>}
-      action={
-        state?._tag === "ready" && apps.length > 0 ? (
-          <ManageAppsButton
-            environmentId={environmentId}
-            server={state.server}
-            apps={apps}
-            hidden={hidden}
-          />
-        ) : null
-      }
-    >
+    <SidebarSection section="apps" title={<T>Apps</T>}>
       {loading ? (
         <div
           role="status"
@@ -194,23 +173,7 @@ function AppPagesGroup({
             <Var>{state.server}</Var> could not be reached.
           </T>
         </AppPagesNotice>
-      ) : state._tag !== "ready" || shownEntryCount > 0 ? null : (
-        <AppPagesNotice>
-          {apps.length > 0 && shownApps.length === 0 ? (
-            <T>All apps are hidden.</T>
-          ) : (
-            <T>
-              <Var>{state.server}</Var> has no pages yet.
-            </T>
-          )}
-        </AppPagesNotice>
-      )}
-      <AppPagesMenu
-        apps={shownApps}
-        environmentId={environmentId}
-        onNavigate={onNavigate}
-        layout="grouped"
-      />
+      ) : null}
     </SidebarSection>
   );
 }
@@ -223,37 +186,60 @@ export function McpAppPagesSidebarGroup(props: {
   return environmentId === null ? null : <AppPagesGroup environmentId={environmentId} {...props} />;
 }
 
+type PageSearch = { row?: string; args?: Readonly<Record<string, unknown>> };
+
+export function appPageLinkProps(
+  environmentId: EnvironmentId,
+  pageTool: string,
+  search: PageSearch | undefined,
+  readOnly: boolean | undefined,
+  pageArgs?: Readonly<Record<string, unknown>>,
+) {
+  const prefetch = () =>
+    prefetchAppPage(readOnly, {
+      environmentId,
+      pageTool,
+      rowId: search?.row ?? null,
+      arguments: pageArgs ?? search?.args ?? {},
+    });
+  return {
+    to: "/$environmentId/pages/$pageTool" as const,
+    params: { environmentId, pageTool },
+    preload: "intent" as const,
+    ...(search && { search }),
+    onFocus: prefetch,
+    onPointerEnter: prefetch,
+  };
+}
+
 export function useAppPageLink(environmentId: EnvironmentId) {
   const matchRoute = useMatchRoute();
   const { row, args } = useSearch({ strict: false });
   const canOpen = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   return (
     pageTool: string,
-    onClick?: () => void,
-    search?: { row?: string; args?: Readonly<Record<string, unknown>> },
+    onClick: (() => void) | undefined,
+    search: PageSearch | undefined,
+    readOnly: boolean | undefined,
+    pageArgs?: Readonly<Record<string, unknown>>,
   ) => {
-    const params = { environmentId, pageTool };
-    const to = "/$environmentId/pages/$pageTool";
+    const { onFocus, onPointerEnter, ...link } = appPageLinkProps(
+      environmentId,
+      pageTool,
+      search,
+      readOnly,
+      pageArgs,
+    );
     const isActive =
       (row ?? null) === (search?.row ?? null) &&
-      matchRoute({ to, params }) !== false &&
+      matchRoute({ to: link.to, params: link.params }) !== false &&
       (!search || search.row !== undefined || deepEqual(args ?? {}, search.args ?? {}));
+    if (!canOpen) return { isActive, disabled: true };
     return {
       isActive,
-      disabled: !canOpen,
-      ...(canOpen
-        ? {
-            render: (
-              <Link
-                to={to}
-                params={params}
-                preload="intent"
-                {...(search ? { search } : {})}
-                onClick={onClick}
-              />
-            ),
-          }
-        : {}),
+      disabled: false,
+      ...(!isActive && { onFocus, onPointerEnter }),
+      render: <Link {...link} onClick={onClick} />,
     };
   };
 }
@@ -262,25 +248,95 @@ export function prefetchAppPage(
   readOnly: boolean | undefined,
   input: Parameters<typeof mcpAppPages.prefetchPage>[1],
 ) {
-  preloadMcpAppPageView();
+  void import("./McpAppPageView").catch(() => undefined);
+  void import("../plana/renderPageMarkdown").catch(() => undefined);
+  void import("../plana/ProjectFilePreview").catch(() => undefined);
   if (readOnly) mcpAppPages.prefetchPage(appAtomRegistry, input);
 }
 
-export function AppPagesMenu({
-  environmentId,
-  apps,
-  onNavigate,
-  layout,
-  children,
+export function AppPageButton({
+  target,
+  label,
+  detail,
+  icon,
+  size = "sm",
 }: {
-  readonly environmentId: EnvironmentId;
-  readonly apps: ReadonlyArray<McpAppPagesApp>;
-  readonly onNavigate: () => void;
-  readonly children?: ReactNode;
-  readonly layout: "flat" | "grouped";
+  readonly target: ComponentProps<typeof SidebarMenuButton>;
+  readonly label: string;
+  readonly detail?: string | undefined;
+  readonly icon?: ReactNode;
+  readonly size?: "sm" | "default";
 }) {
+  return (
+    <SidebarMenuButton size={size} {...target}>
+      {icon}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {detail === undefined ? null : (
+        <span className="max-w-[45%] truncate text-muted-foreground text-xs">{detail}</span>
+      )}
+    </SidebarMenuButton>
+  );
+}
+
+interface AppPagesSectionProps {
+  readonly catalog: Catalog;
+  readonly onNavigate: () => void;
+  readonly filterApp?: (app: McpAppPagesApp) => McpAppPagesApp;
+  readonly children?: ReactNode;
+}
+
+export function AppPagesSection(props: AppPagesSectionProps) {
+  return (
+    <SidebarSection
+      section="apps"
+      title={<T>Apps</T>}
+      action={props.catalog.apps.length > 0 && <ManageAppsButton {...props.catalog} />}
+    >
+      <AppPagesMenu {...props} />
+    </SidebarSection>
+  );
+}
+
+function AppPagesMenu({ catalog, onNavigate, filterApp, children }: AppPagesSectionProps) {
+  const { environmentId, server, shown, rowApps } = catalog;
   const link = useAppPageLink(environmentId);
-  const flat = layout === "flat";
+  const flat = filterApp !== undefined;
+  const {
+    data: detail,
+    error,
+    refresh,
+  } = useEnvironmentQuery(
+    rowApps?.length ? mcpAppPages.pages({ environmentId, input: { rowApps } }) : null,
+  );
+  const apps = shown.map((entry) => {
+    const rows =
+      rowApps?.includes(entry.id) && detail?._tag === "ready" && detail.server === server
+        ? detail.apps.find((other) => other.id === entry.id)?.rows
+        : undefined;
+    const app = rows ? { ...entry, rows } : entry;
+    return filterApp ? filterApp(app) : app;
+  });
+  const hasEntries = apps.some((app) => app.rows.length || app.pages.some((page) => page.sidebar));
+  if (!flat && !hasEntries) {
+    if (rowApps?.length && detail?._tag !== "ready") {
+      return detail || error ? (
+        <AppPagesNotice onRetry={refresh}>
+          <T>Apps could not be loaded.</T>
+        </AppPagesNotice>
+      ) : null;
+    }
+    return (
+      <AppPagesNotice>
+        {catalog.apps.length > 0 && !shown.length ? (
+          <T>All apps are hidden.</T>
+        ) : (
+          <T>
+            <Var>{server}</Var> has no pages yet.
+          </T>
+        )}
+      </AppPagesNotice>
+    );
+  }
   return (
     <SidebarMenu>
       {apps.map((app) => {
@@ -298,36 +354,27 @@ export function AppPagesMenu({
         const showAppHeading = !flat && pages.length !== 1 && groups.size > 0;
         const rows = Array.from(groups, ([collection, entries]) => {
           const items = entries.map((row) => {
-            const target = link(row.pageTool, onNavigate, { row: row.id });
-            const prefetch = () => {
-              if (target.disabled || target.isActive) return;
-              prefetchAppPage(row.action !== "create" && readOnlyPages.has(row.pageTool), {
-                environmentId,
-                pageTool: row.pageTool,
-                rowId: row.id,
-                arguments: row.arguments,
-              });
-            };
+            const target = link(
+              row.pageTool,
+              onNavigate,
+              { row: row.id },
+              row.action !== "create" && readOnlyPages.has(row.pageTool),
+              row.arguments,
+            );
             return (
               <SidebarMenuItem key={`${row.pageTool}:${row.id}`}>
-                <SidebarMenuButton
-                  size="sm"
-                  {...target}
-                  onFocus={prefetch}
-                  onPointerEnter={prefetch}
-                >
-                  {row.action === "create" ? (
-                    <PlusIcon className="size-4" />
-                  ) : flat ? (
-                    <AppWindowIcon className="size-4" />
-                  ) : null}
-                  <span className="max-w-full shrink-0 truncate">{row.title}</span>
-                  {row.subtitle === undefined ? null : (
-                    <span className="min-w-0 flex-1 truncate text-right text-muted-foreground text-xs">
-                      {row.subtitle}
-                    </span>
-                  )}
-                </SidebarMenuButton>
+                <AppPageButton
+                  target={target}
+                  icon={
+                    row.action === "create" ? (
+                      <PlusIcon className="size-4" />
+                    ) : flat ? (
+                      <AppWindowIcon className="size-4" />
+                    ) : null
+                  }
+                  label={row.title}
+                  detail={row.subtitle}
+                />
               </SidebarMenuItem>
             );
           });
@@ -358,24 +405,15 @@ export function AppPagesMenu({
         return (
           <Fragment key={app.id}>
             {pages.map((page) => {
-              const target = link(page.pageTool, onNavigate, flat ? {} : undefined);
-              const prefetch = () => {
-                if (target.disabled || target.isActive) return;
-                prefetchAppPage(page.readOnly, { environmentId, pageTool: page.pageTool });
-              };
+              const target = link(page.pageTool, onNavigate, flat ? {} : undefined, page.readOnly);
               return (
                 <SidebarMenuItem key={page.pageTool}>
-                  <SidebarMenuButton
+                  <AppPageButton
+                    target={target}
                     size={flat ? "sm" : "default"}
-                    {...target}
-                    onFocus={prefetch}
-                    onPointerEnter={prefetch}
-                  >
-                    <AppWindowIcon className="size-4" />
-                    <span className={flat ? "min-w-0 flex-1 truncate" : "flex-1 truncate"}>
-                      {formatAppPageTitle(page.title, page.pageTool)}
-                    </span>
-                  </SidebarMenuButton>
+                    icon={<AppWindowIcon className="size-4" />}
+                    label={formatAppPageTitle(page.title, page.pageTool)}
+                  />
                 </SidebarMenuItem>
               );
             })}

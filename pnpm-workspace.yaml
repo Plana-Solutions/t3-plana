@@ -56,6 +56,7 @@ catalog:
   "@effect/platform-node": 4.2.0
   "@effect/platform-node-shared": 4.2.0
   "@effect/sql-pg": 4.2.0
+  "@effect/sql-pglite": 4.2.0
   "@effect/sql-sqlite-do": 4.2.0
   "@effect/vitest": 4.2.0
   "@electron-webauthn/macos": 1.3.1
@@ -139,8 +140,6 @@ overrides:
   "@distilled.cloud/aws": "file:packages/sandbox-core/deps/distilled-aws-9d6ed7b.tgz"
   "@distilled.cloud/aws4signer": "file:packages/sandbox-core/deps/distilled-aws4signer-9d6ed7b.tgz"
   "@distilled.cloud/axiom": "file:packages/sandbox-core/deps/distilled-axiom-346a99f.tgz"
-  # Plana-Solutions/alchemy@a7f0872, shared with the deployment-only Braintrust provider.
-  "@distilled.cloud/braintrust": "file:packages/sandbox-core/deps/distilled-braintrust-a7f0872.tgz"
   "@distilled.cloud/cloudflare": "file:packages/sandbox-core/deps/distilled-cloudflare-9d6ed7b.tgz"
   "@distilled.cloud/core": "file:packages/sandbox-core/deps/distilled-core-9d6ed7b.tgz"
   "@distilled.cloud/daytona": "file:packages/sandbox-core/deps/distilled-daytona-9d6ed7b.tgz"

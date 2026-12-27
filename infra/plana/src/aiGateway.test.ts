@@ -1,8 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { ProviderDriverKind, type ManagedPolicyDocument } from "@t3tools/contracts";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
-import * as ConfigProvider from "effect/ConfigProvider";
-import * as Effect from "effect/Effect";
 
 import {
   aiGatewayAnthropicBaseUrl,
@@ -11,7 +9,6 @@ import {
   AZURE_GPT63_ASTRA_MODEL,
   PLANA_AI_GATEWAY_AUTH_ENV,
   PLANA_AZURE_CODEX_PROVIDER_ID,
-  PlanaAzureOpenAiConfig,
   resolveEnabledAiGatewayProviders,
 } from "./aiGateway.ts";
 import { spendWindows } from "./aiSpend.ts";
@@ -31,7 +28,7 @@ it("closes the old UTC month without counting midnight twice and rechecks late u
 
 it("resolves enabled AI Gateway providers with stage-safe Azure auto-detection", () => {
   assert.deepEqual(resolveEnabledAiGatewayProviders(undefined), ["anthropic"]);
-  assert.deepEqual(resolveEnabledAiGatewayProviders(undefined, { azureConfigured: true }), [
+  assert.deepEqual(resolveEnabledAiGatewayProviders(undefined, true), [
     "anthropic",
     "azure-openai",
   ]);
@@ -42,27 +39,6 @@ it("resolves enabled AI Gateway providers with stage-safe Azure auto-detection",
   assert.deepEqual(resolveEnabledAiGatewayProviders("azure-openai"), ["azure-openai"]);
   assert.deepEqual(resolveEnabledAiGatewayProviders("none"), []);
 });
-
-it.effect("defaults blank AZURE_OPENAI_DEPLOYMENT_NAME to gpt-6.3-astra", () =>
-  Effect.gen(function* () {
-    const resolved = yield* PlanaAzureOpenAiConfig.pipe(
-      Effect.provide(
-        ConfigProvider.layer(
-          ConfigProvider.fromEnv({
-            env: {
-              AZURE_OPENAI_RESOURCE_NAME: " plana-solutions-1477-resource ",
-              AZURE_OPENAI_DEPLOYMENT_NAME: "   ",
-            },
-          }),
-        ),
-      ),
-    );
-    assert.deepEqual(resolved, {
-      resourceName: "plana-solutions-1477-resource",
-      deploymentName: AZURE_GPT63_ASTRA_MODEL,
-    });
-  }),
-);
 
 const claude = ProviderDriverKind.make("claudeAgent");
 const codex = ProviderDriverKind.make("codex");
@@ -171,7 +147,7 @@ it("overlays Codex Azure OpenAI gpt-6.3-astra routing through AI Gateway without
   ]);
 });
 
-it("preserves Braintrust instructions and unrelated pins while replacing conflicting Codex routing args", () => {
+it("preserves organization instructions and unrelated pins while replacing conflicting Codex routing args", () => {
   const withOrgPins: ManagedPolicyDocument = {
     ...baseDocument,
     limits: {

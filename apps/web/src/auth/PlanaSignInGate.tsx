@@ -30,24 +30,15 @@ function ConfiguredSignInGate({ children }: { readonly children: ReactNode }) {
   const query = new URL(href, window.location.origin).searchParams;
   const publicGuest =
     pathname === GUEST_PAGE_PATH && !isOrganizationShare(query.get("share") ?? "");
-  if (isSignedIn && impersonationEndsAt != null) {
-    return (
-      <div className="flex h-full flex-col">
-        <ImpersonationBar email={email} />
-        <div className="min-h-0 flex-1 [contain:layout] [&_[data-slot=sidebar-wrapper]]:h-full! [&_[data-slot=sidebar-container]]:h-full">
-          {orgId || publicGuest || isAuthPagePath(pathname) ? (
-            children
-          ) : (
-            <PlatformAdministration role={platformRole} email={email} orgId={orgId} />
-          )}
-        </div>
-      </div>
-    );
+  const impersonating = isSignedIn && impersonationEndsAt != null;
+  const staffPage = !impersonating && platformRole !== "user" && query.has("platform");
+  if (!isSignedIn && !publicGuest && !isAuthPagePath(pathname)) {
+    return isLoaded ? <Navigate to={SIGN_IN_PATH} search={{ redirect: href }} replace /> : null;
   }
-  if (publicGuest || isAuthPagePath(pathname)) return children;
-  const staffPage = platformRole !== "user" && query.has("platform");
-  if (isSignedIn && (!orgId || staffPage)) {
-    return (
+  const content =
+    publicGuest || isAuthPagePath(pathname) || (orgId && !staffPage) ? (
+      children
+    ) : (
       <PlatformAdministration
         key={`${userId}-${platformRole}`}
         role={platformRole}
@@ -55,7 +46,13 @@ function ConfiguredSignInGate({ children }: { readonly children: ReactNode }) {
         orgId={orgId}
       />
     );
-  }
-  if (isSignedIn) return children;
-  return isLoaded ? <Navigate to={SIGN_IN_PATH} search={{ redirect: href }} replace /> : null;
+  if (!impersonating) return content;
+  return (
+    <div className="flex h-full flex-col">
+      <ImpersonationBar email={email} />
+      <div className="min-h-0 flex-1 [contain:layout] [&_[data-slot=sidebar-wrapper]]:h-full! [&_[data-slot=sidebar-container]]:h-full">
+        {content}
+      </div>
+    </div>
+  );
 }

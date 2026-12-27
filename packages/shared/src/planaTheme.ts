@@ -1,6 +1,8 @@
 import { EnvironmentTheme, EnvironmentThemeId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
+import { STATUS_THEME_COLORS } from "./themePalettes.ts";
+
 const PLANA_THEME_ID = EnvironmentThemeId.make("plana");
 const ink = "#1c1b1a";
 const paper = "#ffffff";
@@ -15,16 +17,11 @@ export const PLANA_ENVIRONMENT_THEME: EnvironmentTheme = Schema.decodeSync(Envir
   name: "Plana",
   appearance: "light",
   colors: {
+    ...STATUS_THEME_COLORS.light,
     success: "#3d7855",
     successForeground: "#3d7855",
     successSurface: "#edf3ef",
-    info: "oklch(0.618726 0.206728 259.232)",
-    infoForeground: "oklch(0.487782 0.243225 264.405)",
     infoSurface: "oklch(0.948538 0.011348 258.843)",
-    attention: "oklch(0.510155 0.261804 276.936)",
-    merged: "oklch(0.540459 0.281055 292.852)",
-    guest: "oklch(0.666358 0.295016 322.08)",
-    guestForeground: "oklch(0.598473 0.283101 322.758)",
     toolErrorIcon: "#8a2f2f",
     scrollbar: "#e4e2de",
     scrollbarHover: "#d6d3ce",

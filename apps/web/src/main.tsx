@@ -9,7 +9,7 @@ import "./index.css";
 import { trackKeyboardLayout } from "./keyboardLayout";
 import { hasCloudPublicConfig } from "./cloud/publicConfig";
 import { isElectron } from "./env";
-import { resolvePolicyApiUrl } from "./plana/policyApiUrl";
+import { IS_PLANA_BUILD } from "./plana/policyApiUrl";
 import { startAppServices } from "./appInit";
 import { AppRoot } from "./AppRoot";
 import { whenLocaleReady } from "./i18n/runtime";
@@ -32,7 +32,7 @@ const managedAuth = hasCloudPublicConfig()
 
 const initialRouteLoad = router.load();
 const initialLocaleReady = whenLocaleReady();
-const plana = resolvePolicyApiUrl() !== null;
+const plana = IS_PLANA_BUILD;
 if (plana || isElectron) {
   const pathname = router.state.location.pathname;
   const chatRoute = router.routesById["/_chat"];

@@ -8,7 +8,8 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 
 import { BackupAlertDeliveryError, HttpsWebhookUrl, checkBackups } from "./backupMonitor.ts";
-import { ExecutorBackups, executorName } from "./backups.ts";
+import { ExecutorBackups } from "./backups.ts";
+import { executorName } from "./origin.ts";
 
 export class BackupMonitor extends Cloudflare.Worker<BackupMonitor, {}>()(
   "ExecutorBackupMonitor",

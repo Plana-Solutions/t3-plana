@@ -2,6 +2,7 @@ import { msg } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import type { ManagedPolicySummary } from "@t3tools/contracts";
+import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
 import { PLANA_ENVIRONMENT_THEME } from "@t3tools/shared/planaTheme";
 
@@ -38,6 +39,12 @@ export const STARTING_LOOK =
         defaultTheme,
         environmentThemes: [PLANA_ENVIRONMENT_THEME],
       };
+
+export const isHostedExecutorPages = (
+  settings: { readonly mcpAppPages: { readonly server: string } } | null,
+) =>
+  STARTING_LOOK !== null &&
+  (settings === null || settings.mcpAppPages.server === EXECUTOR_MCP_SERVER);
 
 // A hosted sandbox can connect before its first policy read succeeds. Keep the
 // dashboard controls hidden during that gap without imposing any server limits.

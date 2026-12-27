@@ -120,12 +120,6 @@ export const GuestAttributionName = Schema.Union([
   TrimmedNonEmptyString.check(Schema.isMaxLength(GUEST_NAME_MAX_LENGTH)),
   PlanaChatRecipient,
 ]);
-export const PLANA_SHARED_CHATS = "/api/plana-auth/shared-chats";
-export const PlanaSharedChat = Schema.Struct({
-  shareId: GuestShareId,
-  title: Schema.String,
-  owner: Schema.String,
-});
 export const GuestShareCreateInput = Schema.Struct({
   threadId: ThreadId,
   colleagues: Schema.optionalKey(PlanaChatRecipients),
@@ -222,9 +216,3 @@ export const GUEST_ATTACHMENT_ROUTE = `${GUEST_ROUTE_PREFIX}/attachment`;
  * `?share=<share id>&path=<absolute path>`.
  */
 export const GUEST_MEDIA_ROUTE = `${GUEST_ROUTE_PREFIX}/media`;
-
-export const isOrganizationShare = (shareId: string) => /^org_[a-zA-Z0-9_-]{22}$/.test(shareId);
-export const guestRoute = (shareId: string, route: string) =>
-  isOrganizationShare(shareId)
-    ? PLANA_SHARED_CHATS + route.slice(GUEST_ROUTE_PREFIX.length)
-    : route;

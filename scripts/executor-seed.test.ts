@@ -85,6 +85,7 @@ function fakeExecutor(options: {
         return { exitCode: 1, stdout: '{"error":{"code":"NotSignedIn"}}' };
       }
       if (subcommand === "list") return ok(sourceApps);
+      if (subcommand === "history") return ok([{ commit: commits[flag("--app")] }]);
       yield* fs.makeDirectory(flag("--out"), { recursive: true });
       yield* fs.writeFileString(
         path.join(flag("--out"), "index.ts"),
@@ -109,7 +110,7 @@ function fakeExecutor(options: {
       createdFiles.set(app.id, flag("--files"));
       return ok(app);
     }
-    if (subcommand === "source") return ok({ revision: { commit: "head" } });
+    if (subcommand === "history") return ok([{ commit: "head" }]);
     const files = argv.includes("--files") ? flag("--files") : createdFiles.get(flag("--app"));
     assert(files !== undefined);
     deployedSources.set(flag("--app"), yield* fs.readFileString(path.join(files, "index.ts")));
@@ -207,6 +208,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, Net.layer))("executor-seed", (it) =>
       fake.calls.length = 0;
       yield* seed();
       assert.deepEqual(localWrites(fake.calls), []);
+      assert.isFalse(fake.calls.some((argv) => argv[1] === "source"));
     }),
   );
 

@@ -90,7 +90,6 @@ let clientSettingsSnapshot = DEFAULT_CLIENT_SETTINGS;
 // Keys the user saved. A policy default yields to them even when the saved value is the built-in
 // default, as it does for server settings.
 let persistedClientSettingKeys = new Set<string>();
-let persistedClientSettingKeysVersion = 0;
 let clientSettingsHydrationStatus: ClientSettingsHydrationStatus = "pending";
 let clientSettingsHydrationPromise: Promise<void> | null = null;
 let clientSettingsHydrationGeneration = 0;
@@ -100,7 +99,7 @@ let unsubscribeOtherTabClientSettings: (() => void) | null = null;
 let unsubscribeManagedPolicyClientSettings: (() => void) | null = null;
 let effectiveClientSettingsCache: {
   readonly raw: ClientSettings;
-  readonly keysVersion: number;
+  readonly keys: ReadonlySet<string>;
   readonly policy: ManagedPolicySummary | undefined;
   readonly effective: ClientSettings;
 } | null = null;
@@ -126,7 +125,7 @@ function getEffectiveClientSettingsSnapshot(): ClientSettings {
   if (
     effectiveClientSettingsCache !== null &&
     effectiveClientSettingsCache.raw === clientSettingsSnapshot &&
-    effectiveClientSettingsCache.keysVersion === persistedClientSettingKeysVersion &&
+    effectiveClientSettingsCache.keys === persistedClientSettingKeys &&
     effectiveClientSettingsCache.policy === policy
   ) {
     return effectiveClientSettingsCache.effective;
@@ -138,7 +137,7 @@ function getEffectiveClientSettingsSnapshot(): ClientSettings {
   });
   effectiveClientSettingsCache = {
     raw: clientSettingsSnapshot,
-    keysVersion: persistedClientSettingKeysVersion,
+    keys: persistedClientSettingKeys,
     policy,
     effective,
   };
@@ -146,17 +145,10 @@ function getEffectiveClientSettingsSnapshot(): ClientSettings {
 }
 
 function recordExplicitClientSettingKeys(keys: Iterable<string>): void {
-  let changed = false;
-  for (const key of keys) {
-    if (!persistedClientSettingKeys.has(key)) {
-      persistedClientSettingKeys.add(key);
-      changed = true;
-    }
-  }
-  if (changed) {
-    persistedClientSettingKeysVersion += 1;
-    writeBrowserClientSettingsExplicitKeys(persistedClientSettingKeys);
-  }
+  const next = new Set([...persistedClientSettingKeys, ...keys]);
+  if (next.size === persistedClientSettingKeys.size) return;
+  persistedClientSettingKeys = next;
+  writeBrowserClientSettingsExplicitKeys(next);
 }
 
 function rebuildExplicitKeysFromPersisted(persistedSettings: ClientSettings): void {
@@ -167,7 +159,6 @@ function rebuildExplicitKeysFromPersisted(persistedSettings: ClientSettings): vo
     }
   }
   persistedClientSettingKeys = next;
-  persistedClientSettingKeysVersion += 1;
 }
 
 export function clearExplicitClientSettingKeys(keys: ReadonlyArray<string>): void {
@@ -179,7 +170,6 @@ export function clearExplicitClientSettingKeys(keys: ReadonlyArray<string>): voi
   }
   if (!changed) return;
   persistedClientSettingKeys = next;
-  persistedClientSettingKeysVersion += 1;
   writeBrowserClientSettingsExplicitKeys(next);
   emitClientSettingsChange();
 }
@@ -258,7 +248,6 @@ async function hydrateClientSettings(): Promise<void> {
         const storedKeys = readBrowserClientSettingsExplicitKeys();
         if (storedKeys.length > 0) {
           persistedClientSettingKeys = new Set(storedKeys);
-          persistedClientSettingKeysVersion += 1;
           emitClientSettingsChange();
         }
       }
@@ -938,7 +927,6 @@ export function __resetClientSettingsPersistenceForTests(): void {
   clientSettingsHydrationGeneration += 1;
   clientSettingsSnapshot = DEFAULT_CLIENT_SETTINGS;
   persistedClientSettingKeys = new Set<string>();
-  persistedClientSettingKeysVersion += 1;
   effectiveClientSettingsCache = null;
   clientSettingsHydrationStatus = "pending";
   clientSettingsHydrationPromise = null;
@@ -956,7 +944,6 @@ export function __setClientSettingsForTests(settings: ClientSettings): void {
   clientSettingsHydrationGeneration += 1;
   clientSettingsSnapshot = settings;
   persistedClientSettingKeys = new Set(Object.keys(settings));
-  persistedClientSettingKeysVersion += 1;
   effectiveClientSettingsCache = null;
   clientSettingsHydrationStatus = "ready";
   clientSettingsHydrationPromise = null;

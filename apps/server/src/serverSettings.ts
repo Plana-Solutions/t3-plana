@@ -16,6 +16,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
+  sameJsonValue,
   ResponseStreamingMode,
   ServerSettings,
   ServerSettingsError,
@@ -60,7 +61,6 @@ import {
   fallbackTextGenerationModelSelection,
   isModelSelectionProviderEnabled,
 } from "@t3tools/shared/serverSettings";
-import { jsonValuesEqual } from "@t3tools/shared/managedPolicySettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
@@ -68,7 +68,7 @@ import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
 import {
   readSecretFieldValues,
   sourceControlHostSecretName,
-} from "./sourceControl/sourceControlHostSecrets.ts";
+} from "@t3tools/shared/settingsSecrets";
 import {
   forgetMissingMcpServerSecrets,
   materializeMcpServerSecrets,
@@ -1654,17 +1654,14 @@ const make = Effect.gen(function* () {
       maxRuntimeMode: snapshot.document?.limits?.maxRuntimeMode,
       providers: snapshot.document?.limits?.providers,
     });
-    let lastPolicySettings = policySettingsState(managedPolicyService);
     const policyChanges = yield* managedPolicyService.subscribeChanges.pipe(
       Effect.provideService(Scope.Scope, watcherScope),
     );
     yield* policyChanges.pipe(
-      Stream.filter((snapshot) => {
-        const next = policySettingsState(snapshot);
-        if (jsonValuesEqual(lastPolicySettings, next)) return false;
-        lastPolicySettings = next;
-        return true;
-      }),
+      Stream.map(policySettingsState),
+      Stream.prepend([policySettingsState(managedPolicyService)]),
+      Stream.changesWith(sameJsonValue),
+      Stream.drop(1),
       Stream.runForEach(() => revalidateAndEmitSafely),
       Effect.ignoreCause({ log: true }),
       Effect.forkIn(watcherScope),

@@ -588,26 +588,7 @@ export interface ProviderAdapterV2EnsureThreadInput {
   readonly forceNewNativeThread?: boolean;
 }
 
-export interface ProviderModelResponse {
-  /** Repeated snapshots with the same id replace the earlier observation. */
-  readonly id?: string | undefined;
-  readonly model?: string | undefined;
-  readonly startedAt?: number | undefined;
-  readonly endedAt: number;
-  readonly reportedCostUsd?: number | undefined;
-  readonly cacheCreation1hTokens?: number | undefined;
-  readonly inputTokens: number;
-  readonly outputTokens: number;
-  readonly cachedInputTokens?: number | undefined;
-  readonly cacheCreationTokens?: number | undefined;
-  readonly reasoningTokens?: number | undefined;
-  readonly failed?: boolean | undefined;
-}
-
 export interface ProviderAdapterV2TurnInput {
-  readonly onModelResponse?:
-    | ((turnId: ProviderTurnId, response: ProviderModelResponse) => void)
-    | undefined;
   readonly agentFeedback?: AgentFeedbackMode;
   readonly appThread: OrchestrationV2AppThread;
   readonly threadId: ThreadId;

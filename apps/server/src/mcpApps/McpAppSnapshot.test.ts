@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -16,27 +17,31 @@ import {
 } from "../attachmentStore.ts";
 import { snapshotMcpApp } from "./McpAppSnapshot.ts";
 
-const makeTempDir = () =>
-  Effect.acquireRelease(
-    Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3code-mcp-snapshot-"))),
-    (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
-  );
+const pageInput = Effect.fnUntraced(function* (attachmentsDir: string, html: string) {
+  return {
+    locks: yield* KeyedLock.make<string>(),
+    pageSegment: `${MCP_APP_PAGE_ATTACHMENT_PREFIX}abc123-def456`,
+    attachmentsDir,
+    server: "executor",
+    tool: "items.show_items",
+    resourceUri: "ui://items/list.html",
+    contents: [{ uri: "ui://items/list.html", mimeType: MCP_APP_MIME_TYPE, text: html }],
+  };
+});
 
 describe("McpAppSnapshot", () => {
   it.effect(
     "writes concurrent page snapshots atomically without clobbering or leaking temp files",
     () =>
       Effect.gen(function* () {
-        const attachmentsDir = yield* makeTempDir();
-        const html = "<!doctype html><html><body><p>Concurrent page</p></body></html>";
-        const input = {
-          pageSegment: `${MCP_APP_PAGE_ATTACHMENT_PREFIX}abc123-def456`,
+        const fs = yield* FileSystem.FileSystem;
+        const attachmentsDir = yield* fs.makeTempDirectoryScoped({
+          prefix: "t3code-mcp-snapshot-",
+        });
+        const input = yield* pageInput(
           attachmentsDir,
-          server: "executor",
-          tool: "items.show_items",
-          resourceUri: "ui://items/list.html",
-          contents: [{ uri: "ui://items/list.html", mimeType: MCP_APP_MIME_TYPE, text: html }],
-        };
+          "<!doctype html><html><body><p>Concurrent page</p></body></html>",
+        );
 
         const results = yield* Effect.all(
           Array.from({ length: 8 }, () => snapshotMcpApp(input)),
@@ -49,11 +54,10 @@ describe("McpAppSnapshot", () => {
           assert.deepStrictEqual(ref, first);
         }
 
-        const entries = NodeFS.readdirSync(attachmentsDir);
+        const entries = yield* fs.readDirectory(attachmentsDir);
         assert.deepStrictEqual(entries, [`${first!.attachmentId}.html`]);
-        const stored = NodeFS.readFileSync(
+        const stored = yield* fs.readFileString(
           NodePath.join(attachmentsDir, `${first!.attachmentId}.html`),
-          "utf8",
         );
         assert.include(stored, "<p>Concurrent page</p>");
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
@@ -61,26 +65,21 @@ describe("McpAppSnapshot", () => {
 
   it.effect("removes only its temp file on write failure without touching an existing target", () =>
     Effect.gen(function* () {
-      const attachmentsDir = yield* makeTempDir();
-      const realFs = yield* FileSystem.FileSystem;
-      const html = "<!doctype html><html><body><p>Existing live page</p></body></html>";
-      const input = {
-        pageSegment: `${MCP_APP_PAGE_ATTACHMENT_PREFIX}abc123-def456`,
+      const fs = yield* FileSystem.FileSystem;
+      const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-mcp-snapshot-" });
+      const input = yield* pageInput(
         attachmentsDir,
-        server: "executor",
-        tool: "items.show_items",
-        resourceUri: "ui://items/list.html",
-        contents: [{ uri: "ui://items/list.html", mimeType: MCP_APP_MIME_TYPE, text: html }],
-      };
+        "<!doctype html><html><body><p>Existing live page</p></body></html>",
+      );
 
       const live = yield* snapshotMcpApp(input);
       assert.isDefined(live);
       const targetPath = NodePath.join(attachmentsDir, `${live!.attachmentId}.html`);
-      const originalBytes = NodeFS.readFileSync(targetPath, "utf8");
+      const originalBytes = yield* fs.readFileString(targetPath);
 
       // Simulate a concurrent writer whose stat missed the file and whose rename fails.
       const failingFs = FileSystem.makeNoop({
-        ...realFs,
+        ...fs,
         stat: () =>
           Effect.fail(
             PlatformError.systemError({
@@ -106,8 +105,10 @@ describe("McpAppSnapshot", () => {
         Effect.exit,
       );
       assert.strictEqual(failed._tag, "Failure");
-      assert.strictEqual(NodeFS.readFileSync(targetPath, "utf8"), originalBytes);
-      assert.deepStrictEqual(NodeFS.readdirSync(attachmentsDir), [`${live!.attachmentId}.html`]);
+      assert.strictEqual(yield* fs.readFileString(targetPath), originalBytes);
+      assert.deepStrictEqual(yield* fs.readDirectory(attachmentsDir), [
+        `${live!.attachmentId}.html`,
+      ]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

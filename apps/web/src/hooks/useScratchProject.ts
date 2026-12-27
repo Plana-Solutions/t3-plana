@@ -1,7 +1,8 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { RegistryContext } from "@effect/atom-react";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -20,8 +21,7 @@ import {
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "~/state/environments";
-import { caseLinks } from "../plana/projectSidebarState";
-import { projectEnvironment } from "~/state/projects";
+import { environmentProjects, projectEnvironment } from "~/state/projects";
 import { type NewThreadHandler, useNewThreadHandler } from "./useHandleNewThread";
 
 function reportScratchFailure(title: string, error: unknown) {
@@ -66,7 +66,20 @@ export function createScratchProjectActions(input: {
   const openScratchProject = async (
     environmentId: EnvironmentId,
     failureTitle = m(msg("Could not start without a project")),
+    isCurrent?: () => boolean,
   ): Promise<EnvironmentProject | null> => {
+    const scratchRoot = scratchWorkspaceRootFor(environmentId);
+    if (scratchRoot !== null) {
+      const existing = input.registry
+        .get(environmentProjects.projectsAtom)
+        .find(
+          (project) =>
+            project.environmentId === environmentId &&
+            project.archivedAt == null &&
+            isScratchProject(project, scratchRoot),
+        );
+      if (existing !== undefined) return existing;
+    }
     const command = projectEnvironment.openScratch;
     const result = await runAtomCommand(
       input.registry,
@@ -75,26 +88,26 @@ export function createScratchProjectActions(input: {
       { label: command.label, reportFailure: false, reportDefect: true },
     );
     if (result._tag === "Success") return result.value;
-    if (!isAtomCommandInterrupted(result)) {
+    if (!isAtomCommandInterrupted(result) && isCurrent?.() !== false) {
       reportScratchFailure(failureTitle, squashAtomCommandFailure(result));
     }
     return null;
   };
 
-  const startUnlinkedThread: NewThreadHandler = async (project, options) => {
-    const started = await input.handleNewThread(project, options);
-    if (started)
-      caseLinks.clear(input.registry, scopeThreadRef(project.environmentId, started.threadId));
-    return started;
-  };
-
-  const startScratchThread = async (environmentId: EnvironmentId) => {
-    const project = await openScratchProject(environmentId);
-    if (project) {
-      await startUnlinkedThread(scopeProjectRef(project.environmentId, project.id)).catch(
-        (error: unknown) =>
-          reportScratchFailure(m(msg("Could not start without a project")), error),
-      );
+  const startScratchThread = async (
+    environmentId: EnvironmentId,
+    isCurrent?: () => boolean,
+    onStarted?: () => void,
+  ) => {
+    const project = await openScratchProject(environmentId, undefined, isCurrent);
+    if (project && isCurrent?.() !== false) {
+      const started = await input
+        .handleNewThread(scopeProjectRef(project.environmentId, project.id))
+        .catch((error: unknown) => {
+          if (isCurrent?.() !== false)
+            reportScratchFailure(m(msg("Could not start without a project")), error);
+        });
+      if (started && isCurrent?.() !== false) onStarted?.();
     }
   };
 
@@ -103,7 +116,6 @@ export function createScratchProjectActions(input: {
     scratchEnvironmentId,
     openScratchProject,
     startScratchThread,
-    startUnlinkedThread,
   };
 }
 

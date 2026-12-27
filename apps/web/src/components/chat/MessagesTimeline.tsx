@@ -160,7 +160,6 @@ import {
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
 import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
-import { useMcpAppLinks } from "../../mcpAppPages/useMcpAppLinks";
 import { useChatViewMode } from "../../plana/inspection";
 import { useClientSettings } from "../../hooks/useSettings";
 
@@ -733,10 +732,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const pendingApprovalRequestIds = new Set(
     pendingApprovals.filter(isVisiblePendingApproval).map((approval) => approval.requestId),
   );
-  const resolveAppLink = useMcpAppLinks(activeThreadEnvironmentId, timelineEntries);
   const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
     timelineEntries,
-    resolveAppLink,
     pendingApprovalRequestIds,
     latestRun,
     usageLimitRunId,

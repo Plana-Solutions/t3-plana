@@ -1,4 +1,5 @@
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
+import { IS_PLANA_BUILD } from "./plana/policyApiUrl";
 import type { DesktopAppBranding } from "@t3tools/contracts";
 import {
   formatAppDisplayName,
@@ -22,7 +23,7 @@ export const HOSTED_APP_CHANNEL =
 export const HOSTED_APP_CHANNEL_LABEL = resolveHostedAppChannelLabel(HOSTED_APP_CHANNEL);
 export const APP_BASE_NAME =
   injectedDesktopAppBranding?.baseName ??
-  (import.meta.env.VITE_PLANA_POLICY_URL ? STARTING_ORG_POLICY.ui.appName : "T3 Code");
+  (IS_PLANA_BUILD ? STARTING_ORG_POLICY.ui.appName : "T3 Code");
 export const APP_STAGE_LABEL =
   injectedDesktopAppBranding?.stageLabel ??
   resolveWebAppStageLabel({

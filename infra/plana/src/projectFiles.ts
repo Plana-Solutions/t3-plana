@@ -1,5 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, NonBlankString, orgFilesKey } from "@t3tools/contracts";
 import type { ProjectSlug } from "@t3tools/contracts/sandbox";
 import * as Alchemy from "alchemy";
 import { sha256 } from "alchemy/Util/sha256";
@@ -10,14 +10,12 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import { hmacSign, hmacVerify } from "./sandboxBackup.ts";
+import { OrgId } from "./provisioning/model.ts";
 
-const FileOrganizations = Schema.fromJsonString(
-  Schema.Array(Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,128}$/))),
-);
+const FileOrganizations = Schema.fromJsonString(Schema.Array(OrgId));
 
 // Binding names are case insensitive. Better Auth ids are case sensitive.
 export const companyFileId = (orgId: string) =>
@@ -35,11 +33,16 @@ export const companyFileBuckets = Effect.gen(function* () {
       const id = yield* companyFileId(orgId);
       const bucket = yield* Cloudflare.R2.Bucket(`CompanyFiles${id}`, {
         jurisdiction: "eu",
-      }).pipe(stage === "prod" ? RemovalPolicy.protect() : RemovalPolicy.retain());
+      }).pipe(RemovalPolicy.protect());
       return { id, orgId, bucket };
     }),
   );
 });
+
+export const companyFileBucketName = (stage: string, id: string) => `plana-files-${stage}-${id}`;
+export const companyExecutorKey = (stage: string, id: string) => `plana-${stage}-${id}`;
+export const companyFileSecretName = (id: string) => `R2_${id.toUpperCase()}`;
+export const euR2Endpoint = (account: string) => `https://${account}.eu.r2.cloudflarestorage.com`;
 
 export const orgPrefix = (orgId: string) => {
   if (!orgId.trim() || /[/\\]/.test(orgId) || orgId === "." || orgId === "..") {
@@ -53,8 +56,12 @@ export const orgProjectsPrefix = (orgId: string) => `${orgPrefix(orgId)}projects
 const filesRoot = (orgId: string, slug?: ProjectSlug) =>
   slug === undefined ? orgPrefix(orgId) : `${orgProjectsPrefix(orgId)}${slug}/`;
 
-export const projectFilesPrefix = (orgId: string, slug?: ProjectSlug) =>
-  `${filesRoot(orgId, slug)}files/`;
+export const projectFilesPrefix = (orgId: string, slug?: ProjectSlug) => {
+  if (slug !== undefined) return `${filesRoot(orgId, slug)}files/`;
+  orgPrefix(orgId);
+  // Company files share the key layout the browser checks uploads against.
+  return orgFilesKey(orgId, "");
+};
 
 export const projectOutputsPrefix = (orgId: string, slug?: ProjectSlug) =>
   `${filesRoot(orgId, slug)}outputs/`;
@@ -72,12 +79,6 @@ export const projectFileKey = (
   relativePath: string,
 ) => underPrefix(projectFilesPrefix(orgId, slug), relativePath);
 
-export const projectOutputKey = (
-  orgId: string,
-  slug: ProjectSlug | undefined,
-  relativePath: string,
-) => underPrefix(projectOutputsPrefix(orgId, slug), relativePath);
-
 export interface ProjectFilesIdentity {
   readonly environmentId: EnvironmentId;
   readonly orgId: string;
@@ -85,7 +86,15 @@ export interface ProjectFilesIdentity {
 }
 
 const TOKEN_DOMAIN = "project-files-v1:";
-const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
+const encodedId = Schema.StringFromBase64Url.pipe(Schema.decodeTo(NonBlankString));
+const decodeToken = Schema.decodeUnknownOption(
+  Schema.Tuple([
+    Schema.StringFromBase64Url.pipe(Schema.decodeTo(EnvironmentId)),
+    encodedId,
+    encodedId,
+    Schema.Uint8ArrayFromHex,
+  ]),
+);
 
 const tokenBody = (id: ProjectFilesIdentity) =>
   [id.environmentId, id.orgId, id.userId].map(Base64Url.encode).join(".");
@@ -102,27 +111,13 @@ export const verifyProjectFilesToken = Effect.fn("ProjectFiles.verifyToken")(fun
   key: Redacted.Redacted<string>,
   token: string,
 ): Effect.fn.Return<ProjectFilesIdentity | undefined> {
-  const parts = token.split(".");
-  if (parts.length !== 4) return undefined;
-  const [envPart, orgPart, userPart, tagPart] = parts as [string, string, string, string];
-  const tag = Hex.decode(tagPart);
-  const env = Base64Url.decodeString(envPart);
-  const org = Base64Url.decodeString(orgPart);
-  const user = Base64Url.decodeString(userPart);
-  if (
-    Result.isFailure(tag) ||
-    Result.isFailure(env) ||
-    Result.isFailure(org) ||
-    Result.isFailure(user)
-  ) {
-    return undefined;
-  }
-  const envId = decodeEnvironmentId(env.success);
-  if (Option.isNone(envId) || !org.success.trim() || !user.success.trim()) return undefined;
-  const identity = { environmentId: envId.value, orgId: org.success, userId: user.success };
-  const body = `${envPart}.${orgPart}.${userPart}`;
+  const decoded = decodeToken(token.split("."));
+  if (Option.isNone(decoded)) return undefined;
+  const [environmentId, orgId, userId, tag] = decoded.value;
+  const identity = { environmentId, orgId, userId };
+  const body = token.slice(0, token.lastIndexOf("."));
   if (tokenBody(identity) !== body) return undefined;
-  return (yield* hmacVerify(Redacted.value(key), tag.success, `${TOKEN_DOMAIN}${body}`))
+  return (yield* hmacVerify(Redacted.value(key), tag, `${TOKEN_DOMAIN}${body}`))
     ? identity
     : undefined;
 });

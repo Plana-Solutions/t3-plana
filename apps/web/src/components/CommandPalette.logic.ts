@@ -980,7 +980,7 @@ export function newThreadNoProjectIndex(
   return Math.min(pinnedCount + 1, projects.length);
 }
 
-const COMMAND_PALETTE_SURFACES: ReadonlyMap<string, UiSurface> = new Map([
+export const COMMAND_PALETTE_SURFACES: ReadonlyMap<string, UiSurface> = new Map([
   ["action:triage", "dev"],
   ["find-in-browser-page", "dev"],
   ["action:copy-prompt-link", "dev"],

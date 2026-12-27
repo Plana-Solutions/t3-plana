@@ -1,17 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useRouter } from "@tanstack/react-router";
 import { lazy, Suspense } from "react";
 
 import { FileSurfaceLoading } from "../components/files/fileSurfaceChrome";
 import { PreviewPanelShell } from "../components/preview/PreviewPanelShell";
 import { RightPanelSheet } from "../components/RightPanelSheet";
-import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useMediaQuery } from "../hooks/useMediaQuery";
-import { useScratchProject } from "../hooks/useScratchProject";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { planaNewChat, startProjectChat } from "./projectChat";
+import { planaNewChat, startProjectChat, useProjectChatActions } from "./projectChat";
 import type { ProjectFileTarget } from "./projectSidebar.logic";
 import { planaSidebarView, projectPageFile } from "./projectSidebarState";
 
@@ -40,9 +37,7 @@ function PageFile({
   const view = useAtomValue(planaSidebarView(environmentId, file.appId));
   const sheet = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
   const chat = useAtomValue(planaNewChat);
-  const router = useRouter();
-  const handleNewThread = useNewThreadHandler();
-  const { openScratchProject } = useScratchProject();
+  const actions = useProjectChatActions();
   if (view._tag !== "project" || view.desk !== file.desk || view.caseKey !== file.caseKey)
     return null;
   const onClose = () => appAtomRegistry.set(projectPageFile, null);
@@ -52,8 +47,7 @@ function PageFile({
     chat.app.id === file.appId &&
     chat.project.desk === file.desk &&
     chat.project.key === file.caseKey
-      ? async () =>
-          (await startProjectChat(chat, { router, handleNewThread, openScratchProject }))?.draftId
+      ? async () => (await startProjectChat(chat, actions))?.draftId
       : undefined;
   const panel = (
     <PreviewPanelShell

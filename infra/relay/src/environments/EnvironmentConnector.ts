@@ -600,14 +600,18 @@ const make = Effect.gen(function* () {
         link,
         allocation,
       });
-      yield* SandboxWake.beforeConnect(sandboxWake, {
-        userId: input.userId,
-        environmentId: link.environmentId,
-        httpBaseUrl: endpoint.httpBaseUrl,
-      });
-      const inspect =
-        link.environmentId === sandboxEnvironmentIdForUser(input.userId) &&
-        (yield* policy.canInspect(input.userId));
+      const isOwnSandbox = link.environmentId === sandboxEnvironmentIdForUser(input.userId);
+      const [, inspect] = yield* Effect.all(
+        [
+          SandboxWake.beforeConnect(sandboxWake, {
+            userId: input.userId,
+            environmentId: link.environmentId,
+            httpBaseUrl: endpoint.httpBaseUrl,
+          }),
+          isOwnSandbox ? policy.canInspect(input.userId) : Effect.succeed(false),
+        ],
+        { concurrency: 2 },
+      );
       const now = yield* DateTime.now;
       const expiresAt = DateTime.add(now, { minutes: 2 });
       const nonce = yield* random.uuidV4().pipe(

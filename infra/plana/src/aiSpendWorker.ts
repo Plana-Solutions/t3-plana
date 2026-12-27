@@ -1,22 +1,18 @@
 // @effect-diagnostics anyUnknownInErrorContext:off - Alchemy Worker bindings expose framework-owned requirements.
 import * as Axiom from "@alchemy.run/axiom";
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
-import * as RemovalPolicy from "alchemy/RemovalPolicy";
-import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 
 import { recordSpend } from "./aiSpend.ts";
-import { isDurableStage } from "./stagePolicy.ts";
 
 export const spendDataset = Axiom.Dataset("CompanyAiSpend", {
   name: "plana-ai-spend",
   description:
     "Cloudflare AI Gateway estimated monthly USD per company. Each observation replaces the previous total.",
-}).pipe(RemovalPolicy.retain(Effect.map(Alchemy.Stack, ({ stage }) => isDurableStage(stage))));
+});
 
 export class AiSpendWorker extends Cloudflare.Worker<AiSpendWorker, {}>()("AiSpendWorker") {}
 
@@ -45,7 +41,14 @@ export default AiSpendWorker.make(
     const token = yield* analytics.value;
     const edge = yield* dataset.edgeDeploymentUrl;
     const name = yield* dataset.name;
-    const ingestToken = yield* Config.Redacted("AI_SPEND_INGEST_TOKEN");
+    const ingest = yield* Axiom.ApiToken("AiSpendIngestToken", {
+      name: "plana-ai-spend-ingest",
+      description: "Owned by Alchemy. Ingest-only token for plana-ai-spend.",
+      datasetCapabilities: Output.map(dataset.name, (dataset) => ({
+        [dataset]: { ingest: ["create" as const] },
+      })),
+    });
+    const ingestToken = yield* ingest.token;
     const client = yield* HttpClient.HttpClient;
     yield* Cloudflare.Workers.cron("*/15 * * * *", ({ scheduledTime }) =>
       Effect.gen(function* () {
@@ -54,8 +57,9 @@ export default AiSpendWorker.make(
           account: yield* account,
           gateway: yield* gatewayId,
           token: yield* token,
-          ingestUrl: new URL(`/v1/ingest/${yield* name}`, yield* edge).href,
-          ingestToken,
+          dataset: yield* name,
+          edgeUrl: yield* edge,
+          ingestToken: yield* ingestToken,
         });
       }).pipe(
         // Alchemy's scheduled handler discards failures. Keep request headers out of logs.

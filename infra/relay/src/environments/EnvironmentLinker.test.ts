@@ -5,6 +5,7 @@ import type {
   RelayEnvironmentLinkProofPayload,
   RelayEnvironmentLinkRequest,
 } from "@t3tools/contracts/relay";
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import { EnvironmentId } from "@t3tools/contracts";
 import { decodeRelayJwt, RELAY_LINK_PROOF_TYP } from "@t3tools/shared/relayJwt";
 import { describe, expect, it } from "@effect/vitest";
@@ -62,7 +63,10 @@ function signTestJwt(payload: object, typ: string, privateKey: string): string {
 }
 
 /** `grantFor`: the challenge is a link grant for that environment. */
-const makeRequestWith = Effect.fnUntraced(function* (grantFor?: string) {
+const makeRequestWith = Effect.fnUntraced(function* (
+  grantFor?: string,
+  environmentId = EnvironmentId.make("env-link-test"),
+) {
   const now = yield* DateTime.now;
   const expiresAt = DateTime.add(now, { minutes: 5 });
   const relayTokens = yield* RelayTokens.RelayTokens;
@@ -79,16 +83,16 @@ const makeRequestWith = Effect.fnUntraced(function* (grantFor?: string) {
     expiresAtEpochSeconds: Math.floor(expiresAt.epochMilliseconds / 1_000),
   });
   const payload = {
-    iss: "t3-env:env-link-test",
+    iss: `t3-env:${environmentId}`,
     aud: "https://relay.example.test",
-    sub: "env-link-test",
+    sub: environmentId,
     jti: "link-proof-jti",
     iat: Math.floor(now.epochMilliseconds / 1_000),
     exp: Math.floor(expiresAt.epochMilliseconds / 1_000),
     challenge,
-    environmentId: "env-link-test" as RelayEnvironmentLinkProofPayload["environmentId"],
+    environmentId,
     descriptor: {
-      environmentId: "env-link-test" as RelayEnvironmentLinkProofPayload["environmentId"],
+      environmentId,
       label: "Link Test Environment",
       platform: { os: "darwin", arch: "arm64" },
       serverVersion: "0.0.0-test",
@@ -392,9 +396,15 @@ describe("EnvironmentLinker", () => {
   it.effect("links with a grant only the environment the grant names", () =>
     Effect.gen(function* () {
       const linker = yield* EnvironmentLinker.EnvironmentLinker;
-      const own = yield* makeRequestWith("env-link-test");
+      const sandboxId = sandboxEnvironmentIdForUser("user_123");
+      const ordinary = yield* makeRequestWith(undefined, sandboxId);
+      const rejected = yield* Effect.flip(
+        linker.link({ userId: "user_123", request: ordinary.request }),
+      );
+      expect(rejected).toMatchObject({ stage: "verify_challenge", reason: "challenge_invalid" });
+      const own = yield* makeRequestWith(sandboxId, sandboxId);
       const linked = yield* linker.link({ userId: "user_123", request: own.request });
-      expect(linked.environmentId).toBe("env-link-test");
+      expect(linked.environmentId).toBe(sandboxId);
 
       // An attacker can sign an environment proof, but cannot mint a relay grant for an account.
       const forgedChallenge = signTestJwt(

@@ -1,4 +1,3 @@
-import { useManagedPolicyEditor } from "./managedPolicyEdit";
 import { usePrimaryUiSurfaces } from "../../uiSurfaces";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
@@ -1287,8 +1286,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     />
   );
 
-  const editingPolicy = useManagedPolicyEditor() !== null;
-  const showConnect = usePrimaryUiSurfaces().visible("connect") || editingPolicy;
+  const showConnect = usePrimaryUiSurfaces().visible("connect");
   const accessServerConfig = accessEnvironment?.serverConfig ?? null;
   const renameDialog = renameEnvironment ? (
     <RenameEnvironmentDialog

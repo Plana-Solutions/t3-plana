@@ -16,12 +16,6 @@ export function formatAppPageTitle(title: string | undefined, fallbackTool: stri
   return bare && RAW_IDENTIFIER.test(bare) ? humanize(bare) : bare || candidate;
 }
 
-export const formatAppPageHeading = (input: {
-  readonly pageTitle?: string | undefined;
-  readonly pageTool: string;
-  readonly rowTitle?: string | null | undefined;
-}) => input.rowTitle?.trim() || formatAppPageTitle(input.pageTitle, input.pageTool);
-
 export function formatAppHeading(appId: string): string {
   const stripped = appId.trim().replace(APP_SLUG_PREFIX, "");
   return stripped && RAW_IDENTIFIER.test(stripped) ? humanize(stripped) : stripped;

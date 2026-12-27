@@ -1,7 +1,8 @@
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 
-import { policyWorkersDevOrigin } from "../stagePolicy.ts";
+import { policyOrigin } from "../policyOrigin.ts";
 
 const files = Schema.NonEmptyArray(
   Schema.Struct({
@@ -33,24 +34,9 @@ const managed = Schema.decodeUnknownEffect(
   }),
 );
 
-const identical = (
-  original: ReadonlyArray<(typeof files.Type)[number]>,
-  candidate: typeof files.Type,
-) => {
-  const paths = new Map(original.map((file) => [file.path, file]));
-  return (
-    paths.size === original.length &&
-    candidate.length === original.length &&
-    candidate.every((file) => {
-      const match = paths.get(file.path);
-      return (
-        match &&
-        match.content === file.content &&
-        match.encoding === file.encoding &&
-        paths.delete(file.path)
-      );
-    })
-  );
+const byPath = (entries: ReadonlyArray<(typeof files.Type)[number]>) => {
+  const paths = new Map(entries.map((file) => [file.path, file]));
+  return paths.size === entries.length ? paths : undefined;
 };
 
 export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, R>(
@@ -105,13 +91,12 @@ export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, 
     file.path === "policy.ts" && input.stage && input.stage !== "prod"
       ? {
           ...file,
-          content: file.content.replace(
-            "https://policy.planasolutions.ai",
-            policyWorkersDevOrigin(input.stage),
-          ),
+          content: file.content.replace(policyOrigin("prod"), policyOrigin(input.stage)),
         }
       : file,
   );
+  const pinned = byPath(snapshotFiles);
+  if (!pinned) return yield* Effect.fail("Duplicate base file");
   let copy = matches[0];
   if (!intent && !copy) {
     yield* remember(source + "/" + commit);
@@ -123,15 +108,20 @@ export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, 
 
   const target = root + "/" + copy.id;
   const snapshot = yield* workspace(yield* request(target + "/workspace"));
-  if (!identical(snapshotFiles, snapshot.files)) return yield* Effect.fail("Working files changed");
+  if (!Equal.equals(pinned, byPath(snapshot.files)))
+    return yield* Effect.fail("Working files changed");
   if (!copy.hostDeployment) {
     yield* request(target + "/deploy", { commit: snapshot.revision.commit });
+    const { id, slug } = copy;
+    copy = (yield* listManaged).find((a) => a.id === id && a.slug === slug);
+    if (!copy || copy.repository === base.repository)
+      return yield* Effect.fail("Company assignment changed");
   }
   const deployed = yield* deployment(yield* request(target + "/source"));
   if (
-    (copy.hostDeployment && copy.hostDeployment !== deployed.id) ||
+    copy.hostDeployment !== deployed.id ||
     deployed.sourceCommit !== snapshot.revision.commit ||
-    !identical(snapshotFiles, deployed.files)
+    !Equal.equals(pinned, byPath(deployed.files))
   )
     return yield* Effect.fail("Check deployed copy");
   return { ...copy, hostDeployment: deployed.id };

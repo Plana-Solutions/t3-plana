@@ -1,3 +1,4 @@
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import {
   type DesktopSshEnvironmentTarget,
   EnvironmentId,
@@ -793,6 +794,8 @@ describe("EnvironmentRegistry", () => {
         yield* Effect.gen(function* () {
           const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
           const first = RELAY_TARGET.environmentId;
+          const accountId = "account-1";
+          const sandbox = sandboxEnvironmentIdForUser(accountId);
           const second = SECOND_RELAY_TARGET.environmentId;
           const discovered = (
             environmentId: EnvironmentId,
@@ -828,6 +831,7 @@ describe("EnvironmentRegistry", () => {
               Effect.andThen(
                 SubscriptionRef.set(state, {
                   ...RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
+                  accountId,
                   listed: true,
                   environments: new Map(environments),
                 }),
@@ -858,6 +862,7 @@ describe("EnvironmentRegistry", () => {
           yield* list(
             discovered(BEARER_TARGET.environmentId),
             discovered(second, "checking"),
+            discovered(sandbox, "checking"),
             discovered(first),
           );
           yield* saved(first);
@@ -867,6 +872,7 @@ describe("EnvironmentRegistry", () => {
           // A machine saved over another route gets no T3 Connect route, and an unchecked one waits.
           expect(connectionRoutes((yield* entry(BEARER_TARGET.environmentId))!)).toHaveLength(1);
           expect(yield* entry(second)).toBeUndefined();
+          expect((yield* entry(sandbox))?.target.environmentId).toBe(sandbox);
 
           yield* registry.remove(first);
           yield* list(discovered(first), discovered(second));

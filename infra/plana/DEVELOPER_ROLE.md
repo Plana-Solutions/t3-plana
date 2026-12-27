@@ -1,9 +1,7 @@
 # Platform access
 
 Alchemy applies the Better Auth Admin plugin schema and the impersonation audit table during
-Policy deployment. Deploy Policy before the web client. Existing accounts default to
-`user`. A legacy membership label cannot grant inspection. Review any existing grants
-before rollout and explicitly assign the corresponding platform roles.
+Policy deployment. Existing accounts default to `user`.
 
 | Better Auth user role | Access                                                                                         |
 | --------------------- | ---------------------------------------------------------------------------------------------- |
@@ -30,22 +28,16 @@ Choose **Return to my account** before ten minutes elapse or sign in again after
 Plana records the switch in `platformAudit`. Credential changes and platform administration
 remain unavailable in the switched session.
 
-Deploy the relay before enabling impersonation in Policy. Impersonated bearer tokens
-and the relay access tokens exchanged from them expire within one minute and never
+Impersonated bearer tokens and the relay access tokens exchanged from them expire within one minute and never
 later than the impersonation deadline. Switching back clears local routes and tokens.
 Already issued credentials can remain usable until expiry. Ending the session does
 not cancel agent work already submitted.
 
-## Cutover and rollback
+## Rollback
 
-Before enabling platform roles, record any legacy developer grants. Remove
-`PLANA_INTERNAL_ORG_ID` from the stage and deploy the previous Policy with that
-setting absent. Verify the internal inspection endpoint denies a legacy developer.
-Before rolling back to any build unaware of impersonation, stop new impersonations,
-delete sessions with a non-null `impersonatedBy` from the stage's auth database and
-verify none remain. An older build could otherwise treat them as customer logins. Rolling back to a version with the old
-organization ID can restore revoked inspection through stale membership roles.
-After deploying the new Policy, explicitly assign verified staff their platform roles.
+Before rolling back to a build unaware of impersonation, stop new impersonations, delete sessions
+with a non-null `impersonatedBy` from the stage's auth database and verify none remain. An older
+build could otherwise treat them as customer logins.
 
 ## Assign or revoke access
 

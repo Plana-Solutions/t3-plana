@@ -115,4 +115,4 @@ vp run mobile:audit report --dir /tmp/mobile-audit/after \
 
 Attach the generated `report.md` summary and annotated PNG(s) to your response
 to the user (embedded by absolute file path) and to the PR description (uploaded
-via `ghdrop` or forge assets; never commit generated audit artifacts).
+with the `ghdrop` skill or forge assets; never commit generated audit artifacts).

@@ -3,6 +3,8 @@ import { THEME_CSS_MAX_LENGTH, type EnvironmentTheme } from "@t3tools/contracts"
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Rec from "effect/Record";
+import { kebabCase } from "effect/String";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 import "culori/css";
@@ -176,12 +178,18 @@ function lenientThemeColorOverrides(
   return overrides;
 }
 
+// Themes saved before the tool error icon was a role drew it from their error text.
+function withThemeOverrides(
+  base: ThemeColors,
+  overrides: ReturnType<typeof lenientThemeColorOverrides>,
+): ThemeColors {
+  const colors = { ...base, ...overrides };
+  return overrides.toolErrorIcon ? colors : { ...colors, toolErrorIcon: colors.errorForeground };
+}
+
 function parseStoredThemeColors(value: unknown, appearance: ThemeAppearance): ThemeColors | null {
   if (!isRecord(value)) return null;
-  const overrides = lenientThemeColorOverrides(value);
-  const colors = { ...getDefaultThemeColors(appearance), ...overrides };
-  // Themes saved before the tool error icon was a role drew it from their error text.
-  return overrides.toolErrorIcon ? colors : { ...colors, toolErrorIcon: colors.errorForeground };
+  return withThemeOverrides(getDefaultThemeColors(appearance), lenientThemeColorOverrides(value));
 }
 
 function parseStoredThemeVariants(
@@ -321,11 +329,7 @@ function publishedThemeColors(
     appearance === theme.appearance && theme.canvas !== undefined && theme.accent !== undefined
       ? createVividThemeColors(appearance, theme.canvas, theme.accent)
       : getDefaultThemeColors(appearance);
-  const overrides = lenientThemeColorOverrides(colors ?? {});
-  const resolved = { ...base, ...overrides };
-  return overrides.toolErrorIcon
-    ? resolved
-    : { ...resolved, toolErrorIcon: resolved.errorForeground };
+  return withThemeOverrides(base, lenientThemeColorOverrides(colors ?? {}));
 }
 
 function environmentThemeDefinition(theme: EnvironmentTheme): ThemeDefinition {
@@ -858,21 +862,7 @@ const STANDARD_STATUS_COLORS = {
   },
 } as const;
 
-function standardStatusColors(canvas: ThemeRgbColor): {
-  toolErrorIcon: string;
-  error: string;
-  errorForeground: string;
-  errorSurface: string;
-  warning: string;
-  warningForeground: string;
-  warningSurface: string;
-  success: string;
-  successForeground: string;
-  successSurface: string;
-  info: string;
-  infoForeground: string;
-  infoSurface: string;
-} {
+function standardStatusColors(canvas: ThemeRgbColor) {
   const appearance: ThemeAppearance = themeRelativeLuminance(canvas) < 0.179 ? "dark" : "light";
   const standard = STANDARD_STATUS_COLORS[appearance];
   const surfaceMix = appearance === "dark" ? 0.16 : 0.08;
@@ -1312,22 +1302,14 @@ export function updateThemeColorFamily(
         scrollbarHover: colorOf(mixThemeRgbColors(selectedOnCanvas, text, 0.2)),
       };
     }
-    case "success": {
-      const status = statusColors();
-      return {
-        ...colors,
-        success: normalized,
-        successForeground: status.foreground,
-        successSurface: status.surface,
-      };
-    }
+    case "success":
     case "info": {
       const status = statusColors();
       return {
         ...colors,
-        info: normalized,
-        infoForeground: status.foreground,
-        infoSurface: status.surface,
+        [role]: normalized,
+        [`${role}Foreground`]: status.foreground,
+        [`${role}Surface`]: status.surface,
       };
     }
     default:
@@ -1745,82 +1727,11 @@ export function serializeThemeFile(theme: ThemeDefinition): string {
   return `${JSON.stringify(file, null, 2)}\n`;
 }
 
-const APP_THEME_VARIABLES: Readonly<Record<ThemeColorRole, string>> = {
-  canvas: "--app-theme-canvas",
-  chrome: "--app-theme-chrome",
-  toolbar: "--app-theme-toolbar",
-  toolbarForeground: "--app-theme-toolbar-foreground",
-  toolbarBorder: "--app-theme-toolbar-border",
-  toolbarControl: "--app-theme-toolbar-control",
-  toolbarControlForeground: "--app-theme-toolbar-control-foreground",
-  toolbarControlHover: "--app-theme-toolbar-control-hover",
-  surface: "--app-theme-surface",
-  surfaceRaised: "--app-theme-surface-raised",
-  surfaceOverlay: "--app-theme-surface-overlay",
-  text: "--app-theme-text",
-  textMuted: "--app-theme-text-muted",
-  border: "--app-theme-border",
-  input: "--app-theme-input",
-  focus: "--app-theme-focus",
-  accent: "--app-theme-accent",
-  accentForeground: "--app-theme-accent-foreground",
-  secondary: "--app-theme-secondary",
-  secondaryForeground: "--app-theme-secondary-foreground",
-  muted: "--app-theme-muted",
-  mutedForeground: "--app-theme-muted-foreground",
-  placeholder: "--app-theme-placeholder",
-  secondaryLabel: "--app-theme-secondary-label",
-  iconMuted: "--app-theme-icon-muted",
-  error: "--app-theme-error",
-  errorForeground: "--app-theme-error-foreground",
-  errorSurface: "--app-theme-error-surface",
-  warning: "--app-theme-warning",
-  warningForeground: "--app-theme-warning-foreground",
-  warningSurface: "--app-theme-warning-surface",
-  update: "--app-theme-update",
-  updateForeground: "--app-theme-update-foreground",
-  updateSurface: "--app-theme-update-surface",
-  success: "--app-theme-success",
-  successForeground: "--app-theme-success-foreground",
-  successSurface: "--app-theme-success-surface",
-  info: "--app-theme-info",
-  infoForeground: "--app-theme-info-foreground",
-  infoSurface: "--app-theme-info-surface",
-  attention: "--app-theme-attention",
-  merged: "--app-theme-merged",
-  guest: "--app-theme-guest",
-  guestForeground: "--app-theme-guest-foreground",
-  toolErrorIcon: "--app-theme-tool-error-icon",
-  scrollbar: "--app-theme-scrollbar",
-  scrollbarHover: "--app-theme-scrollbar-hover",
-  accentSurface: "--app-theme-accent-surface",
-  accentSurfaceForeground: "--app-theme-accent-surface-foreground",
-  messageSurface: "--app-theme-message-surface",
-  messageForeground: "--app-theme-message-foreground",
-  messageAction: "--app-theme-message-action",
-  messageActionForeground: "--app-theme-message-action-foreground",
-  messageActionHover: "--app-theme-message-action-hover",
-  codeBackground: "--app-theme-code-background",
-  codeForeground: "--app-theme-code-foreground",
-  searchMatchBackground: "--app-theme-search-match-background",
-  searchMatchForeground: "--app-theme-search-match-foreground",
-  searchMatchActiveBackground: "--app-theme-search-match-active-background",
-  searchMatchActiveForeground: "--app-theme-search-match-active-foreground",
-  sidebar: "--app-theme-sidebar",
-  sidebarForeground: "--app-theme-sidebar-foreground",
-  sidebarMutedForeground: "--app-theme-sidebar-muted-foreground",
-  sidebarControlSurface: "--app-theme-sidebar-control-surface",
-  sidebarRowHover: "--app-theme-sidebar-row-hover",
-  sidebarRowActive: "--app-theme-sidebar-row-active",
-  sidebarRowSelected: "--app-theme-sidebar-row-selected",
-  sidebarBorder: "--app-theme-sidebar-border",
-  terminalBackground: "--app-theme-terminal-background",
-  terminalForeground: "--app-theme-terminal-foreground",
-  terminalCursor: "--app-theme-terminal-cursor",
-  terminalSelection: "--app-theme-terminal-selection-background",
-  terminalScrollbar: "--app-theme-terminal-scrollbar",
-  terminalScrollbarHover: "--app-theme-terminal-scrollbar-hover",
-};
+const APP_THEME_VARIABLES = Rec.map(T3_CODE_LIGHT_THEME_COLORS, (_, role) =>
+  role === "terminalSelection"
+    ? "--app-theme-terminal-selection-background"
+    : `--app-theme-${kebabCase(role)}`,
+);
 
 export function getThemeColorVariable(role: ThemeColorRole): string {
   return APP_THEME_VARIABLES[role];

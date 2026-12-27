@@ -23,15 +23,9 @@ import { makeDaytonaWakeHandlers, makeSandboxWakeHttpEffect } from "./daytonaWak
 import { verifyProjectFilesToken } from "./projectFiles.ts";
 import { verifySandboxBackupToken } from "./sandboxBackup.ts";
 
-class BackupUnavailable extends Schema.TaggedError<BackupUnavailable>()("BackupUnavailable", {}) {}
 class FileNotFound extends Schema.TaggedError<FileNotFound>()("FileNotFound", {
   path: Schema.String,
 }) {}
-class DaytonaUnavailable extends Schema.TaggedError<DaytonaUnavailable>()(
-  "DaytonaUnavailable",
-  {},
-) {}
-class Conflict extends Schema.TaggedError<Conflict>()("Conflict", {}) {}
 
 const FAKE_RUNTIME_CONTEXT = {
   Type: "test",
@@ -47,10 +41,7 @@ const BACKUP_KEY = Redacted.make("backup-key");
 
 type GetOrCreateInput = Parameters<Daytona.CreateSandboxClient["getOrCreate"]>[1];
 
-const makeDaytona = (options?: {
-  readonly provisioning?: boolean;
-  readonly tokenFormat?: "v1" | "v2";
-}) => {
+const makeDaytona = (options?: { readonly provisioning?: boolean }) => {
   const state = {
     status: "running",
     server: "serving" as "starting" | "serving" | "never",
@@ -58,8 +49,6 @@ const makeDaytona = (options?: {
     starts: 0,
     resumes: 0,
     restarts: 0,
-    stoppedIds: [] as Array<string>,
-    stopConflictRemaining: new Map<string, number>(),
     waitedRunning: [] as Array<string>,
     linkFails: false,
     execs: [] as Array<ReadonlyArray<string>>,
@@ -71,16 +60,12 @@ const makeDaytona = (options?: {
     found: "running" as string | undefined,
     foundSequence: [] as Array<string | undefined>,
     searchStatuses: new Map<string, string>(),
-    searchEmptyCount: 0,
-    searchSequence: [] as Array<ReadonlyArray<{ readonly id: string; readonly status?: string }>>,
     searchPageSize: undefined as number | undefined,
     searchCalls: 0,
-    findFails: false,
+    waits: [] as Array<{ ids: string; wait?: string; wait_exact?: string; timeout_ms?: number }>,
     idleResets: 0,
     bootStatusFile: undefined as string | undefined,
     readTextCalls: [] as Array<string>,
-    backups: new Set([`${ENVIRONMENT_ID}/db`, `${ENVIRONMENT_ID}/secrets/key`, "env-other/db"]),
-    backupDeleteFails: false,
     deletionPending: false,
     deleted: [] as Array<string>,
     backupDeleteCalls: 0,
@@ -163,20 +148,6 @@ const makeDaytona = (options?: {
       Effect.gen(function* () {
         expect(yield* Alchemy.RuntimeContext).toBe(FAKE_RUNTIME_CONTEXT);
         state.searchCalls += 1;
-        if (state.searchSequence.length > 0) {
-          const next = state.searchSequence.shift()!;
-          return {
-            sandboxes: next.map((row) => ({
-              id: row.id,
-              name: input.labels.name ?? ENVIRONMENT_ID,
-              ...(row.status ? { status: row.status } : {}),
-            })),
-          };
-        }
-        if (state.searchEmptyCount > 0) {
-          state.searchEmptyCount -= 1;
-          return { sandboxes: [] };
-        }
         const all = [...state.named]
           .filter(([, name]) => name === input.labels.name)
           .map(([id, name]) => ({
@@ -195,34 +166,19 @@ const makeDaytona = (options?: {
           ...(nextOffset < all.length ? { next_cursor: String(nextOffset) } : {}),
         };
       }),
-    get: (sandboxId: string) =>
-      Effect.gen(function* () {
-        expect(yield* Alchemy.RuntimeContext).toBe(FAKE_RUNTIME_CONTEXT);
-        if (!state.named.has(sandboxId) && state.searchStatuses.get(sandboxId) === undefined) {
-          return undefined;
-        }
-        return {
-          ...sandbox,
-          sandboxId,
-          stopSandbox: () =>
-            Effect.gen(function* () {
-              const conflicts = state.stopConflictRemaining.get(sandboxId) ?? 0;
-              if (conflicts > 0) {
-                state.stopConflictRemaining.set(sandboxId, conflicts - 1);
-                return yield* new Conflict();
-              }
-              state.stoppedIds.push(sandboxId);
-              state.searchStatuses.set(sandboxId, "stopped");
-              state.found = "stopped";
-            }),
-        };
-      }),
     find: (name: string) =>
       Effect.gen(function* () {
         expect(yield* Alchemy.RuntimeContext).toBe(FAKE_RUNTIME_CONTEXT);
-        if (state.findFails) return yield* new DaytonaUnavailable();
         const status = state.foundSequence.length > 0 ? state.foundSequence.shift() : state.found;
         return name === ENVIRONMENT_ID && status !== undefined ? { status, sandbox } : undefined;
+      }),
+    // Daytona's long-poll: the next queued status stands in for the settled one.
+    waitMany: (input: { ids: string; wait?: string; wait_exact?: string; timeout_ms?: number }) =>
+      Effect.gen(function* () {
+        expect(yield* Alchemy.RuntimeContext).toBe(FAKE_RUNTIME_CONTEXT);
+        state.waits.push(input);
+        const status = state.foundSequence.length > 0 ? state.foundSequence.shift() : state.found;
+        return { sandboxes: status === undefined ? [] : [{ id: input.ids, status }] };
       }),
     delete: (sandboxId: string) =>
       Effect.gen(function* () {
@@ -235,7 +191,7 @@ const makeDaytona = (options?: {
   const handlers = makeDaytonaWakeHandlers({
     client,
     runtimeContext: FAKE_RUNTIME_CONTEXT,
-    deleteBackup: (environmentId) =>
+    deleteBackup: () =>
       Effect.gen(function* () {
         expect(yield* Alchemy.RuntimeContext).toBe(FAKE_RUNTIME_CONTEXT);
         state.backupDeleteCalls += 1;
@@ -244,23 +200,16 @@ const makeDaytona = (options?: {
             state.searchStatuses.get(id) !== "deleted" && state.searchStatuses.get(id) !== "lost",
         );
         expect(remainingLive).toEqual(["sbx_other"]);
-        if (state.backupDeleteFails) return yield* new BackupUnavailable();
-        for (const key of state.backups) {
-          if (key.startsWith(`${environmentId}/`)) state.backups.delete(key);
-        }
       }),
     ...(options?.provisioning === false
       ? {}
       : {
           provisioning: {
             relayUrl: "https://relay.example.com",
-            env: { T3CODE_RELAY_POLICY: "1" },
+            env: {},
             backup: {
               key: BACKUP_KEY,
-              ...(options?.tokenFormat ? { tokenFormat: options.tokenFormat } : {}),
-              getCredentialsUrl: Effect.succeed(
-                "https://policy.example.com/v1/sandbox-backup-credentials",
-              ),
+              credentialsUrl: "https://policy.example.com/v1/sandbox-backup-credentials",
             },
           },
         }),
@@ -352,17 +301,13 @@ describe("daytonaWake", () => {
             env: {
               T3CODE_ENVIRONMENT_ID: ENVIRONMENT_ID,
               T3CODE_RELAY_URL: "https://relay.example.com",
-              T3CODE_RELAY_POLICY: "1",
               PLANA_BACKUP_CREDENTIALS_URL:
                 "https://policy.example.com/v1/sandbox-backup-credentials",
             },
           },
         });
         const token = state.getOrCreates[0]!.input!.env!.PLANA_BACKUP_TOKEN!;
-        expect(token.startsWith(`${ENVIRONMENT_ID}.`)).toBe(true);
-        expect(yield* verifySandboxBackupToken(BACKUP_KEY, token)).toEqual({
-          environmentId: ENVIRONMENT_ID,
-        });
+        expect(yield* verifySandboxBackupToken(BACKUP_KEY, token)).toBe(ENVIRONMENT_ID);
         expect(state.getOrCreates[0]!.input!.env!.PLANA_PROJECT_FILES_URL).toBe(
           "https://policy.example.com",
         );
@@ -405,94 +350,24 @@ describe("daytonaWake", () => {
     },
   );
 
-  it.effect(
-    "stops all matching sandboxes across pages, settles failed/deleting rows, and handles conflicting duplicates",
-    () => {
-      const { state, handlers } = makeDaytona();
-      return Effect.gen(function* () {
-        const rpc = yield* RpcTest.makeClient(EnvironmentWakeRpcs);
-        state.searchPageSize = 1;
-        state.named = new Map([
-          ["sbx_failed_0", ENVIRONMENT_ID],
-          ["sbx_stopped_1", ENVIRONMENT_ID],
-          ["sbx_running_2", ENVIRONMENT_ID],
-          ["sbx_other", "env-other"],
-        ]);
-        state.searchStatuses.set("sbx_failed_0", "failed");
-        state.searchStatuses.set("sbx_stopped_1", "stopped");
-        state.searchStatuses.set("sbx_running_2", "running");
-        state.searchEmptyCount = 1;
-        const stopping = yield* rpc.stopSandbox({ userId: USER_ID }).pipe(Effect.forkChild);
-        yield* TestClock.adjust(Duration.seconds(10));
-        yield* Fiber.join(stopping);
-        expect(state.stoppedIds).toEqual(["sbx_running_2"]);
-        expect(state.searchStatuses.get("sbx_running_2")).toBe("stopped");
-        expect(state.deleted).toEqual([]);
-        expect(state.backupDeleteCalls).toBe(0);
-
-        // Stopping A must still wait across the settling window to catch lagging B, conflicting
-        // duplicates, and a sandbox restarted by an in-flight wake after settling.
-        state.searchPageSize = undefined;
-        state.stoppedIds = [];
-        state.named = new Map([
-          ["sbx_a", ENVIRONMENT_ID],
-          ["sbx_b", ENVIRONMENT_ID],
-        ]);
-        state.searchStatuses.set("sbx_a", "stopped");
-        state.searchStatuses.set("sbx_b", "running");
-        state.searchSequence = [
-          [
-            { id: "sbx_a", status: "running" },
-            { id: "sbx_a", status: "stopped" },
-          ],
-          [{ id: "sbx_a", status: "stopped" }],
-          [
-            { id: "sbx_a", status: "running" },
-            { id: "sbx_b", status: "running" },
-          ],
-        ];
-        const multiStop = yield* rpc.stopSandbox({ userId: USER_ID }).pipe(Effect.forkChild);
-        yield* TestClock.adjust(Duration.seconds(12));
-        yield* Fiber.join(multiStop);
-        expect(state.stoppedIds).toEqual(["sbx_a", "sbx_a", "sbx_b"]);
-
-        // A transient Conflict from stopSandbox must leave the sandbox eligible for retry.
-        state.stoppedIds = [];
-        state.stopConflictRemaining = new Map([["sbx_conflict", 1]]);
-        state.named = new Map([["sbx_conflict", ENVIRONMENT_ID]]);
-        state.searchStatuses.set("sbx_conflict", "running");
-        state.searchSequence = [
-          [{ id: "sbx_conflict", status: "running" }],
-          [{ id: "sbx_conflict", status: "starting" }],
-          [{ id: "sbx_conflict", status: "running" }],
-        ];
-        const conflictStop = yield* rpc.stopSandbox({ userId: USER_ID }).pipe(Effect.forkChild);
-        yield* TestClock.adjust(Duration.seconds(12));
-        yield* Fiber.join(conflictStop);
-        expect(state.stoppedIds).toEqual(["sbx_conflict"]);
-        expect(state.searchStatuses.get("sbx_conflict")).toBe("stopped");
-
-        // A transitioning sandbox followed by a final transient search miss must fail closed.
-        state.named = new Map();
-        state.searchSequence = [
-          ...Array.from(
-            { length: 39 },
-            () => [{ id: "sbx_starting", status: "starting" }] as const,
-          ),
-          [],
-        ];
-        const unresolvedStop = yield* Effect.result(rpc.stopSandbox({ userId: USER_ID })).pipe(
-          Effect.forkChild,
-        );
-        yield* TestClock.adjust(Duration.seconds(25));
-        const unresolvedResult = yield* Fiber.join(unresolvedStop);
-        expect(Result.isFailure(unresolvedResult) && unresolvedResult.failure).toMatchObject({
-          _tag: "SandboxEnsureRpcError",
-          reason: "stop_failed",
-        });
-      }).pipe(Effect.provide(handlers), Effect.scoped);
-    },
-  );
+  it.effect("stops a removed member's sandbox without deleting it or its backup", () => {
+    const { state, handlers } = makeDaytona();
+    return Effect.gen(function* () {
+      const rpc = yield* RpcTest.makeClient(EnvironmentWakeRpcs);
+      state.foundSequence = [undefined, "running"];
+      const stopping = yield* rpc.stopSandbox({ userId: USER_ID }).pipe(Effect.forkChild);
+      yield* TestClock.adjust(Duration.seconds(2));
+      yield* Fiber.join(stopping);
+      expect(state.found).toBe("stopped");
+      expect(state.waits).toEqual([
+        { ids: "sbx_acme_1", wait_exact: "stopped", timeout_ms: 60_000 },
+      ]);
+      yield* rpc.stopSandbox({ userId: USER_ID });
+      expect(state.waits).toHaveLength(1);
+      expect(state.deleted).toEqual([]);
+      expect(state.backupDeleteCalls).toBe(0);
+    }).pipe(Effect.provide(handlers), Effect.scoped);
+  });
 
   it.effect(
     "wakes linked sandboxes with resumeSandbox when paused and startSandbox when stopped",
@@ -521,77 +396,24 @@ describe("daytonaWake", () => {
         expect(state.waitedRunning).toEqual(["sbx_acme_1", "sbx_acme_1"]);
 
         // Transitional pausing/stopping settles before calling resumeSandbox/startSandbox.
+        expect(state.waits).toEqual([]);
         state.foundSequence = ["pausing", "paused"];
-        const pausingFiber = yield* Effect.forkChild(
-          rpc.ensureSandbox({ userId: USER_ID, linked: true }),
-        );
-        yield* TestClock.adjust(Duration.millis(500));
-        expect(yield* Fiber.join(pausingFiber)).toEqual({
+        expect(yield* rpc.ensureSandbox({ userId: USER_ID, linked: true })).toEqual({
           status: "ready",
           environmentId: ENVIRONMENT_ID,
         });
         expect(state.resumes).toBe(2);
 
         state.foundSequence = ["stopping", "stopped"];
-        const stoppingFiber = yield* Effect.forkChild(
-          rpc.ensureSandbox({ userId: USER_ID, linked: true }),
-        );
-        yield* TestClock.adjust(Duration.millis(500));
-        expect(yield* Fiber.join(stoppingFiber)).toEqual({
+        expect(yield* rpc.ensureSandbox({ userId: USER_ID, linked: true })).toEqual({
           status: "ready",
           environmentId: ENVIRONMENT_ID,
         });
         expect(state.starts).toBe(2);
-      }).pipe(Effect.provide(handlers), Effect.scoped);
-    },
-  );
-
-  it.effect(
-    "deleteSandbox ignores terminal deleted/lost rows from Daytona's lagging search index",
-    () => {
-      const { state, handlers } = makeDaytona();
-      return Effect.gen(function* () {
-        const rpc = yield* RpcTest.makeClient(EnvironmentWakeRpcs);
-        state.named = new Map([
-          ["sbx_gone_1", ENVIRONMENT_ID],
-          ["sbx_gone_2", ENVIRONMENT_ID],
-          ["sbx_other", "env-other"],
+        expect(state.waits).toEqual([
+          { ids: "sbx_acme_1", wait: "running", timeout_ms: 60_000 },
+          { ids: "sbx_acme_1", wait: "running", timeout_ms: 60_000 },
         ]);
-        state.searchStatuses.set("sbx_gone_1", "deleted");
-        state.searchStatuses.set("sbx_gone_2", "lost");
-        // Keep the terminal rows in search results (simulating index lag) without blocking backup deletion.
-        state.deletionPending = true;
-        const deleting = yield* rpc.deleteSandbox({ userId: USER_ID }).pipe(Effect.forkChild);
-        yield* TestClock.adjust(Duration.seconds(15));
-        yield* Fiber.join(deleting);
-        expect(state.deleted).toEqual([]);
-        expect(state.backupDeleteCalls).toBe(1);
-      }).pipe(Effect.provide(handlers), Effect.scoped);
-    },
-  );
-
-  it.effect(
-    "deleteSandbox enforces a full settling window before and after deletions and deduplicates IDs",
-    () => {
-      const { state, handlers } = makeDaytona();
-      return Effect.gen(function* () {
-        const rpc = yield* RpcTest.makeClient(EnvironmentWakeRpcs);
-        state.named = new Map([["sbx_other", "env-other"]]);
-        // Live sandbox appears on poll 5 (after 4 empty polls), then a duplicate ID and a second match.
-        state.searchSequence = [
-          [],
-          [],
-          [],
-          [],
-          [{ id: "sbx_a" }, { id: "sbx_a" }],
-          [],
-          [{ id: "sbx_b" }],
-        ];
-        const deleting = yield* rpc.deleteSandbox({ userId: USER_ID }).pipe(Effect.forkChild);
-        yield* TestClock.adjust(Duration.seconds(20));
-        yield* Fiber.join(deleting);
-        expect(state.deleted).toEqual(["sbx_a", "sbx_b"]);
-        expect(state.backupDeleteCalls).toBe(1);
       }).pipe(Effect.provide(handlers), Effect.scoped);
     },
   );
@@ -602,25 +424,17 @@ describe("daytonaWake", () => {
       const { state, handlers } = makeDaytona();
       return Effect.gen(function* () {
         const rpc = yield* RpcTest.makeClient(EnvironmentWakeRpcs);
-        const runDelete = () =>
-          Effect.gen(function* () {
-            const fiber = yield* Effect.result(rpc.deleteSandbox({ userId: USER_ID })).pipe(
-              Effect.forkChild,
-            );
-            yield* TestClock.adjust(Duration.seconds(25));
-            return yield* Fiber.join(fiber);
-          });
         state.searchPageSize = 1;
         state.named = new Map([
           ["sbx_gone_1", ENVIRONMENT_ID],
           ["sbx_live_2", ENVIRONMENT_ID],
           ["sbx_other", "env-other"],
         ]);
-        state.searchStatuses.set("sbx_gone_1", "deleted");
+        state.searchStatuses.set("sbx_gone_1", "lost");
 
         // Page 1 is terminal and page 2 is live; post-delete check still sees page 2 as live.
         state.deletionPending = true;
-        const pending = yield* runDelete();
+        const pending = yield* Effect.result(rpc.deleteSandbox({ userId: USER_ID }));
         expect(Result.isFailure(pending) && pending.failure).toMatchObject({
           _tag: "SandboxEnsureRpcError",
           reason: "delete_pending",
@@ -630,7 +444,7 @@ describe("daytonaWake", () => {
 
         // Once the live row disappears on page 2, backups are deleted.
         state.deletionPending = false;
-        expect(Result.isSuccess(yield* runDelete())).toBe(true);
+        yield* rpc.deleteSandbox({ userId: USER_ID });
         expect(state.deleted).toEqual(["sbx_live_2", "sbx_live_2"]);
         expect(state.backupDeleteCalls).toBe(1);
 
@@ -643,7 +457,7 @@ describe("daytonaWake", () => {
           state.searchStatuses.set(`sbx_gone_${i}`, "deleted");
         }
         state.searchCalls = 0;
-        const capped = yield* runDelete();
+        const capped = yield* Effect.result(rpc.deleteSandbox({ userId: USER_ID }));
         expect(Result.isFailure(capped) && capped.failure).toMatchObject({
           _tag: "SandboxEnsureRpcError",
           reason: "delete_pending",

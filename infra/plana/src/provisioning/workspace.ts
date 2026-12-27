@@ -14,7 +14,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as OAuth from "oauth4webapi";
 
-import { executorNextOrigin } from "./model.ts";
+import { executorNextOrigin, oauthServer } from "./model.ts";
 
 export const WorkspaceGrant = Schema.Struct({
   resource: Schema.NonEmptyString,
@@ -26,37 +26,44 @@ export const WorkspaceGrant = Schema.Struct({
 });
 export type WorkspaceGrant = typeof WorkspaceGrant.Type;
 
+type ClientGrant = Pick<WorkspaceGrant, "clientId" | "clientSecret" | "resource">;
+
+export const oauthOptions = (origin: string) => ({
+  [OAuth.allowInsecureRequests]: origin.startsWith("http://127.0.0.1:"),
+});
+
+export const tokenRequest = (
+  origin: string,
+  { clientId, clientSecret, resource }: ClientGrant,
+) => ({
+  server: oauthServer(origin),
+  client: { client_id: clientId },
+  auth: clientSecret === null ? OAuth.None() : OAuth.ClientSecretPost(clientSecret),
+  params: { ...oauthOptions(origin), additionalParameters: { resource } },
+});
+
 export const renewGrant = Effect.fn("Workspace.renew")(function* (
-  grant: WorkspaceGrant,
+  grant: ClientGrant & Pick<WorkspaceGrant, "refresh">,
   now: number,
-  origin: string = executorNextOrigin,
+  origin = executorNextOrigin,
 ) {
-  const server = {
-    issuer: origin + "/api/auth",
-    token_endpoint: origin + "/api/auth/oauth2/token",
-  };
-  const client = { client_id: grant.clientId };
-  const auth =
-    grant.clientSecret === null ? OAuth.None() : OAuth.ClientSecretPost(grant.clientSecret);
-  const options = {
-    [OAuth.allowInsecureRequests]: /^http:\/\/127\.0\.0\.1:\d+$/.test(origin),
-  };
+  const { clientId, clientSecret, resource, refresh } = grant;
+  const { server, client, auth, params } = tokenRequest(origin, grant);
   const fresh = yield* Effect.tryPromise({
     try: async () =>
       OAuth.processRefreshTokenResponse(
         server,
         client,
-        await OAuth.refreshTokenGrantRequest(server, client, auth, grant.refresh, {
-          ...options,
-          additionalParameters: { resource: grant.resource },
-        }),
+        await OAuth.refreshTokenGrantRequest(server, client, auth, refresh, params),
       ),
     catch: () => "refresh" as const,
   });
   return {
-    ...grant,
+    clientId,
+    clientSecret,
+    resource,
     access: fresh.access_token,
-    refresh: fresh.refresh_token ?? grant.refresh,
+    refresh: fresh.refresh_token ?? refresh,
     expiresAt: now + (fresh.expires_in ?? 60) * 1000,
   };
 });

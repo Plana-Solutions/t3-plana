@@ -120,21 +120,6 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
       ],
     });
 
-    const hydrated = hydrateCachedProvider({
-      cachedProvider: previousCodex,
-      fallbackProvider: lockedFallback,
-    });
-    assert.deepStrictEqual(
-      hydrated.models.map((model) => ({ slug: model.slug, isDefault: model.isDefault })),
-      [{ slug: "gpt-6.3-astra", isDefault: true }],
-    );
-
-    const merged = mergeProviderSnapshot(previousCodex, lockedFallback);
-    assert.deepStrictEqual(
-      merged.models.map((model) => ({ slug: model.slug, isDefault: model.isDefault })),
-      [{ slug: "gpt-6.3-astra", isDefault: true }],
-    );
-
     const richCapabilities = createModelCapabilities({
       optionDescriptors: [
         {
@@ -163,28 +148,25 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
         },
       ],
     });
-    const hydratedMatch = hydrateCachedProvider({
-      cachedProvider: cachedWithMatchingModel,
-      fallbackProvider: lockedFallback,
-    });
-    assert.deepStrictEqual(hydratedMatch.models, [
-      {
-        slug: "gpt-6.3-astra",
-        name: "GPT 6.3 Astra",
-        isCustom: false,
-        isDefault: true,
-        capabilities: richCapabilities,
-      },
-    ]);
-    const mergedMatch = mergeProviderSnapshot(cachedWithMatchingModel, lockedFallback);
-    assert.deepStrictEqual(mergedMatch.models, [
-      {
-        slug: "gpt-6.3-astra",
-        name: "GPT 6.3 Astra",
-        isCustom: false,
-        isDefault: true,
-        capabilities: richCapabilities,
-      },
-    ]);
+    const catalogs = [
+      (cached: ServerProvider) =>
+        hydrateCachedProvider({ cachedProvider: cached, fallbackProvider: lockedFallback }).models,
+      (cached: ServerProvider) => mergeProviderSnapshot(cached, lockedFallback).models,
+    ];
+    for (const modelsFor of catalogs) {
+      assert.deepStrictEqual(
+        modelsFor(previousCodex).map((model) => ({ slug: model.slug, isDefault: model.isDefault })),
+        [{ slug: "gpt-6.3-astra", isDefault: true }],
+      );
+      assert.deepStrictEqual(modelsFor(cachedWithMatchingModel), [
+        {
+          slug: "gpt-6.3-astra",
+          name: "GPT 6.3 Astra",
+          isCustom: false,
+          isDefault: true,
+          capabilities: richCapabilities,
+        },
+      ]);
+    }
   });
 });

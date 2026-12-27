@@ -2,6 +2,8 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import { fromYaml } from "@t3tools/shared/schemaYaml";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "..");
@@ -17,11 +19,7 @@ const sha256 = (content: string): string =>
  * When an upstream merge updates one of these hashes, port the upstream change into the
  * matching `.depot/` file (preserving the Depot adjustments) and update the hash here.
  */
-const ADAPTED_UPSTREAM_SOURCES: ReadonlyArray<{
-  readonly upstream: string;
-  readonly depot: string;
-  readonly sha256: string;
-}> = [
+const ADAPTED_UPSTREAM_SOURCES = [
   {
     upstream: ".github/workflows/ci.yml",
     depot: ".depot/workflows/ci.yml",
@@ -39,10 +37,7 @@ const ADAPTED_UPSTREAM_SOURCES: ReadonlyArray<{
   },
 ];
 
-const EXACT_MIRRORED_ACTIONS: ReadonlyArray<{
-  readonly upstream: string;
-  readonly depot: string;
-}> = [
+const EXACT_MIRRORED_ACTIONS = [
   {
     upstream: ".github/actions/ci-changes/action.yml",
     depot: ".depot/actions/ci-changes/action.yml",
@@ -53,20 +48,11 @@ const EXACT_MIRRORED_ACTIONS: ReadonlyArray<{
   },
 ];
 
-const extractWorkflowJobNames = (yaml: string): ReadonlyArray<string> => {
-  const jobsStart = yaml.match(/^jobs:\s*$/m);
-  if (jobsStart?.index === undefined) return [];
-  const afterJobs = yaml.slice(jobsStart.index + jobsStart[0].length);
-  const jobNames: Array<string> = [];
-  for (const line of afterJobs.split(/\r?\n/)) {
-    if (/^\S/.test(line) && !line.startsWith("#")) break;
-    const match = line.match(/^  ([A-Za-z0-9_-]+):\s*(?:#.*)?$/);
-    if (match?.[1] !== undefined) {
-      jobNames.push(match[1]);
-    }
-  }
-  return jobNames.toSorted();
-};
+const decodeWorkflow = Schema.decodeUnknownSync(
+  fromYaml(Schema.Struct({ jobs: Schema.Record(Schema.String, Schema.Unknown) })),
+);
+const workflowJobNames = (relPath: string) =>
+  Object.keys(decodeWorkflow(readRepoFile(relPath)).jobs).toSorted();
 
 const DOCUMENTED_DEPOT_CI_OMITTED_JOBS = new Set<string>(["mobile_native_static_analysis"]);
 
@@ -94,10 +80,10 @@ describe("Depot CI parity with upstream .github/", () => {
   );
 
   it("keeps the same CI job set in .depot/workflows/ci.yml (minus documented macOS omissions)", () => {
-    const upstreamJobs = extractWorkflowJobNames(readRepoFile(".github/workflows/ci.yml")).filter(
+    const upstreamJobs = workflowJobNames(".github/workflows/ci.yml").filter(
       (job) => !DOCUMENTED_DEPOT_CI_OMITTED_JOBS.has(job),
     );
-    const depotJobs = extractWorkflowJobNames(readRepoFile(".depot/workflows/ci.yml"));
+    const depotJobs = workflowJobNames(".depot/workflows/ci.yml");
     expect(depotJobs).toEqual(upstreamJobs);
   });
 

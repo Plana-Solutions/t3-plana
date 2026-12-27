@@ -11,29 +11,10 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
-import { hmacSign } from "../sandboxBackup.ts";
+import { RELAY_ACCOUNT_WEBHOOK_PATH, RelayAccountEvent } from "@t3tools/contracts/relay";
+import { signStandardWebhook } from "@t3tools/shared/planaWebhook";
 
-export const AccountEvent = Schema.Union([
-  Schema.Struct({
-    type: Schema.Literal("sandbox.wake"),
-    data: Schema.Struct({ id: Schema.NonEmptyString }),
-  }),
-  Schema.Struct({
-    type: Schema.Literals(["user.created", "member.removed", "member.check"]),
-    data: Schema.Struct({
-      id: Schema.String,
-      orgId: Schema.String,
-      memberId: Schema.optionalKey(Schema.NonEmptyString),
-    }),
-  }),
-  Schema.Struct({
-    type: Schema.Literal("user.deleted"),
-    data: Schema.Struct({ id: Schema.String, email: Schema.String }),
-  }),
-]);
-export type AccountEvent = typeof AccountEvent.Type;
-
-const encodeAccountEvent = Schema.encodeEffect(Schema.fromJsonString(AccountEvent));
+const encodeAccountEvent = Schema.encodeEffect(Schema.fromJsonString(RelayAccountEvent));
 
 export class AccountEventNotDelivered extends Schema.TaggedError<AccountEventNotDelivered>()(
   "AccountEventNotDelivered",
@@ -41,26 +22,10 @@ export class AccountEventNotDelivered extends Schema.TaggedError<AccountEventNot
 ) {}
 
 export type SendAccountEvent = (
-  event: AccountEvent,
+  event: RelayAccountEvent,
 ) => Effect.Effect<void, AccountEventNotDelivered>;
 
-export const ACCOUNT_WEBHOOK_PATH = "/v1/webhooks/plana";
-
-export const signAccountWebhook = Effect.fn("AccountWebhook.sign")(function* (input: {
-  readonly secret: Redacted.Redacted<string>;
-  readonly id: string;
-  readonly timestamp: number;
-  readonly body: string;
-}) {
-  const keyBytes = Buffer.from(Redacted.value(input.secret).replace(/^whsec_/, ""), "base64");
-  const tag = yield* hmacSign(keyBytes, `${input.id}.${input.timestamp}.${input.body}`);
-  return `v1,${Buffer.from(tag).toString("base64")}`;
-});
-
 const senderLayer = Layer.mergeAll(FetchHttpClient.layer, SecureRandom.layerWebCrypto);
-
-const requiresRelayAcceptance = (event: AccountEvent) =>
-  event.type === "member.removed" || event.type === "member.check" || event.type === "user.deleted";
 
 export const makeAccountWebhookSender = ({
   relayUrl,
@@ -71,25 +36,30 @@ export const makeAccountWebhookSender = ({
 }): SendAccountEvent => {
   if (relayUrl === undefined || secret === undefined) {
     return Effect.fn("AccountWebhook.skip")(function* (event) {
-      if (requiresRelayAcceptance(event)) {
+      if (event.type === "member.removed" || event.type === "member.check") {
         return yield* new AccountEventNotDelivered({
           type: event.type,
           cause: "Relay webhook is disabled",
         });
       }
       yield* Effect.logInfo(
-        "Account webhook is off: set PLANA_RELAY_URL and PLANA_ACCOUNT_WEBHOOK_SECRET",
+        "Account webhook is off: set T3CODE_RELAY_URL and PLANA_ACCOUNT_WEBHOOK_SECRET",
         { type: event.type },
       );
     });
   }
-  const url = new URL(ACCOUNT_WEBHOOK_PATH, relayUrl).href;
+  const url = new URL(RELAY_ACCOUNT_WEBHOOK_PATH, relayUrl).href;
   return Effect.fn("AccountWebhook.send")(
     function* (event) {
       const id = yield* (yield* SecureRandom.SecureRandom).uuidV4();
       const timestamp = Math.floor((yield* Clock.currentTimeMillis) / 1_000);
       const body = yield* encodeAccountEvent(event);
-      const signature = yield* signAccountWebhook({ secret, id, timestamp, body });
+      const signature = yield* signStandardWebhook({
+        secret: Redacted.value(secret),
+        webhookId: id,
+        webhookTimestamp: timestamp,
+        rawBody: body,
+      });
       const wake = event.type === "sandbox.wake";
       yield* HttpClientRequest.post(url).pipe(
         HttpClientRequest.setHeaders({
@@ -99,10 +69,9 @@ export const makeAccountWebhookSender = ({
         }),
         HttpClientRequest.bodyText(body, "application/json"),
         HttpClient.execute,
-        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
         Effect.flatMap(
-          // Older relays acknowledge unknown events with 204, which cannot authorize membership changes or deletions.
-          requiresRelayAcceptance(event)
+          // Older relays acknowledge unknown events with 204, which cannot authorize a membership change.
+          event.type === "member.removed" || event.type === "member.check"
             ? HttpClientResponse.filterStatus((status) => status === 200)
             : wake
               ? HttpClientResponse.filterStatus((status) => status === 200 || status === 202)

@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
+import {
+  HTML_RENDER_MAX_FIT_HEIGHT,
+  HTML_RENDER_MIN_HEIGHT,
+  injectHtmlRenderBootstrap,
+} from "@t3tools/shared/htmlRender";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { HtmlRenderDocument } from "~/components/files/BrowserDocumentFrame";
@@ -56,6 +60,7 @@ export function exportBody(part: Part) {
 
 function Visual({ part, change }: { part: Part; change: (state: string) => void }) {
   const frame = useRef<HTMLIFrameElement>(null);
+  const [height, setHeight] = useState(HTML_RENDER_MIN_HEIGHT);
   const [src] = useState(
     () =>
       "data:text/html;charset=utf-8," +
@@ -82,12 +87,18 @@ function Visual({ part, change }: { part: Part; change: (state: string) => void 
     return () => window.removeEventListener("message", receive);
   }, [change]);
   return (
-    <div className="relative h-[min(60vh,440px)] overflow-hidden rounded-xl border border-border">
+    <div className="relative overflow-hidden rounded-xl border border-border" style={{ height }}>
       <HtmlRenderDocument
         src={src}
         title={part.title}
         frameRef={frame}
         className="block size-full"
+        containScroll
+        onContentHeight={(next) =>
+          setHeight(
+            Math.min(HTML_RENDER_MAX_FIT_HEIGHT, Math.max(HTML_RENDER_MIN_HEIGHT, Math.ceil(next))),
+          )
+        }
       />
     </div>
   );

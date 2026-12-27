@@ -45,9 +45,6 @@ main > .property {
 .case-view > header .primary:hover {
   background: var(--wash);
 }
-.case-view :is(header, .ov-line) [data-action="ask"] {
-  display: none;
-}
 .property .heading {
   margin-bottom: 6px;
   flex-wrap: wrap;
@@ -562,6 +559,10 @@ main > .property {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+.case-view button[data-action="ask"],
+.case-view .ov-missing:has(> button[data-action="ask"]:only-child) {
+  display: none;
 }
 .overview .ov-quiet {
   margin: 0 0 8px;

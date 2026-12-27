@@ -1159,6 +1159,20 @@ it.effect("command reads narrow records and prompts without compaction", () =>
         },
       });
     }
+    // Run 2 also has a running provider turn, but the run itself is queued.
+    const steering = yield* store.getThreadRecords(threadId, ["runs", "providerTurns"], {
+      runStatuses: ["running"],
+      steerableProviderTurnsOnly: true,
+    });
+    assert.deepEqual(
+      steering.runs.map((run) => run.id),
+      [runId(15)],
+    );
+    assert.deepEqual(
+      steering.providerTurns.map((turn) => turn.runAttemptId),
+      [attemptId(15)],
+    );
+
     // Each collection as the ordinals of the runs it was read for. Run 1 is the helper's.
     const ordinals = (ids: ReadonlyArray<string | null>) =>
       [...new Set(ids.map((id) => Number(id?.split(":").at(-1)) || 1))].toSorted((a, b) => a - b);

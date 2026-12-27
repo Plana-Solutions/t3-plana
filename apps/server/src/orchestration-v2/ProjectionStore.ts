@@ -472,6 +472,8 @@ export interface ProjectionRecordFilter {
   /** A null attempt selects runless provider turns. */
   readonly providerTurnAttemptId?: RunAttemptId | null;
   readonly providerTurnAttemptIds?: ReadonlyArray<RunAttemptId>;
+  /** Running turns on the active attempts of this thread's running runs. */
+  readonly steerableProviderTurnsOnly?: true;
   readonly attemptIds?: ReadonlyArray<RunAttemptId>;
   readonly checkpointIds?: ReadonlyArray<CheckpointId>;
   readonly messageRoles?: ReadonlyArray<OrchestrationV2ConversationMessage["role"]>;
@@ -5325,7 +5327,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             WHERE ${threadColumn(
               filter?.providerTurnIds ??
                 filter?.providerTurnAttemptIds ??
-                (recentRunIds === null && filter?.providerTurnAttemptId === undefined
+                (recentRunIds === null &&
+                filter?.providerTurnAttemptId === undefined &&
+                !filter?.steerableProviderTurnsOnly
                   ? undefined
                   : []),
             )} = ${threadId}
@@ -5339,6 +5343,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               }
               ${filter?.providerTurnAttemptIds === undefined ? sql`` : sql`AND run_attempt_id IN (SELECT value FROM json_each(${encodeIdList(filter.providerTurnAttemptIds)}))`}
               ${filter?.providerTurnAttemptId === undefined ? sql`` : sql`AND run_attempt_id IS ${filter.providerTurnAttemptId}`}
+              ${
+                filter?.steerableProviderTurnsOnly
+                  ? sql`AND status = 'running' AND run_attempt_id IN (
+                      SELECT json_extract(payload_json, '$.activeAttemptId')
+                      FROM orchestration_v2_projection_runs
+                      WHERE thread_id = ${threadId} AND status = 'running'
+                    )`
+                  : sql``
+              }
               ${filter?.providerTurnThreadIds === undefined ? sql`` : sql`AND provider_thread_id IN (SELECT value FROM json_each(${encodeIdList(filter.providerTurnThreadIds)}))`}
               ${
                 filter?.latestProviderTurnUsageOnly === true

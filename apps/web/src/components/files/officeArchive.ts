@@ -656,6 +656,19 @@ function resolveWordTarget(folder: string, target: string) {
   return segments.join("/");
 }
 
+// The parser emits disjoint ranges in document order, even for nested tags.
+function omitWordXmlRanges(xml: string, ranges: readonly { start: number; end: number }[]) {
+  if (ranges.length === 0) return xml;
+  const kept: string[] = [];
+  let offset = 0;
+  for (const { start, end } of ranges) {
+    if (start > offset) kept.push(xml.slice(offset, start));
+    offset = end;
+  }
+  kept.push(xml.slice(offset));
+  return kept.join("");
+}
+
 function wordPartTypes() {
   const defaults = new Map<string, string>();
   const overrides = new Map<string, string>();
@@ -758,9 +771,7 @@ function wordPartTypes() {
         }
       });
       parser.write(xml).close();
-      for (const range of removed.toReversed())
-        xml = xml.slice(0, range.start) + xml.slice(range.end);
-      return xml;
+      return omitWordXmlRanges(xml, removed);
     },
   };
 }
@@ -1078,14 +1089,14 @@ async function wordExpansion(
     const ids = new Set([...refs].filter(([, path]) => omitted.has(path)).map(([id]) => id));
     if (ids.size === 0) continue;
     const relPath = owner ? owner.replace(/([^/]+)$/, "_rels/$1.rels") : "_rels/.rels";
-    let xml = await archive.file(relPath)?.async("string");
+    const xml = await archive.file(relPath)?.async("string");
     if (!xml) continue;
     const removed: { start: number; end: number }[] = [];
     const parser = xmlParser();
     let start = -1;
     parser.on("opentag", (tag) => {
       if (tag.local === "Relationship" && ids.has(tag.attributes.Id?.value ?? ""))
-        start = xml!.lastIndexOf("<", parser.position - 1);
+        start = xml.lastIndexOf("<", parser.position - 1);
     });
     parser.on("closetag", (tag) => {
       if (tag.local === "Relationship" && start >= 0) {
@@ -1094,9 +1105,7 @@ async function wordExpansion(
       }
     });
     parser.write(xml).close();
-    for (const range of removed.toReversed())
-      xml = xml.slice(0, range.start) + xml.slice(range.end);
-    archive.file(relPath, xml);
+    archive.file(relPath, omitWordXmlRanges(xml, removed));
   }
   return { costs, truncated, omitted };
 }
@@ -1228,8 +1237,7 @@ export async function boundedArchive(
       if (roles && [...roles].every((role) => WORD_DISABLED_PARTS.has(role))) continue;
       // Picture bullets come out, and their list levels keep the text bullets Word falls back to.
       if (roles?.has("numbering") && cost.pictures.length > 0) {
-        for (const range of cost.pictures.toReversed())
-          xml = xml.slice(0, range.start) + xml.slice(range.end);
+        xml = omitWordXmlRanges(xml, cost.pictures);
         cost = wordXmlCost(xml, roles);
         wordInputTruncated = true;
       }
@@ -1349,7 +1357,7 @@ export async function prepareOffice(
       .file("word/_rels/document.xml.rels")
       ?.async("string");
     if (relationshipXml) relationships.write(relationshipXml).close();
-    let xml = joinWordBatches(result.word.documents);
+    const xml = joinWordBatches(result.word.documents);
     const removed: { start: number; end: number }[] = [];
     const parser = xmlParser();
     let start = -1;
@@ -1367,9 +1375,7 @@ export async function prepareOffice(
       }
     });
     parser.write(xml).close();
-    for (const range of removed.toReversed())
-      xml = xml.slice(0, range.start) + xml.slice(range.end);
-    result.archive.file(root, xml);
+    result.archive.file(root, omitWordXmlRanges(xml, removed));
   }
   return {
     bytes: await result.archive.generateAsync({ type: "arraybuffer", compression: "STORE" }),

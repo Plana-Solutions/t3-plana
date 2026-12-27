@@ -98,19 +98,25 @@ describe("Word preview limits", () => {
 
 describe("Word relationship targets", () => {
   it.each([" https://", "\\\\my server\\share"])(
-    "drops untrimmed or UNC hyperlink relationships without failing (%s)",
+    "keeps a safe link between an external image and an invalid hyperlink (%s)",
     async (target) => {
+      const link = relationship("hyperlink", "https://example.org/");
       const result = await prepared(
         await wordFile(
           paragraph("Body text"),
           {},
           "",
-          `<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${target}"/>`,
+          relationship("image", "https://example.org/image.png") +
+            link +
+            `<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${target}"/>`,
         ),
       );
       expect(result.truncated).toBe(false);
       expect(await result.part("word/document.xml")).toContain("Body text");
-      expect(await result.part("word/_rels/document.xml.rels")).not.toContain("rId9");
+      const rels = await result.part("word/_rels/document.xml.rels");
+      expect(rels).toContain(link);
+      expect(rels).not.toContain("image.png");
+      expect(rels).not.toContain("rId9");
     },
   );
 

@@ -636,11 +636,12 @@ describe("ThreadPullRequestServiceV2 reads", () => {
   );
 
   it.effect.each([
-    { state: "merged", sameBranch: false },
-    { state: "merged", sameBranch: true },
+    { branch: "feature/other", sameBranch: false },
+    { branch: null, sameBranch: false },
+    { branch: "main", sameBranch: true },
   ] as const)(
-    "restores a $state automatic PR only for its own branch (sameBranch=$sameBranch)",
-    ({ state, sameBranch }) =>
+    "restores a merged automatic PR only for its own branch (branch=$branch)",
+    ({ branch, sameBranch }) =>
       Effect.gen(function* () {
         const savedReference = {
           projectId: ProjectId.make("project-1"),
@@ -650,7 +651,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         };
         const thread = {
           ...threadShell("branch-pr-thread"),
-          branch: "main",
+          branch,
           branchPullRequest: savedReference,
           linkedPullRequest: savedReference,
         };
@@ -725,8 +726,8 @@ describe("ThreadPullRequestServiceV2 reads", () => {
                 ...savedReference,
                 provider: SourceControlProviderKind.make("github"),
                 title: "Previous branch work",
-                state,
-                headBranch: sameBranch ? thread.branch : "feature/previous-work",
+                state: "merged",
+                headBranch: "main",
                 baseBranch: "release",
                 updatedAt: "2026-09-19T00:00:00.000Z",
               }),

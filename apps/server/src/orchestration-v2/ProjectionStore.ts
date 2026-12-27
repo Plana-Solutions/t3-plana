@@ -731,6 +731,7 @@ export interface ProjectionStoreV2Shape {
   readonly getPullRequestSnapshot: (options: {
     readonly threadId?: ThreadId;
     readonly unsettledOnly?: boolean;
+    readonly branchSyncOnly?: boolean;
   }) => Effect.Effect<
     {
       readonly snapshotSequence: number;
@@ -11557,7 +11558,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const getPullRequestSnapshot: ProjectionStoreV2Shape["getPullRequestSnapshot"] = Effect.fn(
       "ProjectionStore.getPullRequestSnapshot",
-    )(function* ({ threadId, unsettledOnly = false }) {
+    )(function* ({ threadId, unsettledOnly = false, branchSyncOnly = false }) {
+      // A missing branch must still fail decoding. A null branch can have a stale PR to clear.
+      const branchFilter =
+        branchSyncOnly && threadId === undefined
+          ? sql` AND (
+              CASE WHEN json_valid(t.payload_json) THEN json_type(t.payload_json, '$.branch') END IS NOT 'null'
+              OR json_extract(t.payload_json, '$.branchPullRequest') IS NOT NULL
+            )`
+          : sql``;
       const { rows, sequenceRows } = yield* sql.withTransaction(
         Effect.gen(function* () {
           const rows = yield* sql<PayloadRow>`
@@ -11566,7 +11575,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             threadId === undefined
               ? sql` AND t.archived_at IS NULL`
               : sql` AND t.thread_id = ${threadId}`
-          }${
+          }${branchFilter}${
             unsettledOnly
               ? sql` AND json_extract(t.payload_json, '$.settledAt') IS NULL
                 AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'`

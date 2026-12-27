@@ -171,7 +171,9 @@ export const layer = Layer.effectDiscard(
     const hasActiveRun = sql<{ readonly active: number }>`
       SELECT EXISTS (
         SELECT 1 FROM orchestration_v2_projection_runs
-        WHERE status IN ('preparing', 'starting', 'running')
+        -- SQLite needs the exact recovery index predicate before it can seek the active statuses.
+        WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+          AND status IN ('preparing', 'starting', 'running')
       ) AS active
     `.pipe(
       Effect.map((rows) => rows[0]?.active === 1),

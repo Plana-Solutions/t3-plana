@@ -2,13 +2,17 @@
 const foldCharacters = (text: string) => text.replace(/ς/g, "σ").replace(/[‘’]/g, "'");
 
 function foldThreadSearchCase(text: string): string {
-  const lowered = foldCharacters(text.toLowerCase());
-  if (lowered.length === text.length) return lowered;
+  const lowered = text.toLowerCase();
+  if (lowered.length === text.length) return foldCharacters(lowered);
+
+  // Lowercasing İ adds a dot. Replace it at the source to preserve explicit combining dots.
+  const source = text.replaceAll("İ", "i");
+  const retry = source.toLowerCase();
+  if (retry.length === text.length) return foldCharacters(retry);
 
   let folded = "";
-  for (const character of text) {
-    // Lowercasing İ adds a combining dot. Drop that expansion to preserve source offsets.
-    const loweredCharacter = foldCharacters(character.toLowerCase()).replace("i\u0307", "i");
+  for (const character of source) {
+    const loweredCharacter = foldCharacters(character.toLowerCase());
     folded += loweredCharacter.length === character.length ? loweredCharacter : character;
   }
   return folded;

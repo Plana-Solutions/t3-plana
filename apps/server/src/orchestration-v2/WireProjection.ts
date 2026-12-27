@@ -6,7 +6,6 @@ import type {
   OrchestrationV2Checkpoint,
   OrchestrationV2CheckpointFileTotals,
   OrchestrationV2DomainEvent,
-  OrchestrationV2ContextHandoff,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2StoredEvent,
   OrchestrationV2Subagent,
@@ -18,6 +17,7 @@ import type {
 import {
   dedupeSubagentBodies,
   dedupeTurnItemBodies,
+  projectContextHandoffForWire,
 } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import {
@@ -635,26 +635,6 @@ export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): Orchest
     default:
       return item;
   }
-}
-
-export function projectContextHandoffForWire(
-  handoff: OrchestrationV2ContextHandoff,
-): OrchestrationV2ContextHandoff {
-  const { history: _history, delivery, ...projected } = handoff;
-  // Clients read the delivery status to offer a rewind the server accepts; item ids stay server-side.
-  return {
-    ...projected,
-    summaryText: "",
-    ...(delivery === undefined
-      ? {}
-      : {
-          delivery: {
-            nativeThreadId: delivery.nativeThreadId,
-            status: delivery.status,
-            itemIds: [],
-          },
-        }),
-  };
 }
 
 export function projectThreadProjectionForWire(

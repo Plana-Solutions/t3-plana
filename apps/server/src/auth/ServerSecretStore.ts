@@ -164,33 +164,15 @@ export class ServerSecretStore extends Context.Service<
   }
 >()("t3/auth/ServerSecretStore") {}
 
-/** @public */
-export const make = Effect.gen(function* () {
-  const crypto = yield* SecureRandom.SecureRandom;
+// Policy can load before the full store is initialized. Reading must not create or chmod a directory.
+export const makeReader = Effect.fnUntraced(function* (secretsDir: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const serverConfig = yield* ServerConfig.ServerConfig;
-
-  yield* fileSystem.makeDirectory(serverConfig.secretsDir, { recursive: true });
-  yield* fileSystem.chmod(serverConfig.secretsDir, 0o700).pipe(
-    Effect.mapError(
-      (cause) =>
-        new SecretStoreSecureError({
-          resource: `secrets directory ${serverConfig.secretsDir}`,
-          cause,
-        }),
-    ),
-  );
-
   // Some names carry text from outside the server; one with a separator would leave the directory.
   const resolveSecretPath = (name: string): Effect.Effect<string, SecretStoreNameError> =>
     /[/\\\0]/.test(name)
       ? Effect.fail(new SecretStoreNameError({ resource: `secret ${JSON.stringify(name)}` }))
-      : Effect.succeed(path.join(serverConfig.secretsDir, `${name}.bin`));
-  const emptySecretRepair = yield* Semaphore.make(1);
-  const isMissingOrNonEmpty = (secret: Option.Option<Uint8Array>) =>
-    Option.isNone(secret) || secret.value.byteLength > 0;
-
+      : Effect.succeed(path.join(secretsDir, `${name}.bin`));
   const get: ServerSecretStore["Service"]["get"] = (name) =>
     resolveSecretPath(name).pipe(
       Effect.flatMap((secretPath) =>
@@ -210,6 +192,31 @@ export const make = Effect.gen(function* () {
       ),
       Effect.withSpan("ServerSecretStore.get", { attributes: routineSpan }),
     );
+
+  return { get, resolveSecretPath };
+});
+
+/** @public */
+export const make = Effect.gen(function* () {
+  const crypto = yield* SecureRandom.SecureRandom;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const serverConfig = yield* ServerConfig.ServerConfig;
+
+  yield* fileSystem.makeDirectory(serverConfig.secretsDir, { recursive: true });
+  yield* fileSystem.chmod(serverConfig.secretsDir, 0o700).pipe(
+    Effect.mapError(
+      (cause) =>
+        new SecretStoreSecureError({
+          resource: `secrets directory ${serverConfig.secretsDir}`,
+          cause,
+        }),
+    ),
+  );
+
+  const { get, resolveSecretPath } = yield* makeReader(serverConfig.secretsDir);
+  const emptySecretRepair = yield* Semaphore.make(1);
+  const isMissingOrNonEmpty = (secret: Option.Option<Uint8Array>) =>
+    Option.isNone(secret) || secret.value.byteLength > 0;
 
   const set: ServerSecretStore["Service"]["set"] = (name, value) =>
     resolveSecretPath(name).pipe(

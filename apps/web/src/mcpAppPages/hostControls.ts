@@ -1,8 +1,10 @@
+import instrumentSans from "@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2?inline";
+
 /**
  * T3's stylesheet for app controls, sent as `hostContext.styles.css.controls`. Apps mark controls
  * with `data-variant` / `data-slot` and stay host-agnostic; this styles them with the theme.
  */
-export const MCP_APP_HOST_CONTROLS_CSS = `
+const controls = `
 html, body {
   -webkit-font-smoothing: antialiased;
   font-size: var(--font-text-sm-size, 13px);
@@ -143,3 +145,16 @@ input[data-slot="input"]::placeholder {
   border-radius: var(--border-radius-full, 9999px);
 }
 `.trim();
+
+export const MCP_APP_HOST_CSS = {
+  controls,
+  fonts: `
+@font-face {
+  font-family: "Instrument Sans Variable";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("${instrumentSans}") format("woff2");
+}
+`,
+};

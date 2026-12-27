@@ -11,6 +11,7 @@ import {
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
   EnvironmentId,
+  InitialThreadIssue,
   ModelSelection,
   ProjectId,
   ProviderInstanceId,
@@ -56,6 +57,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
+import { migrateCaseLinks } from "./plana/migrateCaseLinks";
 import { getLocalStorageItem } from "./hooks/useLocalStorage";
 import { readThreadPreviewState } from "./previewStateStore";
 import {
@@ -107,6 +109,7 @@ import { UnifiedSettings } from "@t3tools/contracts/settings";
 
 const isElementContextDetails = Schema.is(ElementContextDetails);
 import { ReviewCommentContextSchema, type ReviewCommentContext } from "./reviewCommentContext";
+const isInitialThreadIssue = Schema.is(InitialThreadIssue);
 const isRuntimeMode = Schema.is(RuntimeMode);
 const isProviderDriverKind = Schema.is(ProviderDriverKind);
 const isReviewCommentContext = Schema.is(ReviewCommentContextSchema);
@@ -117,7 +120,7 @@ const isPreviewAnnotationPayload = Schema.is(PreviewAnnotationPayloadSchema);
 const isResponseContextRecord = Schema.is(ResponseContextRecord);
 
 export const COMPOSER_DRAFT_STORAGE_KEY = "t3code:composer-drafts:v1";
-const COMPOSER_DRAFT_STORAGE_VERSION = 9;
+const COMPOSER_DRAFT_STORAGE_VERSION = 10;
 const DraftThreadEnvModeSchema = Schema.Literals(["local", "worktree"]);
 export type DraftThreadEnvMode = typeof DraftThreadEnvModeSchema.Type;
 
@@ -407,6 +410,7 @@ const PersistedDraftThreadState = Schema.Struct({
   threadId: ThreadId,
   environmentId: Schema.String,
   projectId: ProjectId,
+  initialIssue: Schema.optionalKey(InitialThreadIssue),
   logicalProjectKey: Schema.optionalKey(Schema.String),
   environmentSelection: Schema.optionalKey(Schema.Literals(["auto", "manual"])),
   loadBalancedEnvironmentId: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -505,6 +509,7 @@ export function composerDraftHasUserContent(
 }
 
 export interface DraftSessionState {
+  initialIssue?: InitialThreadIssue;
   threadId: ThreadId;
   environmentId: EnvironmentId;
   projectId: ProjectId;
@@ -587,38 +592,12 @@ interface ComposerDraftStoreState {
     logicalProjectKey: string,
     projectRef: ScopedProjectRef,
     draftId: DraftId,
-    options?: {
-      threadId?: ThreadId;
-      branch?: string | null;
-      worktreePath?: string | null;
-      createdAt?: string;
-      envMode?: DraftThreadEnvMode;
-      startFromOrigin?: boolean;
-      workspaceExplicit?: boolean;
-      runtimeMode?: RuntimeMode;
-      interactionMode?: ProviderInteractionMode;
-      environmentSelection?: "auto" | "manual";
-      loadBalancedEnvironmentId?: EnvironmentId | null;
-      checkoutPullRequest?: DraftCheckoutPullRequest | null;
-    },
+    options?: DraftThreadOptions,
   ) => void;
   setProjectDraftThreadId: (
     projectRef: ScopedProjectRef,
     draftId: DraftId,
-    options?: {
-      threadId?: ThreadId;
-      branch?: string | null;
-      worktreePath?: string | null;
-      createdAt?: string;
-      envMode?: DraftThreadEnvMode;
-      startFromOrigin?: boolean;
-      workspaceExplicit?: boolean;
-      runtimeMode?: RuntimeMode;
-      interactionMode?: ProviderInteractionMode;
-      environmentSelection?: "auto" | "manual";
-      loadBalancedEnvironmentId?: EnvironmentId | null;
-      checkoutPullRequest?: DraftCheckoutPullRequest | null;
-    },
+    options?: DraftThreadOptions,
   ) => void;
   setDraftThreadContext: (
     threadRef: ComposerThreadTarget,
@@ -1727,30 +1706,37 @@ function toProjectDraftSession(
   };
 }
 
+interface DraftThreadOptions {
+  threadId?: ThreadId;
+  initialIssue?: InitialThreadIssue | null;
+  branch?: string | null;
+  worktreePath?: string | null;
+  createdAt?: string;
+  envMode?: DraftThreadEnvMode;
+  startFromOrigin?: boolean;
+  workspaceExplicit?: boolean;
+  runtimeMode?: RuntimeMode;
+  interactionMode?: ProviderInteractionMode;
+  environmentSelection?: "auto" | "manual";
+  loadBalancedEnvironmentId?: EnvironmentId | null;
+  checkoutPullRequest?: DraftCheckoutPullRequest | null;
+}
+
 function createDraftThreadState(
   projectRef: ScopedProjectRef,
   threadId: ThreadId,
   logicalProjectKey: string,
   existingThread: DraftThreadState | undefined,
-  options?: {
-    threadId?: ThreadId;
-    branch?: string | null;
-    worktreePath?: string | null;
-    createdAt?: string;
-    envMode?: DraftThreadEnvMode;
-    startFromOrigin?: boolean;
-    workspaceExplicit?: boolean;
-    runtimeMode?: RuntimeMode;
-    interactionMode?: ProviderInteractionMode;
-    environmentSelection?: "auto" | "manual";
-    loadBalancedEnvironmentId?: EnvironmentId | null;
-    checkoutPullRequest?: DraftCheckoutPullRequest | null;
-  },
+  options?: DraftThreadOptions,
 ): DraftThreadState {
   const projectChanged =
     existingThread !== undefined &&
     (existingThread.environmentId !== projectRef.environmentId ||
       existingThread.projectId !== projectRef.projectId);
+  const initialIssue =
+    options?.initialIssue === undefined
+      ? !projectChanged && existingThread?.threadId === threadId && existingThread.initialIssue
+      : options.initialIssue;
   const nextWorktreePath =
     options?.worktreePath === undefined
       ? projectChanged
@@ -1779,6 +1765,7 @@ function createDraftThreadState(
     environmentId: projectRef.environmentId,
     projectId: projectRef.projectId,
     logicalProjectKey,
+    ...(initialIssue ? { initialIssue } : {}),
     ...(environmentSelection ? { environmentSelection } : {}),
     ...(options?.loadBalancedEnvironmentId !== undefined
       ? { loadBalancedEnvironmentId: options.loadBalancedEnvironmentId }
@@ -1853,6 +1840,7 @@ function draftThreadsEqual(left: DraftThreadState | undefined, right: DraftThrea
   return (
     !!left &&
     left.threadId === right.threadId &&
+    Equal.equals(left.initialIssue, right.initialIssue) &&
     left.environmentId === right.environmentId &&
     left.projectId === right.projectId &&
     left.logicalProjectKey === right.logicalProjectKey &&
@@ -2007,6 +1995,9 @@ function normalizePersistedDraftThreads(
         threadId,
         environmentId: normalizedEnvironmentId,
         projectId: projectId as ProjectId,
+        ...(isInitialThreadIssue(candidateDraftThread.initialIssue)
+          ? { initialIssue: candidateDraftThread.initialIssue }
+          : {}),
         logicalProjectKey:
           typeof candidateDraftThread.logicalProjectKey === "string" &&
           candidateDraftThread.logicalProjectKey.length > 0
@@ -2395,8 +2386,11 @@ function stripLegacyModelSeedsFromEmptyDraftSessions(
 
 function migratePersistedComposerDraftStoreState(
   persistedState: unknown,
+  version: number,
 ): PersistedComposerDraftStoreState {
   const normalized = normalizeCurrentPersistedComposerDraftStoreState(persistedState);
+  migrateCaseLinks(normalized.draftThreadsByThreadKey, composerDraftBaseStorage);
+  if (version >= 9) return normalized;
   return {
     ...normalized,
     draftsByThreadKey: stripLegacyModelSeedsFromEmptyDraftSessions(
@@ -2805,6 +2799,9 @@ function toHydratedDraftThreadState(
     threadId: persistedDraftThread.threadId,
     environmentId: persistedDraftThread.environmentId as EnvironmentId,
     projectId: persistedDraftThread.projectId,
+    ...(persistedDraftThread.initialIssue
+      ? { initialIssue: persistedDraftThread.initialIssue }
+      : {}),
     logicalProjectKey:
       persistedDraftThread.logicalProjectKey ??
       projectDraftKey(
@@ -3107,6 +3104,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               environmentId: nextProjectRef.environmentId,
               projectId: nextProjectRef.projectId,
               logicalProjectKey: existing.logicalProjectKey,
+              ...(!projectChanged && existing.initialIssue
+                ? { initialIssue: existing.initialIssue }
+                : {}),
               ...(environmentSelection ? { environmentSelection } : {}),
               loadBalancedEnvironmentId:
                 options.loadBalancedEnvironmentId === undefined
@@ -3132,30 +3132,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               ...(worktreeRepositories ? { worktreeRepositories } : {}),
               promotedTo: existing.promotedTo ?? null,
             };
-            const isUnchanged =
-              nextDraftThread.environmentId === existing.environmentId &&
-              nextDraftThread.projectId === existing.projectId &&
-              nextDraftThread.logicalProjectKey === existing.logicalProjectKey &&
-              nextDraftThread.environmentSelection === existing.environmentSelection &&
-              nextDraftThread.loadBalancedEnvironmentId === existing.loadBalancedEnvironmentId &&
-              nextDraftThread.createdAt === existing.createdAt &&
-              nextDraftThread.runtimeMode === existing.runtimeMode &&
-              nextDraftThread.interactionMode === existing.interactionMode &&
-              nextDraftThread.branch === existing.branch &&
-              nextDraftThread.worktreePath === existing.worktreePath &&
-              nextDraftThread.envMode === existing.envMode &&
-              nextDraftThread.startFromOrigin === existing.startFromOrigin &&
-              nextDraftThread.workspaceExplicit === existing.workspaceExplicit &&
-              checkoutPullRequestsEqual(
-                nextDraftThread.checkoutPullRequest,
-                existing.checkoutPullRequest,
-              ) &&
-              worktreeRepositoriesEqual(
-                nextDraftThread.worktreeRepositories,
-                existing.worktreeRepositories,
-              ) &&
-              scopedThreadRefsEqual(nextDraftThread.promotedTo, existing.promotedTo);
-            if (isUnchanged) {
+            if (draftThreadsEqual(existing, nextDraftThread)) {
               return state;
             }
             const existingDraft = state.draftsByThreadKey[threadKey];

@@ -1,8 +1,8 @@
+import { projectContextHandoffForWire } from "./orchestrationV2DedupedBodies.ts";
 import { customerMetadata } from "./customerShell.ts";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2Checkpoint,
-  OrchestrationV2ContextHandoff,
   OrchestrationV2ContextTransfer,
   OrchestrationV2ConversationMessage,
   OrchestrationV2DomainEvent,
@@ -16,7 +16,6 @@ import type {
   OrchestrationV2Subagent,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadProjection,
-  OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { MCP_APP_OUTPUT_KEY } from "./mcpApp.ts";
@@ -28,7 +27,9 @@ import {
   sentMessageFromToolItem,
   toolOutputImages,
 } from "./toolOutput.ts";
+import { memoize } from "effect/Function";
 import * as Predicate from "effect/Predicate";
+import * as Struct from "effect/Struct";
 
 const AUTOMATED_MESSAGE = "Automated update";
 const BACKGROUND_UPDATE = "Background work update";
@@ -37,27 +38,17 @@ const BACKGROUND_WORK = "Background work";
 type TurnItem = OrchestrationV2TurnItem;
 type ItemOf<Type extends TurnItem["type"]> = Extract<TurnItem, { readonly type: Type }>;
 
-function memoize<In extends object, Out>(project: (value: In) => Out): (value: In) => Out {
-  const cache = new WeakMap<In, Out>();
-  return (value) => {
-    let result = cache.get(value);
-    if (result === undefined) {
-      result = project(value);
-      cache.set(value, result);
-    }
-    return result;
-  };
-}
-
 const isSettled = (status: TurnItem["status"]) =>
   status === "completed" ||
   status === "failed" ||
   status === "cancelled" ||
   status === "interrupted";
 
-function withoutTrace<T extends TurnItem>(item: T) {
-  const { toolSurface: _surface, toolIcon: _icon, toolSource: _source, ...rest } = item;
-  return { ...rest, title: null };
+function withoutTrace<T extends TurnItem, K extends keyof T = never>(item: T, ...fields: K[]) {
+  return {
+    ...Struct.omit(item, ["toolSurface", "toolIcon", "toolSource", ...fields]),
+    title: null,
+  };
 }
 
 function customerNotification(
@@ -139,77 +130,42 @@ function projectItem(item: TurnItem, answerable: boolean): TurnItem {
       return customerUserMessage(item);
     case "dynamic_tool":
       return customerDynamicTool(item);
-    case "reasoning": {
-      const { textOmitted: _omitted, ...shown } = withoutTrace(item);
-      return { ...shown, text: "" };
-    }
-    case "command_execution": {
-      const {
-        output: _output,
-        outputOmitted: _omitted,
-        outputIndicatesFailure: _failure,
-        exitCode: _exitCode,
-        ...shown
-      } = withoutTrace(item);
-      return { ...shown, input: "" };
-    }
-    case "file_change": {
-      const {
-        diffStr: _diff,
-        oldStr: _old,
-        newStr: _new,
-        changes: _changes,
-        additions: _additions,
-        deletions: _deletions,
-        ...shown
-      } = withoutTrace(item);
+    case "reasoning":
+      return { ...withoutTrace(item, "textOmitted"), text: "" };
+    case "command_execution":
       return {
-        ...shown,
+        ...withoutTrace(item, "output", "outputOmitted", "outputIndicatesFailure", "exitCode"),
+        input: "",
+      };
+    case "file_change":
+      return {
+        ...withoutTrace(item, "diffStr", "oldStr", "newStr", "changes", "additions", "deletions"),
         fileName: item.fileName.split(/[/\\]/).findLast(Boolean)?.trim() || "file",
       };
-    }
-    case "file_search": {
-      const { pattern: _pattern, results: _results, ...shown } = withoutTrace(item);
-      return shown;
-    }
-    case "web_search": {
-      const { patterns: _patterns, results: _results, ...shown } = withoutTrace(item);
-      return shown;
-    }
-    case "checkpoint": {
-      const { filesTotal: _total, filesOmitted: _omitted, ...shown } = withoutTrace(item);
-      return { ...shown, files: [] };
-    }
-    case "todo_list": {
-      const { explanation: _explanation, ...shown } = item;
-      return shown;
-    }
-    case "approval_request": {
-      if (item.requestKind === "mcp-elicitation" || (answerable && !isSettled(item.status))) {
-        return item;
-      }
-      const {
-        prompt: _prompt,
-        reason: _reason,
-        pushHooks: _hooks,
-        options: _options,
-        ...shown
-      } = withoutTrace(item);
-      return shown;
-    }
-    case "notification": {
-      const { detail: _detail, detailTruncated: _truncated, ...shown } = withoutTrace(item);
-      return { ...shown, ...customerNotification(item) };
-    }
-    case "subagent": {
-      const {
-        progress: _progress,
-        promptOmitted: _promptOmitted,
-        resultOmitted: _resultOmitted,
-        ...shown
-      } = withoutTrace(item);
-      return { ...shown, title: item.title, prompt: "", result: null };
-    }
+    case "file_search":
+      return withoutTrace(item, "pattern", "results");
+    case "web_search":
+      return withoutTrace(item, "patterns", "results");
+    case "checkpoint":
+      return { ...withoutTrace(item, "filesTotal", "filesOmitted"), files: [] };
+    case "todo_list":
+      return Struct.omit(item, ["explanation"]);
+    case "approval_request":
+      return item.requestKind === "mcp-elicitation" || (answerable && !isSettled(item.status))
+        ? item
+        : withoutTrace(item, "prompt", "reason", "pushHooks", "options");
+    case "notification":
+      return {
+        ...withoutTrace(item, "detail", "detailTruncated"),
+        ...customerNotification(item),
+      };
+    case "subagent":
+      return {
+        ...withoutTrace(item, "progress", "promptOmitted", "resultOmitted"),
+        title: item.title,
+        prompt: "",
+        result: null,
+      };
     case "run_interrupt_request":
       return { ...withoutTrace(item), message: "Stop requested" };
     case "run_interrupt_result":
@@ -238,19 +194,10 @@ function projectItem(item: TurnItem, answerable: boolean): TurnItem {
             : { verificationUrl: item.failure.verificationUrl }),
         },
       };
-    case "compaction": {
-      const {
-        summary: _summary,
-        beforeTokenCount: _before,
-        afterTokenCount: _after,
-        ...shown
-      } = withoutTrace(item);
-      return shown;
-    }
-    case "handoff": {
-      const { summary: _summary, ...shown } = withoutTrace(item);
-      return shown;
-    }
+    case "compaction":
+      return withoutTrace(item, "summary", "beforeTokenCount", "afterTokenCount");
+    case "handoff":
+      return withoutTrace(item, "summary");
     case "link_request":
       return item.failure === undefined
         ? item
@@ -264,11 +211,10 @@ function projectItem(item: TurnItem, answerable: boolean): TurnItem {
         preview: { kind, subject, expected: "", actual: "", workaround: "", trace: null },
       };
     }
-    case "handoff_request": {
-      if (answerable && item.handoffStatus === "pending") return item;
-      const { continuationPrompt: _prompt, ...shown } = item;
-      return shown;
-    }
+    case "handoff_request":
+      return answerable && item.handoffStatus === "pending"
+        ? item
+        : Struct.omit(item, ["continuationPrompt"]);
   }
 }
 
@@ -338,16 +284,10 @@ function customerProviderSession(
 function customerProviderThread(
   thread: OrchestrationV2ProviderThread,
 ): OrchestrationV2ProviderThread {
-  const goal = thread.goal;
-  let shownGoal = goal;
-  if (goal) {
-    const { lastCheck: _lastCheck, ...rest } = goal;
-    shownGoal = rest;
-  }
   return {
     ...thread,
     nativeMetadata: null,
-    goal: shownGoal,
+    goal: thread.goal ? Struct.omit(thread.goal, ["lastCheck"]) : thread.goal,
     pendingBackgroundTasks: thread.pendingBackgroundTasks?.map(
       ({ description: _description, ...task }) => task,
     ),
@@ -379,25 +319,6 @@ function customerCheckpoint(checkpoint: OrchestrationV2Checkpoint): Orchestratio
   return { ...shown, files: [] };
 }
 
-function customerContextHandoff(
-  handoff: OrchestrationV2ContextHandoff,
-): OrchestrationV2ContextHandoff {
-  const { history: _history, delivery, ...shown } = handoff;
-  return {
-    ...shown,
-    summaryText: "",
-    ...(delivery === undefined
-      ? {}
-      : {
-          delivery: {
-            nativeThreadId: delivery.nativeThreadId,
-            status: delivery.status,
-            itemIds: [],
-          },
-        }),
-  };
-}
-
 function customerContextTransfer(
   transfer: OrchestrationV2ContextTransfer,
 ): OrchestrationV2ContextTransfer {
@@ -417,32 +338,6 @@ function makeCustomerProjection(answerable: boolean) {
 
   const event = memoize((value: OrchestrationV2DomainEvent): OrchestrationV2DomainEvent => {
     switch (value.type) {
-      case "thread.created":
-      case "thread.archived":
-      case "thread.unarchived":
-      case "thread.deleted":
-      case "thread.settled":
-      case "thread.unsettled":
-      case "thread.snoozed":
-      case "thread.unsnoozed":
-      case "thread.pinned":
-      case "thread.auto-settle-set":
-      case "thread.unpinned":
-      case "thread.pin-reordered":
-      case "thread.active-reordered":
-      case "thread.tags-updated":
-      case "thread.tool-overrides-updated":
-      case "thread.visited":
-      case "thread.marked-unread":
-      case "thread.metadata-updated":
-      case "thread.pull-request-synced":
-      case "thread.issue-synced":
-      case "thread.runtime-mode-updated":
-      case "thread.interaction-mode-updated":
-      case "thread.model-selection-updated":
-      case "thread.provider-switched":
-      case "thread.guest-share-updated":
-        return { ...value, payload: appThread(value.payload) };
       case "turn-item.updated":
         return { ...value, payload: item(value.payload) };
       case "message.updated":
@@ -483,7 +378,7 @@ function makeCustomerProjection(answerable: boolean) {
       case "checkpoint.captured":
         return { ...value, payload: customerCheckpoint(value.payload) };
       case "context-handoff.updated":
-        return { ...value, payload: customerContextHandoff(value.payload) };
+        return { ...value, payload: projectContextHandoffForWire(value.payload) };
       case "context-transfer.created":
       case "context-transfer.updated":
         return { ...value, payload: customerContextTransfer(value.payload) };
@@ -496,6 +391,9 @@ function makeCustomerProjection(answerable: boolean) {
       case "checkpoint-scope.created":
       case "checkpoint.rollback-requested":
         return value;
+      default:
+        // All remaining events carry a full thread. A new payload type must be handled above.
+        return { ...value, payload: appThread(value.payload) };
     }
   });
 
@@ -512,7 +410,7 @@ function makeCustomerProjection(answerable: boolean) {
       plans: value.plans.map(customerPlan),
       turnItems: value.turnItems.map(item),
       checkpoints: value.checkpoints.map(customerCheckpoint),
-      contextHandoffs: value.contextHandoffs.map(customerContextHandoff),
+      contextHandoffs: value.contextHandoffs.map(projectContextHandoffForWire),
       contextTransfers: value.contextTransfers.map(customerContextTransfer),
       visibleTurnItems: value.visibleTurnItems.map(row),
     }),
@@ -525,37 +423,15 @@ function makeCustomerProjection(answerable: boolean) {
     ...(page.messages === undefined ? {} : { messages: page.messages.map(message) }),
   });
 
-  const projectStreamItem = memoize(
-    (
-      value: Exclude<OrchestrationV2ThreadStreamItem, { readonly kind: "text-delta" }>,
-    ): Exclude<OrchestrationV2ThreadStreamItem, { readonly kind: "text-delta" }> => {
-      switch (value.kind) {
-        case "event":
-          return { ...value, event: event(value.event) };
-        case "snapshot":
-          return { ...value, projection: thread(value.projection) };
-        case "synchronized":
-        case "unknown-event":
-          return value;
-      }
-    },
-  );
-  const streamItem = <
-    T extends Exclude<OrchestrationV2ThreadStreamItem, { readonly kind: "text-delta" }>,
-  >(
-    value: T,
-  ) => projectStreamItem(value) as T;
-
-  return { item, event, appThread, thread, history, streamItem } as const;
+  return { item, row, event, appThread, thread, history } as const;
 }
 
+export const customerOwner = makeCustomerProjection(true);
 export const {
   item: customerItem,
   event: customerEvent,
   appThread: customerAppThread,
   thread: customerThread,
   history: customerHistory,
-  streamItem: customerStreamItem,
-} = makeCustomerProjection(true);
-
+} = customerOwner;
 export const customerReadOnly = makeCustomerProjection(false);

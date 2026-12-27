@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeCrypto from "node:crypto";
 
+import type * as KeyedLock from "@t3tools/shared/KeyedLock";
 import type { ThreadId } from "@t3tools/contracts";
 import {
   injectMcpAppCsp,
@@ -20,8 +21,9 @@ import * as Schema from "effect/Schema";
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import { createAttachmentId, createDeterministicAttachmentId } from "../attachmentStore.ts";
 
-const encoder = new TextEncoder();
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+const SNAPSHOT_MTIME_REFRESH_INTERVAL_MS = 60 * 60 * 1000;
 
 function readMcpAppDocument(
   contents: ReadonlyArray<unknown>,
@@ -57,7 +59,7 @@ function readMcpAppDocument(
  */
 export type McpAppSnapshotOwner =
   | { readonly threadId: ThreadId }
-  | { readonly pageSegment: string };
+  | { readonly pageSegment: string; readonly locks: KeyedLock.KeyedLock<string> };
 
 export const snapshotMcpApp = Effect.fn("McpAppSnapshot.snapshot")(function* (
   input: McpAppSnapshotOwner & {
@@ -71,7 +73,7 @@ export const snapshotMcpApp = Effect.fn("McpAppSnapshot.snapshot")(function* (
   if (!input.resourceUri.startsWith(MCP_APP_RESOURCE_SCHEME)) return undefined;
   const document = readMcpAppDocument(input.contents, input.resourceUri);
   if (document === undefined) return undefined;
-  if (document.html === null || encoder.encode(document.html).byteLength > MCP_APP_MAX_HTML_BYTES) {
+  if (document.html === null || Buffer.byteLength(document.html) > MCP_APP_MAX_HTML_BYTES) {
     yield* Effect.logWarning("MCP app document exceeds the size limit.", {
       server: input.server,
       resourceUri: input.resourceUri,
@@ -99,27 +101,31 @@ export const snapshotMcpApp = Effect.fn("McpAppSnapshot.snapshot")(function* (
         });
   if (attachmentId === null || filePath === null) return undefined;
   const fileSystem = yield* FileSystem.FileSystem;
-  const expectedByteLength = encoder.encode(stored).byteLength;
-  // A file cut short by a crash has the right name but not the right size.
-  const reuse =
-    !("threadId" in input) &&
-    (yield* fileSystem.stat(filePath).pipe(
-      Effect.map((info) => Number(info.size) === expectedByteLength),
-      Effect.orElseSucceed(() => false),
-    ));
-  if (reuse) {
-    // Refresh mtime so actively reopened page snapshots are not swept while in use.
-    const now = DateTime.toDateUtc(yield* DateTime.now);
-    yield* fileSystem.utimes(filePath, now, now).pipe(Effect.ignore);
-  } else {
-    // Write to a unique `.part` temp file in attachmentsDir and atomically rename into place
-    // so concurrent opens cannot clobber each other and errors never delete a live target.
-    const tempPath = `${filePath}.${NodeCrypto.randomUUID()}.part`;
-    yield* fileSystem.writeFileString(tempPath, stored).pipe(
-      Effect.andThen(fileSystem.rename(tempPath, filePath)),
-      Effect.onError(() => fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)),
-    );
-  }
+  const expectedByteLength = Buffer.byteLength(stored);
+  const write = Effect.gen(function* () {
+    // A file cut short by a crash has the right name but not the right size.
+    const existing =
+      "pageSegment" in input
+        ? yield* fileSystem.stat(filePath).pipe(Effect.orElseSucceed(() => undefined))
+        : undefined;
+    if (existing && Number(existing.size) === expectedByteLength) {
+      const now = DateTime.toDateUtc(yield* DateTime.now);
+      const modified = existing.mtime.valueOrUndefined;
+      // Keep reopened snapshots out of the stale-file sweep without touching disk on every hit.
+      if (!modified || now.getTime() - modified.getTime() >= SNAPSHOT_MTIME_REFRESH_INTERVAL_MS) {
+        yield* fileSystem.utimes(filePath, now, now).pipe(Effect.ignore);
+      }
+    } else {
+      // Write to a unique `.part` temp file in attachmentsDir and atomically rename into place
+      // so concurrent opens cannot clobber each other and errors never delete a live target.
+      const tempPath = `${filePath}.${NodeCrypto.randomUUID()}.part`;
+      yield* fileSystem.writeFileString(tempPath, stored).pipe(
+        Effect.andThen(fileSystem.rename(tempPath, filePath)),
+        Effect.onError(() => fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)),
+      );
+    }
+  });
+  yield* "pageSegment" in input ? input.locks.withLock(filePath, write) : write;
   const permissions = readMcpAppPermissions(ui.permissions);
   return {
     attachmentId,

@@ -1,3 +1,4 @@
+import type { UserWithRole } from "better-auth/plugins/admin";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 
@@ -21,14 +22,7 @@ export function PlatformAdministration({
   const gt = useGT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [account, setAccount] = useState<{
-    id: string;
-    email: string;
-    name: string;
-    emailVerified: boolean;
-    banned?: boolean | null | undefined;
-    role?: string | null | undefined;
-  } | null>(null);
+  const [account, setAccount] = useState<UserWithRole | null>(null);
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
     setError(null);

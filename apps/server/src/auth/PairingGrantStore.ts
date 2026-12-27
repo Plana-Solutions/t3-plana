@@ -262,6 +262,7 @@ export class PairingGrantStore extends Context.Service<
     /** A device's open or denied request, reused so retries keep one request and one code. */
     readonly findPendingConnect: (
       proofKeyThumbprint: string,
+      subject: string,
     ) => Effect.Effect<Option.Option<IssuedBootstrapCredential>, BootstrapCredentialInternalError>;
     /** Shows approvers what a waiting device says it is. Only its first description sticks. */
     readonly recordConnectRequestClient: (
@@ -726,9 +727,9 @@ const make = Effect.gen(function* () {
   const findPendingConnect: PairingGrantStore["Service"]["findPendingConnect"] = Effect.fn(
     "PairingGrantStore.findPendingConnect",
   )(
-    function* (proofKeyThumbprint) {
+    function* (proofKeyThumbprint, subject) {
       const now = yield* DateTime.now;
-      const row = yield* pairingLinks.findPendingConnect({ proofKeyThumbprint, now });
+      const row = yield* pairingLinks.findPendingConnect({ proofKeyThumbprint, subject, now });
       return Option.map(row, (link): IssuedBootstrapCredential => ({
         id: link.id,
         credential: link.credential,

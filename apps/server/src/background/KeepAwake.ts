@@ -143,15 +143,6 @@ class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExit
   }
 }
 
-/** Picks whether a host keeps awake via the relay heartbeat or a local OS inhibitor. */
-export function resolveKeepAwakeMode(input: {
-  readonly provisioned: boolean;
-  readonly hasInhibitorCommand: boolean;
-}): "relay" | "inhibitor" | "none" {
-  if (input.provisioned) return "relay";
-  return input.hasInhibitorCommand ? "inhibitor" : "none";
-}
-
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const platform = yield* HostProcess.Platform;
@@ -169,11 +160,7 @@ export const layer = Layer.effectDiscard(
     const command = provisioned
       ? undefined
       : inhibitorCommand(platform, process.pid, isWsl, yield* HostProcess.Environment);
-    const mode = resolveKeepAwakeMode({
-      provisioned,
-      hasInhibitorCommand: command !== undefined,
-    });
-    if (mode === "none") return;
+    if (!provisioned && command === undefined) return;
     const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
     const secrets = yield* ServerSecretStore.ServerSecretStore;
     const settings = yield* Settings.ServerSettingsService;
@@ -269,32 +256,13 @@ export const layer = Layer.effectDiscard(
         stderr: (yield* Fiber.join(stderr)).trim(),
       });
     }, Effect.scoped);
-    const holdInhibitor =
-      command === undefined
-        ? Effect.never
-        : holdOnce(command).pipe(
-            retryWithBackoff("keep-awake sleep inhibitor stopped"),
-            Effect.ignore,
-          );
     // A relay-provisioned sandbox has no inhibitor to hold; its relay holds off its idle pause.
-    let cachedRelay:
-      | {
-          readonly key: string;
-          readonly client: Effect.Success<ReturnType<typeof makeRelayEnvironmentClient>>;
-        }
-      | undefined;
     const keepRelayAwake = Effect.gen(function* () {
       const connection = yield* readRelayConnection;
-      if (connection === null) {
-        cachedRelay = undefined;
-        return;
-      }
-      const key = `${connection.url}\0${connection.environmentCredential}`;
-      if (cachedRelay?.key !== key) {
-        cachedRelay = { key, client: yield* makeRelayEnvironmentClient(connection) };
-      }
+      if (connection === null) return;
+      const client = yield* makeRelayEnvironmentClient(connection);
       const environmentId = yield* serverEnvironment.getEnvironmentId;
-      yield* cachedRelay.client.server.keepAwake({ params: { environmentId } });
+      yield* client.server.keepAwake({ params: { environmentId } });
     }).pipe(
       Effect.timeout("10 seconds"),
       Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
@@ -306,7 +274,14 @@ export const layer = Layer.effectDiscard(
       Effect.repeat(Schedule.spaced(RELAY_KEEP_AWAKE_INTERVAL)),
       Effect.asVoid,
     );
-    const hold = mode === "relay" ? holdRelay : holdInhibitor;
+    // After the early return, `command` is undefined only on a provisioned (relay) sandbox.
+    const hold =
+      command === undefined
+        ? holdRelay
+        : holdOnce(command).pipe(
+            retryWithBackoff("keep-awake sleep inhibitor stopped"),
+            Effect.ignore,
+          );
 
     yield* forkParked(
       holdWhileWanted(

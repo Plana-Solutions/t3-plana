@@ -1,7 +1,4 @@
 import {
-  AntigravitySettings,
-  ClaudeSettings,
-  CodexSettings,
   defaultInstanceIdForDriver,
   disallowedProviderMessage,
   type ManagedProviderInstance,
@@ -20,37 +17,7 @@ import {
   validateProviderPins,
   type PinnedConfigField,
 } from "@t3tools/shared/managedPolicySettings";
-import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
-import { cursorClient } from "@t3tools/provider-cursor/client";
-import { fxClient } from "@t3tools/provider-fx/client";
-import { kiroClient } from "@t3tools/provider-kiro/client";
-import { museClient } from "@t3tools/provider-muse/client";
-import { openCodeClient } from "@t3tools/provider-opencode/client";
-import { piClient } from "@t3tools/provider-pi/client";
-import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
-
-interface KnownDriver {
-  readonly label: string;
-  readonly settingsSchema: { readonly fields: object };
-  readonly hasDefaultInstance: boolean;
-}
-
-const known = (
-  driverKind: string,
-  label: string,
-  settingsSchema: { readonly fields: object },
-  hasDefaultInstance = true,
-) => [ProviderDriverKind.make(driverKind), { label, settingsSchema, hasDefaultInstance }] as const;
-
-const PACKAGED_CLIENTS: ReadonlyArray<ProviderClientDefinition> = [
-  cursorClient,
-  fxClient,
-  kiroClient,
-  museClient,
-  openCodeClient,
-  piClient,
-  acpRegistryClient,
-];
+import { providerClients } from "../provider/providerClients.ts";
 
 /**
  * Fields that make an instance launch without the settings a pin sets: managed Codex runs T3's own
@@ -66,19 +33,9 @@ const PIN_BYPASS_FIELDS: ReadonlyMap<
   [ProviderDriverKind.make("opencode"), { serverUrl: "" }],
 ]);
 
-/** Drivers this build knows, by the names users see; a policy naming any other is refused. */
-const KNOWN_DRIVERS: ReadonlyMap<ProviderDriverKind, KnownDriver> = new Map([
-  known("codex", "Codex", CodexSettings),
-  known("claudeAgent", "Claude", ClaudeSettings),
-  known("antigravity", "Antigravity", AntigravitySettings),
-  ...PACKAGED_CLIENTS.map((client) =>
-    known(client.driverKind, client.label, client.settingsSchema, client.hasDefaultInstance),
-  ),
-]);
-
 /** Each driver a policy may name, with the label users see. */
 export const knownDriverLabels = () =>
-  Array.from(KNOWN_DRIVERS, ([driver, { label }]) => ({ driver, label }));
+  providerClients.definitions.map(({ driverKind, label }) => ({ driver: driverKind, label }));
 
 /**
  * Fields that decide what a provider starts and reads on startup; a driver has those its schema
@@ -132,7 +89,7 @@ export const unmanagedProviders: ManagedProviders = {
   lockedInstanceFields: {},
 };
 
-const labelFor = (driver: ProviderDriverKind) => KNOWN_DRIVERS.get(driver)?.label ?? driver;
+const labelFor = (driver: ProviderDriverKind) => providerClients.get(driver)?.label ?? driver;
 
 /** Why the policy clients were told about keeps `driver` from running, or undefined when it may run. */
 export const disallowedDriverReason = (
@@ -316,17 +273,17 @@ export function makeManagedProviders(
   | { readonly _tag: "Invalid"; readonly reason: string } {
   // Windows reads a variable name without regard to case, so there a lock covers every spelling.
   const variableKey = (name: string) => (platform === "win32" ? name.toUpperCase() : name);
-  const validated = validateProviderPins(limits, KNOWN_DRIVERS, variableKey);
+  const validated = validateProviderPins(limits, providerClients, variableKey);
   if (validated._tag === "Invalid") return validated;
   const { pins } = validated;
 
   const rules = new Map<ProviderDriverKind, DriverRule>();
-  for (const [driver, known] of KNOWN_DRIVERS) {
+  for (const { driverKind: driver, settingsSchema } of providerClients.definitions) {
     const pin = pins.get(driver);
     const bypasses = pin === undefined ? [] : Object.keys(PIN_BYPASS_FIELDS.get(driver) ?? {});
     if (maxRuntimeMode !== undefined) {
       const launchFields = LAUNCH_CONFIG_FIELDS.filter((field) =>
-        Object.hasOwn(known.settingsSchema.fields, field),
+        Object.hasOwn(settingsSchema.fields, field),
       );
       // Other pinned fields, such as a Vertex project, apply as they would without a ceiling.
       const otherPinned =
@@ -392,7 +349,7 @@ export function makeManagedProviders(
     // Default instances exist without a settings entry until the user edits one; pin them too.
     for (const driver of pins.keys()) {
       const instanceId = defaultInstanceIdForDriver(driver);
-      if (KNOWN_DRIVERS.get(driver)?.hasDefaultInstance === false) continue;
+      if (providerClients.get(driver)?.hasDefaultInstance === false) continue;
       if (providerInstances[instanceId] === undefined) providerInstances[instanceId] = { driver };
     }
     for (const [instanceId, instance] of Object.entries(providerInstances)) {

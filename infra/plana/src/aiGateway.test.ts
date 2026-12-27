@@ -9,7 +9,6 @@ import {
   AZURE_GPT63_ASTRA_MODEL,
   PLANA_AI_GATEWAY_AUTH_ENV,
   PLANA_AZURE_CODEX_PROVIDER_ID,
-  PLANA_AZURE_OPENAI,
   resolveEnabledAiGatewayProviders,
 } from "./aiGateway.ts";
 import { spendWindows } from "./aiSpend.ts";
@@ -27,10 +26,12 @@ it("closes the old UTC month without counting midnight twice and rechecks late u
   ]);
 });
 
-it("resolves enabled AI Gateway providers with optional PLANA_AI_GATEWAY_PROVIDERS override", () => {
-  assert.deepEqual(resolveEnabledAiGatewayProviders(undefined), ["anthropic", "azure-openai"]);
-  assert.deepEqual(resolveEnabledAiGatewayProviders("   "), ["anthropic", "azure-openai"]);
-  assert.deepEqual(resolveEnabledAiGatewayProviders("anthropic"), ["anthropic"]);
+it("resolves enabled AI Gateway providers with stage-safe Azure auto-detection", () => {
+  assert.deepEqual(resolveEnabledAiGatewayProviders(undefined), ["anthropic"]);
+  assert.deepEqual(resolveEnabledAiGatewayProviders(undefined, true), [
+    "anthropic",
+    "azure-openai",
+  ]);
   assert.deepEqual(resolveEnabledAiGatewayProviders("anthropic,azure"), [
     "anthropic",
     "azure-openai",
@@ -59,7 +60,10 @@ const gatewayContext = {
 
 const azureGatewayContext = {
   ...gatewayContext,
-  azureOpenAi: PLANA_AZURE_OPENAI,
+  azureOpenAi: {
+    resourceName: "plana-solutions-1477-resource",
+    deploymentName: AZURE_GPT63_ASTRA_MODEL,
+  },
 };
 
 it("overlays Claude Code AI Gateway pins with org attribution and no x-api-key", () => {
@@ -143,7 +147,7 @@ it("overlays Codex Azure OpenAI gpt-6.3-astra routing through AI Gateway without
   ]);
 });
 
-it("preserves Braintrust instructions and unrelated pins while replacing conflicting Codex routing args", () => {
+it("preserves organization instructions and unrelated pins while replacing conflicting Codex routing args", () => {
   const withOrgPins: ManagedPolicyDocument = {
     ...baseDocument,
     limits: {

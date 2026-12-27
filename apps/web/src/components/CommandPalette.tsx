@@ -1575,7 +1575,13 @@ function OpenCommandPaletteDialog(props: {
       title: gt`New thread without a project`,
       icon: <MessageSquareDashedIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "chat.newWithoutProject",
-      run: () => startScratchThread(scratchTargetEnvironmentId),
+      run: () =>
+        plana
+          ? startPlanaChat(
+              { environmentId: plana, project: null },
+              { ...scratch, router, handleNewThread },
+            )
+          : startScratchThread(scratchTargetEnvironmentId),
     });
   }
 

@@ -1,17 +1,18 @@
-// @effect-diagnostics nodeBuiltinImport:off - Direct filesystem and Node crypto for native R2 SigV4 sync.
-import * as NodeCrypto from "node:crypto";
-import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
-
-import { sign } from "@distilled.cloud/aws4signer";
+import * as S3 from "@distilled.cloud/s3";
+import { Credentials as S3Credentials } from "@distilled.cloud/s3/Credentials";
+import { Endpoint } from "@distilled.cloud/s3/Endpoint";
 import type { SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
 import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
-import * as DateTime from "effect/DateTime";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http";
+import * as Stream from "effect/Stream";
+import { HttpClient } from "effect/http";
 
 const REQUEST_TIMEOUT = "30 seconds";
 const SYNC_CONCURRENCY = 4;
@@ -23,272 +24,200 @@ export class SandboxBackupSyncError extends Schema.TaggedError<SandboxBackupSync
   { operation: Schema.Literals(["list", "get", "put", "delete"]), detail: Schema.String },
 ) {}
 
-const isSyncError = Schema.is(SandboxBackupSyncError);
-const sha256Hex = (data: string | Uint8Array) =>
-  NodeCrypto.createHash("sha256").update(data).digest("hex");
-const enc = (v: string) =>
-  encodeURIComponent(v).replace(
-    /[!'()*]/g,
-    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
-  );
-
-export function signS3Request(input: {
-  readonly method: "GET" | "PUT" | "DELETE";
-  readonly credentials: SandboxBackupCredentials;
-  readonly key?: string | undefined;
-  readonly query?: Readonly<Record<string, string>> | undefined;
-  readonly body?: Uint8Array | undefined;
-  readonly nowMs: number;
-}) {
-  const endpoint = new URL(input.credentials.Endpoint);
-  const encodedKey = input.key ? `/${input.key.split("/").map(enc).join("/")}` : "";
-  const canonicalUri = `${endpoint.pathname.replace(/\/+$/, "")}/${enc(input.credentials.Bucket)}${encodedKey}`;
-  const canonicalQuery = Object.entries(input.query ?? {})
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([k, v]) => `${enc(k)}=${enc(v)}`)
-    .join("&");
-  return sign({
-    method: input.method,
-    url: `${endpoint.origin}${canonicalUri}${canonicalQuery ? `?${canonicalQuery}` : ""}`,
-    service: "s3",
-    region: "auto",
-    accessKeyId: input.credentials.AccessKeyId,
-    secretAccessKey: Redacted.make(input.credentials.SecretAccessKey),
-    sessionToken: Redacted.make(input.credentials.Token),
-    body: input.body,
-    hashPayload: true,
-    datetime: DateTime.formatIso(DateTime.makeUnsafe(input.nowMs)).replace(/[:-]|\.\d{3}/g, ""),
-  });
-}
-
-const unescapeXml = (v: string) =>
-  v
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&apos;", "'")
-    .replaceAll("&amp;", "&");
-
-function parseListObjectsV2Xml(xml: string) {
-  const keys = [...xml.matchAll(/<Contents>[\s\S]*?<Key>([\s\S]*?)<\/Key>[\s\S]*?<\/Contents>/g)]
-    .map((m) => m[1])
-    .filter((v): v is string => v !== undefined)
-    .map(unescapeXml);
-  const truncated = /<IsTruncated>true<\/IsTruncated>/i.test(xml);
-  const token = /<NextContinuationToken>([\s\S]*?)<\/NextContinuationToken>/.exec(xml)?.[1];
-  return {
-    keys,
-    nextContinuationToken: truncated && token !== undefined ? unescapeXml(token) : undefined,
-  };
-}
-
-function resolveSafeStatePath(stateDir: string, rel: string): string | undefined {
+function resolveSafeStatePath(path: Path.Path, stateDir: string, rel: string): string | undefined {
   if (!rel || rel.startsWith("/") || rel.includes("\0") || rel.includes("\\")) return undefined;
   const segments = rel.split("/");
   if (segments.some((s) => s === "" || s === "." || s === "..")) return undefined;
-  const root = NodePath.resolve(stateDir);
-  const target = NodePath.resolve(root, ...segments);
-  return target.startsWith(`${root}${NodePath.sep}`) ? target : undefined;
+  const root = path.resolve(stateDir);
+  const target = path.resolve(root, ...segments);
+  return target.startsWith(`${root}${path.sep}`) ? target : undefined;
 }
 
-const isEnoent = (e: unknown) =>
-  typeof e === "object" && e !== null && (e as { code?: unknown }).code === "ENOENT";
+const isNotFound = (error: PlatformError.PlatformError) => error.reason._tag === "NotFound";
 
-function collectLocalFiles(stateDir: string) {
-  const results: Array<{ readonly relPath: string; readonly fullPath: string }> = [];
+const collectLocalFiles = Effect.fn("SandboxBackupSync.collectLocalFiles")(function* (
+  fs: FileSystem.FileSystem,
+  path: Path.Path,
+  stateDir: string,
+) {
+  const results = new Map<string, string>();
   for (const fileName of ROOT_FILES) {
-    const fullPath = NodePath.join(stateDir, fileName);
-    try {
-      if (NodeFS.statSync(fullPath).isFile()) results.push({ relPath: fileName, fullPath });
-    } catch (error) {
-      if (!isEnoent(error)) throw error;
-    }
+    const fullPath = path.join(stateDir, fileName);
+    const info = yield* fs.stat(fullPath).pipe(
+      Effect.map((stat) => stat.type),
+      Effect.catchIf(isNotFound, () => Effect.undefined),
+    );
+    if (info === "File") results.set(fileName, fullPath);
   }
-  const walk = (dir: string, prefix: string) => {
-    let entries: ReadonlyArray<NodeFS.Dirent>;
-    try {
-      entries = NodeFS.readdirSync(dir, { withFileTypes: true });
-    } catch (error) {
-      if (isEnoent(error)) return;
-      throw error;
-    }
-    for (const entry of entries) {
-      // Uploads reserve .part for staging, but .tmp is a valid attachment extension.
-      if (
-        /\.tmp\.\d+$/.test(entry.name) ||
-        (prefix.startsWith("secrets") && entry.name.endsWith(".tmp")) ||
-        entry.name.endsWith(".part")
-      )
-        continue;
-      const fullPath = NodePath.join(dir, entry.name);
-      const relPath = `${prefix}/${entry.name}`;
-      if (entry.isDirectory()) walk(fullPath, relPath);
-      else if (entry.isFile()) results.push({ relPath, fullPath });
-    }
-  };
-  for (const subtree of SYNC_SUBTREES) walk(NodePath.join(stateDir, subtree), subtree);
-  return results;
-}
-
-interface BackupTarget {
-  readonly httpClient: HttpClient.HttpClient;
-  readonly credentials: SandboxBackupCredentials;
-  readonly stateDir: string;
-}
-
-function backupStore({ credentials, httpClient, stateDir }: BackupTarget) {
-  const prefix = `${credentials.Prefix}files/`;
-  const request = <A, E>(
-    operation: SandboxBackupSyncError["operation"],
-    options: Omit<Parameters<typeof signS3Request>[0], "credentials" | "nowMs">,
-    read: (response: HttpClientResponse.HttpClientResponse) => Effect.Effect<A, E>,
-  ) => {
-    const fail = (detail: string) => new SandboxBackupSyncError({ operation, detail });
-    return Effect.gen(function* () {
-      const signed = yield* signS3Request({
-        ...options,
-        credentials,
-        nowMs: yield* Clock.currentTimeMillis,
-      });
-      const req = HttpClientRequest.make(options.method)(signed.url, { headers: signed.headers });
-      const response = yield* httpClient.execute(
-        options.body
-          ? HttpClientRequest.bodyUint8Array(req, options.body, "application/octet-stream")
-          : req,
-      );
-      if (response.status < 200 || response.status >= 300) {
-        return yield* fail(`R2 ${operation} returned HTTP ${response.status}`);
+  const walk: (dir: string, prefix: string) => Effect.Effect<void, PlatformError.PlatformError> =
+    Effect.fn("SandboxBackupSync.walk")(function* (dir, prefix) {
+      const entries = yield* fs
+        .readDirectoryEntries(dir)
+        .pipe(Effect.catchIf(isNotFound, () => Effect.succeed([])));
+      for (const entry of entries) {
+        // Uploads reserve .part for staging, but .tmp is a valid attachment extension.
+        if (
+          /\.tmp\.\d+$/.test(entry.name) ||
+          (prefix.startsWith("secrets") && entry.name.endsWith(".tmp")) ||
+          entry.name.endsWith(".part")
+        )
+          continue;
+        const fullPath = path.join(dir, entry.name);
+        const relPath = `${prefix}/${entry.name}`;
+        if (entry.type === "Directory") yield* walk(fullPath, relPath);
+        else if (entry.type === "File") results.set(relPath, fullPath);
       }
-      return yield* read(response);
-    }).pipe(
+    });
+  for (const subtree of SYNC_SUBTREES) yield* walk(path.join(stateDir, subtree), subtree);
+  return results;
+});
+
+function backupStore(
+  path: Path.Path,
+  stateDir: string,
+  httpClient: HttpClient.HttpClient,
+  credentials: SandboxBackupCredentials,
+) {
+  const Bucket = credentials.Bucket;
+  const prefix = `${credentials.Prefix}files/`;
+  const provideR2 = <A, E>(
+    operation: SandboxBackupSyncError["operation"],
+    effect: Effect.Effect<A, E, S3Credentials | HttpClient.HttpClient>,
+  ) =>
+    effect.pipe(
+      Effect.timeout(REQUEST_TIMEOUT),
+      Effect.mapError(
+        (error) =>
+          new SandboxBackupSyncError({
+            operation,
+            detail: Cause.isTimeoutError(error)
+              ? `R2 ${operation} request timed out`
+              : `R2 ${operation} failed (${Predicate.hasProperty(error, "_tag") && typeof error._tag === "string" ? error._tag : "unknown"})`,
+          }),
+      ),
+      Effect.provideService(HttpClient.HttpClient, httpClient),
       Effect.provideService(HttpClient.TracerPropagationEnabled, false),
       Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
-      Effect.timeout(REQUEST_TIMEOUT),
-      Effect.mapError((error) =>
-        isSyncError(error)
-          ? error
-          : fail(
-              Cause.isTimeoutError(error)
-                ? `R2 ${operation} request timed out`
-                : `R2 ${operation} failed`,
-            ),
+      Effect.provideService(
+        S3Credentials,
+        Effect.succeed({
+          accessKeyId: Redacted.make(credentials.AccessKeyId),
+          secretAccessKey: Redacted.make(credentials.SecretAccessKey),
+          sessionToken: Redacted.make(credentials.Token),
+          region: "auto",
+        }),
       ),
+      Effect.provideService(Endpoint, Effect.succeed(credentials.Endpoint.replace(/\/+$/, ""))),
     );
-  };
 
-  const list = Effect.gen(function* () {
-    const files = [];
-    let token: string | undefined;
-    do {
-      const query = { "list-type": "2", prefix, ...(token ? { "continuation-token": token } : {}) };
-      const xml = yield* request("list", { method: "GET", query }, (r) => r.text);
-      const page = parseListObjectsV2Xml(xml);
-      for (const key of page.keys) {
-        if (!key.startsWith(prefix)) continue;
-        const relPath = key.slice(prefix.length);
-        const fullPath = resolveSafeStatePath(stateDir, relPath);
+  const list = S3.listObjectsV2.pages({ Bucket, Prefix: prefix }).pipe(
+    Stream.flatMap((page) => Stream.fromIterable(page.Contents ?? [])),
+    Stream.runFold(
+      () => [] as Array<{ readonly relPath: string; readonly fullPath: string }>,
+      (files, { Key }) => {
+        if (!Key?.startsWith(prefix)) return files;
+        const relPath = Key.slice(prefix.length);
+        const fullPath = resolveSafeStatePath(path, stateDir, relPath);
         if (fullPath) files.push({ relPath, fullPath });
-      }
-      token = page.nextContinuationToken;
-    } while (token);
-    return files;
-  });
+        return files;
+      },
+    ),
+    (effect) => provideR2("list", effect),
+  );
   return {
     list,
     get: (path: string) =>
-      request("get", { method: "GET", key: prefix + path }, (r) => r.arrayBuffer),
-    put: (path: string, body: Uint8Array) =>
-      request("put", { method: "PUT", key: prefix + path, body }, () => Effect.void),
-    remove: (path: string) =>
-      request("delete", { method: "DELETE", key: prefix + path }, () => Effect.void),
+      provideR2(
+        "get",
+        S3.getObject({ Bucket, Key: prefix + path }).pipe(
+          Effect.flatMap(({ Body }) =>
+            Body ? Stream.mkUint8Array(Body) : Effect.succeed(new Uint8Array()),
+          ),
+        ),
+      ),
+    put: (path: string, Body: Uint8Array) =>
+      provideR2("put", S3.putObject({ Bucket, Key: prefix + path, Body })),
+    remove: (path: string) => provideR2("delete", S3.deleteObject({ Bucket, Key: prefix + path })),
   };
 }
 
-export interface SandboxBackupSyncState {
-  readonly digests: Map<string, string>;
-  remoteInventoryLoaded: boolean;
-}
-
-export const createSandboxBackupSyncState = (): SandboxBackupSyncState => ({
-  digests: new Map(),
-  remoteInventoryLoaded: false,
-});
-
-const readFileOrNull = (filePath: string): Uint8Array | null => {
-  try {
-    return NodeFS.readFileSync(filePath);
-  } catch {
-    return null;
-  }
-};
-
-export const restoreSandboxFiles = Effect.fn("SandboxBackupSync.restore")(function* (
-  input: BackupTarget & {
-    readonly syncState?: SandboxBackupSyncState | undefined;
-  },
+export const makeSandboxBackupSync = Effect.fn("SandboxBackupSync.make")(function* (
+  stateDir: string,
 ) {
-  const store = backupStore(input);
-  yield* Effect.forEach(
-    yield* store.list,
-    ({ relPath, fullPath: destPath }) =>
-      Effect.gen(function* () {
-        const bytes = new Uint8Array(yield* store.get(relPath));
-        yield* Effect.sync(() => {
-          NodeFS.mkdirSync(NodePath.dirname(destPath), { recursive: true, mode: 0o700 });
-          const tmp = `${destPath}.tmp.${process.pid}`;
-          NodeFS.writeFileSync(tmp, bytes, { mode: 0o600 });
-          NodeFS.renameSync(tmp, destPath);
-          input.syncState?.digests.set(relPath, sha256Hex(bytes));
-        });
-      }),
-    { concurrency: SYNC_CONCURRENCY, discard: true },
-  );
-  if (input.syncState) input.syncState.remoteInventoryLoaded = true;
-});
-
-export const syncSandboxFiles = Effect.fn("SandboxBackupSync.sync")(function* (
-  input: BackupTarget & {
-    readonly syncState: SandboxBackupSyncState;
-  },
-) {
-  const store = backupStore(input);
-  const localFiles = yield* Effect.try({
-    try: () => collectLocalFiles(input.stateDir),
-    catch: (error) =>
-      new SandboxBackupSyncError({
-        operation: "list",
-        detail: `Failed to enumerate local state directory: ${error instanceof Error ? error.message : String(error)}`,
-      }),
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const http = yield* HttpClient.HttpClient;
+  const digest = yield* Digest.Digest;
+  const sha256Hex = (bytes: Uint8Array) => digest.digestHex(Digest.sha256, bytes);
+  const local = collectLocalFiles(fs, path, stateDir);
+  let inventory: Map<string, string> | undefined;
+  const restore = Effect.fn("SandboxBackupSync.restore")(function* (
+    credentials: SandboxBackupCredentials,
+  ) {
+    const store = backupStore(path, stateDir, http, credentials);
+    const restored = new Map<string, string>();
+    yield* Effect.forEach(
+      yield* store.list,
+      ({ relPath, fullPath: destPath }) =>
+        Effect.gen(function* () {
+          const bytes = yield* store.get(relPath);
+          yield* Effect.gen(function* () {
+            yield* fs.makeDirectory(path.dirname(destPath), { recursive: true, mode: 0o700 });
+            const tmp = `${destPath}.tmp.${process.pid}`;
+            yield* fs.writeFile(tmp, bytes, { mode: 0o600 });
+            yield* fs.rename(tmp, destPath);
+          }).pipe(
+            Effect.mapError(
+              (error) =>
+                new SandboxBackupSyncError({
+                  operation: "get",
+                  detail: `Failed to write restored file: ${error.message}`,
+                }),
+            ),
+          );
+          restored.set(relPath, yield* sha256Hex(bytes));
+        }),
+      { concurrency: SYNC_CONCURRENCY, discard: true },
+    );
+    inventory = restored;
   });
-  const presentRelPaths = new Set(localFiles.map((f) => f.relPath));
 
-  if (!input.syncState.remoteInventoryLoaded) {
-    for (const { relPath } of yield* store.list) {
-      if (!input.syncState.digests.has(relPath)) input.syncState.digests.set(relPath, "");
-    }
-    input.syncState.remoteInventoryLoaded = true;
-  }
+  const sync = Effect.fn("SandboxBackupSync.sync")(function* (
+    credentials: SandboxBackupCredentials,
+  ) {
+    const store = backupStore(path, stateDir, http, credentials);
+    const localFiles = yield* local.pipe(
+      Effect.mapError(
+        (error) =>
+          new SandboxBackupSyncError({
+            operation: "list",
+            detail: `Failed to enumerate local state directory: ${error.message}`,
+          }),
+      ),
+    );
+    // An existing disk did not run restore. Reconcile stale objects on its first sync.
+    const digests = (inventory ??= new Map(
+      (yield* store.list).map(({ relPath }) => [relPath, ""]),
+    ));
+    yield* Effect.forEach(
+      localFiles,
+      ([relPath, fullPath]) =>
+        Effect.gen(function* () {
+          const bytes = yield* fs.readFile(fullPath).pipe(Effect.orElseSucceed(() => null));
+          if (bytes === null) return;
+          const digest = yield* sha256Hex(bytes);
+          if (digests.get(relPath) === digest) return;
+          yield* store.put(relPath, bytes);
+          digests.set(relPath, digest);
+        }),
+      { concurrency: SYNC_CONCURRENCY, discard: true },
+    );
 
-  yield* Effect.forEach(
-    localFiles,
-    (file) =>
-      Effect.gen(function* () {
-        const bytes = readFileOrNull(file.fullPath);
-        if (bytes === null) return;
-        const digest = sha256Hex(bytes);
-        if (input.syncState.digests.get(file.relPath) === digest) return;
-        yield* store.put(file.relPath, bytes);
-        input.syncState.digests.set(file.relPath, digest);
-      }),
-    { concurrency: SYNC_CONCURRENCY, discard: true },
-  );
-
-  yield* Effect.forEach(
-    [...input.syncState.digests.keys()].filter((rel) => !presentRelPaths.has(rel)),
-    (rel) =>
-      store
-        .remove(rel)
-        .pipe(Effect.andThen(Effect.sync(() => input.syncState.digests.delete(rel)))),
-    { concurrency: SYNC_CONCURRENCY, discard: true },
-  );
+    yield* Effect.forEach(
+      [...digests.keys()].filter((rel) => !localFiles.has(rel)),
+      (rel) => store.remove(rel).pipe(Effect.andThen(Effect.sync(() => digests.delete(rel)))),
+      { concurrency: SYNC_CONCURRENCY, discard: true },
+    );
+  });
+  return { restore, sync };
 });

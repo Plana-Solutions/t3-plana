@@ -229,7 +229,7 @@ it.effect("keeps both settings unchanged when the relay refuses the hold change"
   ),
 );
 
-it.effect("mints a T3 Connect credential under the host's device approval setting", () =>
+it.effect("passes the signed impersonation deadline and host approval setting to T3 Connect", () =>
   withService({}, ({ mintCredential, connectCredentialRequests, stored }) =>
     Effect.gen(function* () {
       const before = new Set(stored.keys());
@@ -248,12 +248,18 @@ it.effect("mints a T3 Connect credential under the host's device approval settin
           clientProofKeyThumbprint: "client-jkt",
           cnf: { jkt: "client-jkt" },
           nonce: "mint-nonce-1",
-          scope: ["environment:connect"],
+          scope: ["environment:impersonate"],
+          impersonationExpiresAt: 600,
         },
       }).pipe(Effect.provide(NodePlatformCrypto.layerSignature));
       yield* mintCredential({ proof });
       assert.deepEqual(connectCredentialRequests, [
-        { proofKeyThumbprint: "client-jkt", requireApproval: false, inspect: false },
+        {
+          proofKeyThumbprint: "client-jkt",
+          requireApproval: false,
+          inspect: false,
+          sessionDeadline: DateTime.makeUnsafe(600_000),
+        },
       ]);
       const markers = [...stored.keys()].filter((name) => !before.has(name)).toSorted();
       assert.lengthOf(markers, 2);

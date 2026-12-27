@@ -1,4 +1,19 @@
-import type { McpAppPagesState } from "@t3tools/contracts";
+import type { EnvironmentId, McpAppPagesState } from "@t3tools/contracts";
+
+export function sidebarCatalog(
+  environmentId: EnvironmentId,
+  pages: Extract<McpAppPagesState, { readonly _tag: "ready" }>,
+  hidden: readonly string[],
+) {
+  return {
+    environmentId,
+    server: pages.server,
+    apps: pages.apps,
+    hidden,
+    shown: pages.apps.filter((app) => !hidden.includes(app.id)),
+    rowApps: pages.rowApps?.filter((id) => !hidden.includes(id)),
+  };
+}
 
 export interface McpAppPageLink {
   readonly pageTool: string;
@@ -7,6 +22,19 @@ export interface McpAppPageLink {
 }
 
 const ROW_FRAGMENT = "#row=";
+
+export function rowRequest(
+  state: McpAppPagesState | null,
+  ids: readonly string[],
+  rowId: string | null,
+) {
+  if (state?._tag !== "ready" || !rowId) return undefined;
+  const lookup = (id: string) => state.apps.some((app) => app.id === id && app.lookupOnly);
+  const rowApps = ids.filter((id) => state.rowApps?.includes(id) || lookup(id));
+  if (!rowApps.length) return undefined;
+  // A collection returns all its rows. Only an ID lookup needs a separate query per record.
+  return rowApps.some(lookup) ? { rowApps, rowId } : { rowApps };
+}
 
 /**
  * The page a `ui://` link opens: one advertising the link, or the link as Executor wraps an app's
@@ -18,7 +46,7 @@ export function resolveMcpAppPageLink(
   link: string,
   currentPageTool: string,
   hidden: ReadonlyArray<string>,
-): McpAppPageLink | { readonly rowApps: ReadonlyArray<string> } | undefined {
+): McpAppPageLink | ReturnType<typeof rowRequest> {
   if (state?._tag !== "ready") return undefined;
   const fragment = link.indexOf("#");
   const url = fragment === -1 ? link : link.slice(0, fragment);
@@ -50,15 +78,12 @@ export function resolveMcpAppPageLink(
       return { pageTool, rowId: null, args: Object.fromEntries(pageParams) };
     }
     if (rowId !== null) {
-      if (matches.length && state.rowApps?.includes(app.id)) {
-        deferred.push(app.id);
-        continue;
-      }
       const row = app.rows.find(
         (candidate) =>
           candidate.id === rowId && matches.some((page) => page.pageTool === candidate.pageTool),
       );
       if (row !== undefined) return { pageTool: row.pageTool, rowId };
+      if (matches.length) deferred.push(app.id);
       continue;
     }
     const chosen =
@@ -67,5 +92,5 @@ export function resolveMcpAppPageLink(
       matches[0];
     if (chosen !== undefined) return { pageTool: chosen.pageTool, rowId: null };
   }
-  return deferred.length ? { rowApps: deferred } : undefined;
+  return rowRequest(state, deferred, rowId);
 }

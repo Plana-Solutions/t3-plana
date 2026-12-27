@@ -15,6 +15,7 @@ vi.mock("../auth/planaAuthClient", () => ({
 }));
 vi.mock("./projectSidebarState", () => ({
   folderIntake: calls.intake,
+  useFolderIntakeAvailable: () => true,
 }));
 vi.mock("../lib/attachmentUploadQueue", async (original) => ({
   ...(await original<typeof import("../lib/attachmentUploadQueue")>()),
@@ -79,6 +80,7 @@ it("reviews one complete folder after retry and does not start a second chat if 
     };
     selectFolder();
     const dialog = page.getByRole("dialog");
+    await dialog.getByRole("checkbox").click();
     await dialog.getByRole("button", { name: "Upload folder" }).click();
     await expect.element(dialog.getByText("Upload failed", { exact: false })).toBeVisible();
     expect(calls.intake).not.toHaveBeenCalled();
@@ -105,7 +107,7 @@ it("reviews one complete folder after retry and does not start a second chat if 
 
     statuses.push(409, 409, 409);
     selectFolder();
-    await expect.element(dialog.getByRole("checkbox")).not.toBeInTheDocument();
+    await expect.element(dialog.getByRole("checkbox")).not.toBeChecked();
     await dialog.getByRole("button", { name: "Upload folder" }).click();
     await expect.element(dialog).not.toBeInTheDocument();
     expect(calls.start).toHaveBeenCalledTimes(1);
@@ -116,6 +118,7 @@ it("reviews one complete folder after retry and does not start a second chat if 
       .mockResolvedValueOnce({ dispatched: false, context: { records: ["sample"] } })
       .mockResolvedValueOnce({ dispatched: true });
     selectFolder(["uncertain.pdf"]);
+    await dialog.getByRole("checkbox").click();
     await dialog.getByRole("button", { name: "Upload folder" }).click();
     await dialog.getByRole("button", { name: "Retry" }).click();
     await expect.element(dialog.getByText(/uncertain\.pdf/)).toBeVisible();

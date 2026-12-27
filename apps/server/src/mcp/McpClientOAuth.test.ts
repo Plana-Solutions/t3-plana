@@ -3,7 +3,7 @@ import * as NodeHttp from "node:http";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import type { ResolvedMcpServer } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -175,10 +175,13 @@ it.effect("signs a server in, hands sessions its token and refreshes it before i
     const misrouted = yield* Effect.flip(oauth.complete(server, elsewhere.toString()));
     assert.include(misrouted.detail, "isn't from this sign-in");
     yield* oauth.complete(server, callback.toString());
-    assert.strictEqual(yield* oauth.status(server), "signedIn");
-
-    // The first token is inside the refresh margin, so reading it refreshes it once.
-    assert.strictEqual(yield* oauth.accessToken(server), "second");
+    // The first token is inside the refresh margin. Concurrent readers rotate it once.
+    assert.deepStrictEqual(
+      yield* Effect.all([oauth.status(server), oauth.accessToken(server)], {
+        concurrency: "unbounded",
+      }),
+      ["signedIn", "second"],
+    );
     assert.strictEqual(yield* oauth.accessToken(server), "second");
     assert.deepStrictEqual(mock.grants, ["authorization_code", "refresh_token"]);
     // A moved server needs its own sign-in: the token is bound to the URL it was granted for.
@@ -398,7 +401,36 @@ it.effect("keeps one grant per server address, even when two share a name", () =
     });
     const oauth = yield* signedIn(named(first.url));
     yield* signedIn(named(second.url));
-    assert.isTrue(yield* oauth.holdsToken(named(first.url)));
+    const store = yield* ServerSecretStore.ServerSecretStore;
+    using _write = vi.spyOn(store, "set").mockReturnValueOnce(
+      Effect.fail(
+        new ServerSecretStore.SecretStorePersistError({
+          resource: "test",
+          cause: new Error("disk full"),
+        }),
+      ),
+    );
+    assert.strictEqual(yield* oauth.accessToken(named(first.url)), "second");
+    {
+      // An unsaved rotation must not force another server to reread its grant.
+      using _read = vi.spyOn(store, "get").mockReturnValue(
+        Effect.fail(
+          new ServerSecretStore.SecretStoreReadError({
+            resource: "test",
+            cause: new Error("offline"),
+          }),
+        ),
+      );
+      assert.isTrue(yield* oauth.holdsToken(named(second.url)));
+      assert.strictEqual(yield* oauth.accessToken(named(first.url)), "second");
+    }
+    const reopened = yield* McpClientOAuth.McpClientOAuth.pipe(
+      Effect.provide(McpClientOAuth.layer),
+    );
+    assert.strictEqual(yield* reopened.accessToken(named(first.url)), "second");
+    assert.deepStrictEqual(first.grants, ["authorization_code", "refresh_token"]);
+    yield* oauth.signOut(named(first.url));
+    assert.isFalse(yield* oauth.holdsToken(named(first.url)));
     assert.isTrue(yield* oauth.holdsToken(named(second.url)));
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );

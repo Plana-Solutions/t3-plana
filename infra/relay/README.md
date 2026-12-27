@@ -149,7 +149,7 @@ The `production` GitHub environment must define these Actions variables:
 - `RELAY_WARNING_NOTIFIER_ID`, optional, the Axiom notifier for relay warnings
 - `PLANA_AUTH_ISSUER`, the BetterAuth origin whose `/api/plana-auth/jwks` verifies web session tokens
 - `PLANA_AUTH_AUDIENCE`, the `aud` of the relay token
-- `CLERK_PUBLISHABLE_KEY`, optional, only for Clerk OAuth CLI/server bearer tokens
+- `CLERK_PUBLISHABLE_KEY`, optional, only for the T3 Chat account link's email lookup
 - `APNS_ENVIRONMENT`
 - `APNS_TEAM_ID`
 - `APNS_KEY_ID`

@@ -63,6 +63,7 @@ const DEFAULT_SESSION_SUBJECT = "cli-issued-session";
 export const INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT = "administrative-bootstrap";
 /** Sessions and pairing links T3 Connect minted for a device signed in to the linked account. */
 export const CLOUD_CONNECT_SUBJECT = "cloud-connect";
+const LIMITED_CONNECT_PREFIX = "cloud-connect:until:";
 
 export interface IssuedPairingLink {
   readonly id: string;
@@ -564,6 +565,7 @@ export class EnvironmentAuth extends Context.Service<
       readonly proofKeyThumbprint: string;
       readonly requireApproval: boolean;
       readonly inspect?: boolean;
+      readonly sessionDeadline?: DateTime.Utc;
     }) => Effect.Effect<
       { readonly credential: string; readonly expiresAt: DateTime.Utc },
       ServerAuthInternalError | ManagedLimits.ManagedPolicyRefusedError
@@ -1151,10 +1153,26 @@ export const make = Effect.gen(function* () {
           requestMetadata,
           ...(requestedScopes !== undefined ? { requestedScopes } : {}),
         }).pipe(
-          // Every T3 Connect key that gets in is remembered, so turning approval on later
-          // keeps the devices already in use and lists them for review.
+          Effect.flatMap((grant) =>
+            Effect.gen(function* () {
+              if (!grant.subject.startsWith(LIMITED_CONNECT_PREFIX)) {
+                return { ...grant, sessionDeadline: undefined };
+              }
+              const deadline = DateTime.make(grant.subject.slice(LIMITED_CONNECT_PREFIX.length));
+              if (
+                Option.isNone(deadline) ||
+                DateTime.isGreaterThanOrEqualTo(yield* DateTime.now, deadline.value)
+              ) {
+                return yield* new ServerAuthInvalidCredentialError({});
+              }
+              return { ...grant, subject: CLOUD_CONNECT_SUBJECT, sessionDeadline: deadline.value };
+            }),
+          ),
+          // Temporary access must not permanently enroll an administrator's device.
           Effect.tap((grant) =>
-            grant.subject === CLOUD_CONNECT_SUBJECT && input?.proofKeyThumbprint
+            grant.subject === CLOUD_CONNECT_SUBJECT &&
+            !grant.sessionDeadline &&
+            input?.proofKeyThumbprint
               ? bootstrapCredentials
                   .trustConnectDevice(input.proofKeyThumbprint, requestMetadata)
                   .pipe(Effect.mapError((cause) => new ServerAuthConnectDevicesError({ cause })))
@@ -1185,6 +1203,7 @@ export const make = Effect.gen(function* () {
                 .issue({
                   method: input?.proofKeyThumbprint ? "dpop-access-token" : "bearer-access-token",
                   subject: grant.subject,
+                  ...(grant.sessionDeadline ? { deadline: grant.sessionDeadline } : {}),
                   scopes: grantedScopes,
                   ...(input?.proofKeyThumbprint
                     ? {
@@ -1314,7 +1333,12 @@ export const make = Effect.gen(function* () {
     proofKeyThumbprint,
     requireApproval,
     inspect,
+    sessionDeadline,
   }: Parameters<EnvironmentAuth["Service"]["issueConnectCredential"]>[0]) {
+    // Persist the signed deadline with the one-time grant, independent of its redemption TTL.
+    const subject = sessionDeadline
+      ? LIMITED_CONNECT_PREFIX + DateTime.formatIso(sessionDeadline)
+      : CLOUD_CONNECT_SUBJECT;
     const mustWait =
       requireApproval &&
       !(yield* bootstrapCredentials
@@ -1322,7 +1346,7 @@ export const make = Effect.gen(function* () {
         .pipe(Effect.mapError((cause) => new ServerAuthConnectDevicesError({ cause }))));
     if (mustWait) {
       const pending = yield* bootstrapCredentials
-        .findPendingConnect(proofKeyThumbprint)
+        .findPendingConnect(proofKeyThumbprint, subject)
         .pipe(Effect.mapError((cause) => new ServerAuthConnectDevicesError({ cause })));
       if (Option.isSome(pending)) {
         return { credential: pending.value.credential, expiresAt: pending.value.expiresAt };
@@ -1333,7 +1357,7 @@ export const make = Effect.gen(function* () {
         inspect && !mustWait
           ? [...AuthStandardClientScopes, AuthOrchestrationInspectScope]
           : AuthStandardClientScopes,
-      subject: CLOUD_CONNECT_SUBJECT,
+      subject,
       // Long enough for someone to notice the request and approve it.
       ttl: mustWait ? Duration.minutes(10) : Duration.minutes(2),
       label: "T3 Connect",
@@ -1862,6 +1886,7 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
   const links = (yield* stores.pairingLinks.listActive()).filter(
     (link) =>
       disallowed.has(link.subject) ||
+      (disallowed.has(CLOUD_CONNECT_SUBJECT) && link.subject.startsWith(LIMITED_CONNECT_PREFIX)) ||
       // Approval codes let an agent elsewhere sign in, as plain codes do.
       (!remoteAllowed && link.subject.startsWith(MCP_APPROVAL_SUBJECT_PREFIX)),
   );

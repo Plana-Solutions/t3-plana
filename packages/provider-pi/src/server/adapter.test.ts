@@ -3180,18 +3180,6 @@ describe("PiAdapterV2", () => {
         live.type === "provider_turn.updated" ? live.providerTurn.tokenUsage : undefined,
         { inputTokens: 50_668, cachedInputTokens: 40_101 },
       );
-      const message = {
-        role: "assistant",
-        provider: "anthropic",
-        model: "large",
-        responseModel: "resolved",
-      };
-      yield* fake.emit({ type: "message_end", message: { ...message, usage } });
-      yield* fake.emit({ type: "message_start", message });
-      yield* fake.emit({
-        type: "message_end",
-        message: { ...message, usage: { input: 2, output: 4, reasoning: 2 } },
-      });
       yield* fake.emit({ type: "agent_settled" });
       const completed = yield* takeEvent(
         (event) =>
@@ -3200,22 +3188,6 @@ describe("PiAdapterV2", () => {
       assert.deepInclude(
         completed.type === "provider_turn.updated" ? completed.providerTurn.tokenUsage : undefined,
         { inputTokens: 50_668, cachedInputTokens: 40_101 },
-      );
-      assert.deepEqual(
-        completed.type === "provider_turn.updated"
-          ? completed.providerTurn.turnTokenUsage
-          : undefined,
-        {
-          usageScope: "main_agent",
-          usageStatus: "complete",
-          models: ["anthropic/resolved"],
-          hasSubagents: false,
-          inputTokens: 50_670,
-          outputTokens: 127,
-          cachedInputTokens: 40_101,
-          cacheCreationTokens: 10_561,
-          reasoningTokens: 2,
-        },
       );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );

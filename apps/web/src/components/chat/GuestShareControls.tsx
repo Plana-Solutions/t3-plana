@@ -143,8 +143,8 @@ function GuestShareDialog({
           <DialogDescription>
             {organization ? (
               <T>
-                Colleagues can see this chat, including earlier messages, reasoning and command
-                output. You approve or dismiss each proposed message.
+                Colleagues can see this chat and its earlier messages. You approve or dismiss each
+                proposed message.
               </T>
             ) : (
               <T>

@@ -60,17 +60,28 @@ function htmlImagesFit(html: string) {
     if (!base64ImageFits(match[2]?.replaceAll(/[\t\n\f\r ]/g, "") ?? match[3]!)) return false;
   return true;
 }
-async function imageData(archive: JSZip, path: string | null): Promise<string> {
-  if (!path) return "";
-  const mime = (
-    { png: "png", jpg: "jpeg", jpeg: "jpeg", gif: "gif", webp: "webp" } as Record<string, string>
-  )[path.split(".").at(-1)?.toLowerCase() ?? ""];
-  const entry = archive.file(path);
-  if (!mime || !entry) return "";
-  const bytes = await entry.async("uint8array");
-  if (bytes.length > 4 * 1024 * 1024 || !imageFits(bytes)) return "";
-  reserveMarkup(4 * Math.ceil(bytes.length / 3) + 100);
-  return `data:image/${mime};base64,${await entry.async("base64")}`;
+function createOdfImageReader(archive: JSZip) {
+  const images = new Map<string, { src: string; markup: number }>();
+  return async (path: string | null) => {
+    if (!path) return "";
+    const cached = images.get(path);
+    if (cached) {
+      reserveMarkup(cached.markup);
+      return cached.src;
+    }
+    const mime = (
+      { png: "png", jpg: "jpeg", jpeg: "jpeg", gif: "gif", webp: "webp" } as Record<string, string>
+    )[path.split(".").at(-1)?.toLowerCase() ?? ""];
+    const entry = archive.file(path);
+    if (!mime || !entry) return "";
+    const bytes = await entry.async("uint8array");
+    if (bytes.length > 4 * 1024 * 1024 || !imageFits(bytes)) return "";
+    const markup = 4 * Math.ceil(bytes.length / 3) + 100;
+    reserveMarkup(markup);
+    const src = `data:image/${mime};base64,${await entry.async("base64")}`;
+    images.set(path, { src, markup });
+    return src;
+  };
 }
 let markupBytes = 0;
 const odfNotes: string[] = [];
@@ -161,7 +172,7 @@ function odfFieldHidden(field: XmlNode): boolean | undefined {
 }
 async function odfHtml(
   node: XmlNode,
-  archive: JSZip,
+  imageData: ReturnType<typeof createOdfImageReader>,
   listStyles: Map<string, XmlNode>,
   imageAlt = "",
   inRepeatedRow = false,
@@ -216,7 +227,7 @@ async function odfHtml(
   if (node.name === "text:note") {
     const mark = `<sup>${escape(find(node, "text:note-citation", "text:note-body").map(text).join(""))}</sup>`;
     const [body] = find(node, "text:note-body");
-    const html = body ? (await odfHtml(body, archive, listStyles)).trimStart() : "";
+    const html = body ? (await odfHtml(body, imageData, listStyles)).trimStart() : "";
     const open = /^<p(?:\s[^>]*)?>/.exec(html);
     odfNotes.push(
       open
@@ -226,10 +237,7 @@ async function odfHtml(
     return boundedMarkup(mark);
   }
   if (node.name === "draw:image") {
-    const src = await imageData(
-      archive,
-      archivePath("content.xml", node.attrs["xlink:href"] ?? ""),
-    );
+    const src = await imageData(archivePath("content.xml", node.attrs["xlink:href"] ?? ""));
     return src ? `<img src="${src}" alt="${boundedMarkup(escape(imageAlt))}">` : "";
   }
   if (
@@ -305,7 +313,7 @@ async function odfHtml(
   for (const child of node.children)
     children += await odfHtml(
       child,
-      archive,
+      imageData,
       listStyles,
       childImageAlt,
       repeatedRow,
@@ -579,10 +587,11 @@ export async function openDocument(
       if ((family === "text" || family === "paragraph") && style.attrs["style:name"])
         listStyles.set(`${prefix}\n${family}\n${style.attrs["style:name"]}`, style);
     }
+  const imageData = createOdfImageReader(archive);
   const rendered = [];
   for (const page of pages) {
     odfSlide = kind === "odp" ? rendered.length + 1 : 0;
-    const html = await odfHtml(page, archive, listStyles);
+    const html = await odfHtml(page, imageData, listStyles);
     rendered.push({
       title: page.attrs["draw:name"]?.trim() ? page.attrs["draw:name"] : undefined,
       html: odfNotes.length

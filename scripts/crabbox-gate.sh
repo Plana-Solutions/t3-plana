@@ -29,19 +29,17 @@ fi
 phase "install dependencies"
 vp install --frozen-lockfile
 
-phase "Playwright Chromium"
-node apps/web/node_modules/playwright/cli.js install --only-shell chromium
-browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
-test -n "$browser"
-# Not grep -q: with pipefail, an early exit can SIGPIPE ldd and hide a match.
-if ldd "$browser" | grep '=> not found' >/dev/null; then
-  sudo -n env "PATH=$PATH" node apps/web/node_modules/playwright/cli.js install-deps chromium
-fi
-
 # check:changed diffs against the merge base with the base branch: origin/main,
 # or the branch in CRABBOX_GATE_BASE (e.g. origin/merge/upstream-2026-12-07) for
 # work stacked on another branch, so only the caller's own changes are checked.
+# Choose the comparison before fetching. On a raw sync this also defines HEAD.
+positional=""
 base="${CRABBOX_GATE_BASE:-main}"
+if [ "$#" -gt 0 ] && [[ "$1" != -* ]]; then
+  positional="$1"
+  base="$positional"
+  shift
+fi
 base="${base#refs/remotes/}"; base="${base#refs/heads/}"; base="${base#origin/}"
 base_ref="refs/remotes/origin/$base"
 # An unpushed HEAD arrives as files without .git; then put the base branch's tip
@@ -56,15 +54,57 @@ if ! git rev-parse -q --verify HEAD >/dev/null; then
   # With file contents: a blobless fetch makes the reset download them one at a time.
   git fetch --no-tags --depth=1 origin "refs/heads/$base:$base_ref"
   git reset -q "$base_ref"
+  # The raw sync omits node_modules, editor links and empty submodule directories.
+  # Restore only missing vendored fixtures from the synthetic index. Otherwise
+  # their apparent deletions select Chromium, knip and the patch install check.
+  git ls-files --deleted -z -- ':(glob).repos/**/node_modules/**' \
+    ':(glob).repos/*/.vscode/tsrs-tsdk/**' .repos/alchemy-effect/submodules/{distilled,floci} |
+    git checkout-index --stdin -z
   # Older git skips the index refresh on reset -q; without it every file looks modified.
   git update-index -q --refresh >/dev/null || true
+elif [ -n "$positional" ] && git rev-parse -q --verify --end-of-options "$positional^{commit}" >/dev/null; then
+  # A seeded checkout can also compare against an existing local ref or commit.
+  base_ref="$positional"
 elif ! git rev-parse -q --verify "$base_ref" >/dev/null; then
   phase "fetch origin/$base"
   git fetch --no-tags --filter=blob:none origin "refs/heads/$base:$base_ref"
 fi
 
-phase "check:changed against origin/$base ($(nproc) cores)"
-# A base ref passed as an argument still wins over CRABBOX_GATE_BASE.
-if [ $# -eq 0 ] || [[ "$1" == -* ]]; then set -- "$base_ref" "$@"; fi
-CI=1 vp run check:changed "$@"
+# Only skip setup for trees with no browser tests. Server preview tests launch
+# Chromium directly, outside Vitest's browser project. Keep the old setup for
+# unknown paths, Git failures, and explicit arguments that may change the plan.
+needs_chromium() {
+  local base_commit tracked untracked file
+  [ "$#" -eq 0 ] || return 0
+  base_commit=$(git merge-base HEAD "$base_ref") || return 0
+  tracked=$(git diff --name-only --no-renames "$base_commit" --) || return 0
+  untracked=$(git ls-files --others --exclude-standard) || return 0
+  while IFS= read -r file; do
+    case "$file" in
+      apps/server/src/preview/*|*.browser.test.*) return 0 ;;
+      ""|docs/*|*.md|.crabbox.yaml|scripts/crabbox-gate.sh) ;;
+      infra/plana/*|infra/executor/*|infra/relay/*|.depot/workflows/*.yml|.grafts/plana/variants/fork.json) ;;
+      apps/server/src/*|packages/*/src/*|apps/web/src/*.css|apps/web/src/*.json) ;;
+      *) return 0 ;;
+    esac
+  done <<< "$tracked
+$untracked"
+  return 1
+}
+
+if [ -n "$positional" ] || needs_chromium "$@"; then
+  phase "Playwright Chromium"
+  node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+  browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
+  test -n "$browser"
+  # Not grep -q: with pipefail, an early exit can SIGPIPE ldd and hide a match.
+  if ldd "$browser" | grep '=> not found' >/dev/null; then
+    sudo -n env "PATH=$PATH" node apps/web/node_modules/playwright/cli.js install-deps chromium
+  fi
+else
+  phase "skip Chromium (no browser tests)"
+fi
+
+phase "check:changed against $base_ref ($(nproc) cores)"
+CI=1 vp run check:changed "$base_ref" "$@"
 phase "done"

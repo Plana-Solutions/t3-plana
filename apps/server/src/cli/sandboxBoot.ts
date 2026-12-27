@@ -291,17 +291,18 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
       yield* begin(backupTarget);
     } else {
       // The first request already failed. Finish the boot retry budget before slowing down.
-      yield* fetchTarget.pipe(
+      const recover = fetchTarget.pipe(
         Effect.delay(CREDENTIAL_RETRY_DELAY),
         Effect.retry({ times: CREDENTIAL_RETRIES - 1 }),
         Effect.catch(() =>
           fetchTarget.pipe(Effect.delay("30 seconds"), Effect.retry(Schedule.forever)),
         ),
-        Effect.tap(() =>
-          Effect.logInfo("Backup credentials recovered; starting Litestream and file sync."),
-        ),
-        // Shutdown must not interrupt between starting replication and registering the final sync.
-        Effect.flatMap((target) => Effect.uninterruptible(begin(target))),
+      );
+      // Requests and sleeps stay interruptible. Register the final sync before announcing recovery.
+      yield* Effect.uninterruptibleMask((restore) =>
+        restore(recover).pipe(Effect.flatMap(begin)),
+      ).pipe(
+        Effect.tap(() => Effect.logInfo("Backup credentials recovered.")),
         Effect.forkScoped,
       );
     }

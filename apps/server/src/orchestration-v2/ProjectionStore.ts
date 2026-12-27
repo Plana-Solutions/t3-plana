@@ -3754,6 +3754,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const deferWorkMode = normalizeDeferredWorkMode(window.deferWork);
       const deferWorkEnabled = deferWorkMode !== undefined;
       const deferTurnEnabled = deferWorkMode === "turn";
+      const anchorOrdinal = sql`COALESCE(
+        (
+          SELECT ordinal FROM orchestration_v2_projection_turn_items
+          WHERE thread_id = ${threadId} AND turn_item_id = ${window.anchorItemId ?? null}
+          LIMIT 1
+        ),
+        9223372036854775807
+      )`;
       const eligible = sql`
                 WITH eligible AS NOT MATERIALIZED (
                   SELECT item.rowid AS item_rowid, item.payload_json, item.ordinal, item.turn_item_id,
@@ -3772,16 +3780,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       ORDER BY attempt_ordinal DESC LIMIT 1
                     )
                   WHERE item.thread_id = ${threadId}
-                    AND item.ordinal <= COALESCE(
-                      (
-                        SELECT ordinal
-                        FROM orchestration_v2_projection_turn_items
-                        WHERE thread_id = ${threadId}
-                          AND turn_item_id = ${window.anchorItemId ?? null}
-                        LIMIT 1
-                      ),
-                      9223372036854775807
-                    )
+                    AND item.ordinal <= ${anchorOrdinal}
                     -- The fork cutoff below filters rewound runs; undelivered queued input stays hidden.
                     AND (
                       ${window.requiredRunId ?? null} IS NOT NULL
@@ -3952,13 +3951,38 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                             AND COALESCE(attempt_status, '') <> 'superseded'
                             AND type IN ('assistant_message', 'subagent', 'checkpoint')
                             AND EXISTS (
-                              SELECT 1 FROM orchestration_v2_projection_turn_items AS work_anchor
-                              WHERE work_anchor.thread_id = ${threadId}
-                                AND work_anchor.run_id = eligible.run_id
-                                AND work_anchor.status = 'completed'
-                                AND work_anchor.inline_work_output = 0
-                                AND work_anchor.type IN ${sql.in(DEFERRED_WORK_ITEM_TYPES)}
-                                AND work_anchor.ordinal < eligible.ordinal
+                              -- Probe once per candidate run. Its first work can predate the window.
+                              WITH candidate_runs AS (
+                                SELECT run_id, MAX(ordinal) AS last_ordinal
+                                FROM orchestration_v2_projection_turn_items
+                                  INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
+                                WHERE thread_id = ${threadId}
+                                  AND ordinal BETWEEN ${boundary.ordinal} AND ${anchorOrdinal}
+                                  AND type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
+                                  AND type IN ('assistant_message', 'subagent', 'checkpoint')
+                                  AND run_id IS NOT NULL
+                                GROUP BY run_id
+                              ), first_work AS MATERIALIZED (
+                                SELECT candidate.run_id, (
+                                  SELECT work.ordinal FROM orchestration_v2_projection_turn_items AS work
+                                    INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx
+                                  WHERE work.thread_id = ${threadId}
+                                    AND work.run_id = candidate.run_id
+                                    AND work.status = 'completed'
+                                    AND work.inline_work_output = 0
+                                    AND work.type IN ${sql.in(DEFERRED_WORK_ITEM_TYPES)}
+                                    AND work.ordinal < candidate.last_ordinal
+                                  ORDER BY work.ordinal LIMIT 1
+                                ) AS ordinal
+                                FROM candidate_runs AS candidate
+                                WHERE NOT EXISTS (
+                                  SELECT 1 FROM orchestration_v2_projection_runs
+                                  WHERE run_id = candidate.run_id AND status <> 'completed'
+                                )
+                              )
+                              SELECT 1 FROM first_work
+                              WHERE first_work.run_id = eligible.run_id
+                                AND first_work.ordinal < eligible.ordinal
                             )
                           )`
                           : sql``
@@ -3975,15 +3999,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     WHERE live_item.run_id = (SELECT run_id FROM live_run)
                       AND +live_item.thread_id = ${threadId}
                       AND live_item.ordinal >= ${boundary.ordinal}
-                      AND live_item.ordinal <= COALESCE(
-                        (
-                          SELECT ordinal FROM orchestration_v2_projection_turn_items
-                          WHERE thread_id = ${threadId}
-                            AND turn_item_id = ${window.anchorItemId ?? null}
-                          LIMIT 1
-                        ),
-                        9223372036854775807
-                      )
+                      AND live_item.ordinal <= ${anchorOrdinal}
                     ORDER BY live_item.ordinal DESC
                     LIMIT ${tailRows}
                   )

@@ -85,6 +85,7 @@ const isMcpAppHostRefusal = Schema.is(McpAppHostRefusal);
 export interface McpAppHostOptions {
   readonly app: McpAppReference;
   readonly hostVersion: string;
+  readonly authorizeApp?: (request: { message: string; signature: string }) => Promise<unknown>;
   readonly experimentalCapabilities?: Readonly<Record<string, Record<string, never>>>;
   readonly renderMarkdown?: (text: string) => Promise<string>;
   readonly post: (message: unknown) => void;
@@ -254,10 +255,11 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
             requested === MCP_APP_PROTOCOL_VERSION ? requested : MCP_APP_PROTOCOL_VERSION,
           hostInfo: { name: "t3-code", version: options.hostVersion },
           hostCapabilities: {
-            ...(options.experimentalCapabilities || options.renderMarkdown
+            ...(options.experimentalCapabilities || options.renderMarkdown || options.authorizeApp
               ? {
                   experimental: {
                     ...options.experimentalCapabilities,
+                    ...(options.authorizeApp ? { "plana/authorize": {} } : {}),
                     ...(options.renderMarkdown ? { "plana/render-markdown": {} } : {}),
                   },
                 }
@@ -283,6 +285,22 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
       case "ping":
         respond(id, {});
         return;
+      case "plana/authorize": {
+        const { message, signature } = params;
+        const authorize = options.authorizeApp;
+        if (
+          !authorize ||
+          typeof message !== "string" ||
+          message.length > 8192 ||
+          typeof signature !== "string" ||
+          signature.length !== 86
+        ) {
+          fail(id, -32602, "Invalid app authorization request.");
+          return;
+        }
+        answer(id, () => authorize({ message, signature }));
+        return;
+      }
       case "tools/call": {
         const name = params.name;
         const args = params.arguments ?? {};

@@ -309,6 +309,7 @@ export const layer = PolicyApi.make(
       });
       projectFilesConfig = {
         tokenKey: filesKey.value,
+        executorFor: (orgId) => runtimeFor(orgId).pipe(Effect.map((runtime) => runtime?.executor)),
         resolve: (orgId) => buckets.get(orgId) ?? resolve(orgId),
         upload: Effect.fn("PolicyWorker.upload")(function* (orgId, key, body) {
           const contentType = key.toLowerCase().endsWith(".pdf")

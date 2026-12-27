@@ -1,3 +1,4 @@
+import { originalKey, authorizeApp, uploadFromApp } from "./appUploads.ts";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import {
@@ -8,9 +9,6 @@ import {
 } from "@t3tools/contracts/sandbox";
 import {
   HOST_POLICY_CAPABILITY_HEADERS,
-  isHiddenPlanaUploadPath,
-  isTemporaryPlanaUpload,
-  isValidPlanaUploadPath,
   orgFilesPath,
   PLANA_UPLOAD_MAX_BYTES,
   PolicyAdminAccess,
@@ -47,7 +45,6 @@ import { isOrgAdminRole, primaryRole } from "@t3tools/shared/planaRoles";
 import {
   orgProjectsPrefix,
   projectFilesPrefix,
-  projectFileKey,
   projectOutputsPrefix,
   verifyProjectFilesToken,
 } from "./projectFiles.ts";
@@ -84,6 +81,9 @@ export interface PolicyHttpAuthConfig extends PolicyAuth {
         readonly resolve: (
           orgId: string,
         ) => Effect.Effect<Cloudflare.R2.S3CredentialsValue | undefined, "unavailable">;
+        readonly executorFor: (
+          orgId: string,
+        ) => Effect.Effect<{ app: string; fileKey?: string | undefined } | undefined>;
         readonly upload: (
           orgId: string,
           key: string,
@@ -445,14 +445,8 @@ const uploadSource = (auth: PolicyHttpAuthConfig) =>
       if (!upload) return HttpServerResponse.empty({ status: 503 });
       const raw = (yield* HttpServerRequest.ParsedSearchParams).path;
       const path = typeof raw === "string" ? raw.normalize("NFC") : undefined;
-      if (
-        !path ||
-        isTemporaryPlanaUpload(path) ||
-        isHiddenPlanaUploadPath(path) ||
-        !isValidPlanaUploadPath(orgId, path)
-      )
-        return HttpServerResponse.empty({ status: 400 });
-      const key = projectFileKey(orgId, undefined, path);
+      const key = path && originalKey(orgId, path);
+      if (!key) return HttpServerResponse.empty({ status: 400 });
       const length = Number(request.headers["content-length"]);
       if (!Number.isSafeInteger(length) || length < 0)
         return HttpServerResponse.empty({ status: 411 });
@@ -504,6 +498,8 @@ export const layer = (auth: PolicyHttpAuthConfig) =>
         }),
       }),
     ),
+    authorizeApp(auth),
+    uploadFromApp(auth),
     uploadSource(auth),
     relayLookup(auth, userOrganizationsPath(":userId"), (id) =>
       auth.listUserOrganizations(id).pipe(

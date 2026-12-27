@@ -38,6 +38,7 @@ import { cn } from "../lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { authorizeApp } from "../plana/authorizeApp";
 import { FolderImport } from "../plana/FolderImport";
 import {
   enterPlanaPage,
@@ -181,6 +182,7 @@ function PooledPage({
     );
   };
   const handlers: McpAppFrameHandlers = {
+    ...(managed ? { authorizeApp } : {}),
     ...(projectFiles ? { experimentalCapabilities: { "plana/project-file-preview": {} } } : {}),
     sendMessage: async (text, stillCurrent) => {
       if (isConfirmDialogActive()) {
@@ -335,6 +337,8 @@ function PooledPage({
         />
       )}
       <McpAppFrameView
+        // Capabilities are negotiated once per document, including after policy recovery.
+        key={managed ? "managed" : "standard"}
         environmentId={environmentId}
         target={{ pageTool }}
         app={entry.document}

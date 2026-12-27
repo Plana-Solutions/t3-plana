@@ -4,6 +4,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
+import * as TestClock from "effect/testing/TestClock";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -41,6 +42,7 @@ const servePolicy = Effect.fn(function* (auth: Partial<PolicyHttp.PolicyHttpAuth
     ),
     ({ dispose }) => Effect.promise(dispose),
   );
+  const context = yield* Effect.context<never>();
   const request = (input: {
     method?: string;
     url: string;
@@ -57,6 +59,7 @@ const servePolicy = Effect.fn(function* (auth: Partial<PolicyHttp.PolicyHttpAuth
           },
           ...(input.body !== undefined ? { body: JSON.stringify(input.body) } : {}),
         }),
+        context,
       ),
     );
   const read = (org: string, token?: string, headers?: Record<string, string>) =>
@@ -358,9 +361,11 @@ const makeProjectFilesClient = Effect.fn(function* (
   resolveUserOrgRole: PolicyHttp.PolicyHttpAuthConfig["resolveUserOrgRole"],
   {
     uploaded,
+    executorFor = () => Effect.undefined,
     resolve,
   }: {
     uploaded?: string[];
+    executorFor?: NonNullable<PolicyHttp.PolicyHttpAuthConfig["projectFiles"]>["executorFor"];
     resolve?: NonNullable<PolicyHttp.PolicyHttpAuthConfig["projectFiles"]>["resolve"];
   } = {},
 ) {
@@ -372,6 +377,7 @@ const makeProjectFilesClient = Effect.fn(function* (
     resolveUserOrgRole,
     projectFiles: {
       tokenKey: projectFilesTokenKey,
+      executorFor,
       upload: (_orgId, key) =>
         Effect.sync(() => {
           uploaded?.push(key);
@@ -393,9 +399,10 @@ const makeProjectFilesClient = Effect.fn(function* (
           )),
     },
   });
-  return (path: string, authorization?: string, uploadBytes?: number) =>
+  return (path: string, authorization?: string, uploadBytes?: number, body?: string) =>
     request({
-      method: uploadBytes === undefined ? "GET" : "PUT",
+      method: uploadBytes === undefined && !body ? "GET" : "PUT",
+      ...(body ? { body: JSON.parse(body) } : {}),
       url: path,
       headers: {
         ...(authorization === undefined ? {} : { authorization }),
@@ -440,6 +447,68 @@ it.effect(
       assert.equal((yield* put("removed.pdf", "member")).status, 403);
       assert.deepEqual(uploaded, ["orgs/acme/files/Å/plan.pdf", "orgs/acme/files/employee.pdf"]);
     }),
+);
+
+it.effect("binds an app upload to a signed file, current membership and a short expiry", () =>
+  Effect.gen(function* () {
+    const keys = yield* Effect.promise(() =>
+      crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]),
+    );
+    const fileKey = Buffer.from(
+      yield* Effect.promise(() => crypto.subtle.exportKey("raw", keys.publicKey)),
+    ).toString("base64url");
+    let role: OrgRole | null = "member";
+    let assigned = "app_acme";
+    const uploaded: string[] = [];
+    const request = yield* makeProjectFilesClient(() => Effect.sync(() => role), {
+      uploaded,
+      executorFor: () => Effect.succeed({ app: assigned, fileKey }),
+    });
+    const intent = (name: string, app = "app_acme", size = 4) =>
+      Effect.gen(function* () {
+        const message = JSON.stringify({
+          app,
+          operation: "upload",
+          folder: "Piloter/Å",
+          name,
+          size,
+          timestamp: yield* Effect.clockWith((c) => c.currentTimeMillis),
+        });
+        const signature = Buffer.from(
+          yield* Effect.promise(() =>
+            crypto.subtle.sign("Ed25519", keys.privateKey, new TextEncoder().encode(message)),
+          ),
+        ).toString("base64url");
+        return JSON.stringify({ message, signature });
+      });
+    const authorize = (body: string, bearer = "member") =>
+      request("/v1/app-authorizations", "Bearer " + bearer, undefined, body);
+    const proof = yield* intent("plan.pdf");
+    assert.equal((yield* authorize(proof, "invalid")).status, 403);
+    assert.equal((yield* authorize(proof.replace("plan.pdf", "other.pdf"))).status, 403);
+    assert.equal((yield* authorize(yield* intent("plan.pdf", "app_other"))).status, 403);
+    assert.equal((yield* authorize(yield* intent("../plan.pdf"))).status, 403);
+    assert.equal((yield* authorize(yield* intent("large", "app_acme", 100_000_001))).status, 403);
+    assert.equal((yield* authorize(yield* intent(".hidden"))).status, 400);
+    assert.equal((yield* authorize(yield* intent("bad.tmp"))).status, 400);
+    const response = yield* authorize(proof);
+    assert.equal(response.status, 200);
+    const { grant } = yield* Effect.promise(() => response.json() as Promise<{ grant: string }>);
+    const put = (size = 4, token = grant) => request("/v1/app-uploads", "Bearer " + token, size);
+    assert.equal((yield* put(4, grant + "x")).status, 403);
+    assert.equal((yield* put(5)).status, 400);
+    assigned = "app_other";
+    assert.equal((yield* put()).status, 403);
+    assigned = "app_acme";
+    role = null;
+    assert.equal((yield* put()).status, 403);
+    role = "member";
+    assert.equal((yield* put()).status, 201);
+    yield* TestClock.adjust("61 seconds");
+    assert.equal((yield* put()).status, 403);
+    assert.equal((yield* authorize(proof)).status, 403);
+    assert.deepEqual(uploaded, ["orgs/acme/files/Piloter/Å/plan.pdf"]);
+  }),
 );
 
 it.effect("scopes /v1/project-files credentials to the token's org and project outputs", () =>

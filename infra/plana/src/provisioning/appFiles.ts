@@ -1,3 +1,4 @@
+import { PLANA_UPLOAD_MAX_BYTES } from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
 import type * as Cloudflare from "@alchemy.run/cloudflare";
 import { presign } from "@distilled.cloud/aws4signer";
@@ -19,6 +20,13 @@ import { matchesStorage, readFileCredential } from "./storage.ts";
 
 const common = { app: Executor.fields.app, timestamp: Schema.Int };
 const command = Schema.Union([
+  Schema.Struct({
+    ...common,
+    operation: Schema.Literal("upload"),
+    folder: Schema.NonEmptyString,
+    name: Schema.NonEmptyString,
+    size: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: PLANA_UPLOAD_MAX_BYTES })),
+  }),
   Schema.Struct({ ...common, operation: Schema.Literal("scope") }),
   Schema.Struct({
     ...common,
@@ -34,7 +42,7 @@ const command = Schema.Union([
   }),
 ]);
 const parse = Schema.decodeUnknownEffect(Schema.fromJsonString(command));
-const Envelope = Schema.Struct({
+export const Envelope = Schema.Struct({
   message: Schema.String.check(Schema.isMaxLength(8192)),
   signature: Schema.String.check(Schema.isPattern(/^[\w-]{86}$/)),
 });
@@ -133,6 +141,7 @@ export const fileApi = Effect.fn("AppFiles.fetch")(
       row.executor.fileKey,
       yield* Clock.currentTimeMillis,
     );
+    if (input.operation === "upload") return denied;
     const environment = yield* stageOf(stage);
     if (!(yield* matchesStorage({ orgId: row.orgId, stage: environment, storage: row.storage })))
       return denied;

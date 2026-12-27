@@ -1435,6 +1435,8 @@ function ComposerPromptEditorTiptapInner(
       editable: !disabled,
       // The composer parses pasted and dropped text itself; paste rules would restyle literal `*`.
       enablePasteRules: false,
+      // The composer doesn't consume delete events. Computing them replays every Markdown step.
+      enableCoreExtensions: { delete: false },
       editorProps: {
         attributes: editorAttributes,
         handleDOMEvents: {

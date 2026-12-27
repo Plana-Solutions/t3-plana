@@ -265,7 +265,7 @@ function mapRange(mapping: Mapping, { from, to }: TextRange): TextRange {
   return { from: mapping.map(from, 1), to: mapping.map(to, -1) };
 }
 
-/** Shows styled text the selection touches as Markdown, returning the source it added. */
+/** Shows styled text as Markdown. Each range uses positions just after its own reveal step. */
 function revealStyledText(tr: Transaction, type: MarkType, typed: boolean, takesBefore: boolean) {
   const { schema } = tr.doc.type;
   const selection = tr.selection;
@@ -293,7 +293,7 @@ function revealStyledText(tr: Transaction, type: MarkType, typed: boolean, takes
     tr.addMark(range.from, range.to + length, type.create());
     revealed.push({ range: { from: range.from, to: range.to + length }, step: tr.steps.length });
   }
-  if (ranges.length === 0) return [];
+  if (ranges.length === 0) return revealed;
   // A caret that arrives at a styled edge stays outside its markers. One that
   // just typed styled text stays inside them, so the next character continues it.
   const map = (pos: number) => {
@@ -307,7 +307,7 @@ function revealStyledText(tr: Transaction, type: MarkType, typed: boolean, takes
     return next;
   };
   tr.setSelection(mapSelection(tr, selection, map));
-  return revealed.map(({ range, step }) => mapRange(tr.mapping.slice(step), range));
+  return revealed;
 }
 
 /** Shows styled text the selection touches as Markdown, and parses source it left. */
@@ -335,7 +335,9 @@ function normalizeDetached(state: EditorState, revealed: TextRange[]): Transacti
     if (touches(state.selection, region)) kept.push(region);
     else collapseRegion(tr, region, type);
   }
-  const added = revealStyledText(tr, type, false, caretTakesMarksBefore(state));
+  const added = revealStyledText(tr, type, false, caretTakesMarksBefore(state)).map(
+    ({ range, step }) => mapRange(tr.mapping.slice(step), range),
+  );
   if (!tr.docChanged) return null;
   const shown = [...kept.map((region) => mapRange(tr.mapping, region)), ...added];
   return tr.setMeta(markdownSourceKey, shown).setMeta("addToHistory", false);

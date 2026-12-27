@@ -693,7 +693,20 @@ function listNormalizationPlugin(isComposing: () => boolean) {
         pending.clear();
         return null;
       }
-      if (pending.size === 0 && !transactions.some((tr) => tr.docChanged)) return null;
+      if (pending.size === 0) {
+        const steps = transactions.reduce((count, tr) => count + tr.steps.length, 0);
+        if (steps === 0) return null;
+        // getChangedRanges is quadratic in steps. For large rewrites like revealing Markdown,
+        // check whether any top-level paragraph could need normalization before replaying them.
+        if (
+          steps * steps > state.doc.content.size &&
+          !state.doc.children.some(
+            (node) => node.type.name === "paragraph" && parseListPrefix(paragraphText(node)),
+          )
+        ) {
+          return null;
+        }
+      }
       const changes = combineTransactionSteps(oldState.doc, [...transactions]);
       pending = new Set(
         [...pending].flatMap((pos) => {

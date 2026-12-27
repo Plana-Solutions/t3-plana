@@ -338,7 +338,7 @@ function FolderPicker(
                   disabled={busy || done > 0 || failure !== null}
                   onCheckedChange={setReviewRequested}
                 />
-                <T>Review uploaded folder</T>
+                {gt`Review uploaded folder`}
               </label>
             )}
             {available && selection?.oversized && (

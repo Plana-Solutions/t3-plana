@@ -114,7 +114,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
           host,
         );
         expect(mergedLocked.CLAUDE_CODE_ENTRYPOINT).toBe("corp-locked");
-        expect(lockedClaudeEnvironment(lockedInstance, mergedLocked)).toEqual({
+        expect(yield* lockedClaudeEnvironment(lockedInstance, mergedLocked)).toEqual({
           CLAUDE_CODE_ENTRYPOINT: "corp-locked",
         });
       }),

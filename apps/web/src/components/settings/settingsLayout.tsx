@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { globalManagedPolicyAtom } from "../../state/server";
-import type { SettingsPath, SettingsSearchItemId } from "./settingsSearch";
+import { settingRow, type SettingsPath, type SettingsSearchItemId } from "./settingsSearch";
 import { SettingsGroup } from "./SettingsGroup";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
@@ -28,7 +28,6 @@ import {
 } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { usePrimaryUiSurfaces } from "../../uiSurfaces";
-import { clientSettingForRow } from "../../plana/companyPolicy.logic";
 import { WorkspacePageContainer, type WorkspacePageWidth } from "../WorkspacePageContainer";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -168,7 +167,7 @@ function scrollAndFocusSettingsTarget(target: HTMLElement, highlight = true): vo
 
 export function useSettingsLinkVisible(path: SettingsPath, row?: SettingsSearchItemId) {
   const ui = usePrimaryUiSurfaces();
-  return ui.settingsSectionVisible(path) && ui.settingRowVisible(row);
+  return ui.settingsSectionVisible(path) && ui.settingRowVisible(settingRow(row));
 }
 
 export function useSettingsSearchTargetId(): string | null {
@@ -335,7 +334,18 @@ function projectOverrides(
 
 export function SettingsRow(props: ComponentProps<typeof VisibleSettingsRow>) {
   const { settingRowVisible } = usePrimaryUiSurfaces();
-  return settingRowVisible(props.id) ? <VisibleSettingsRow {...props} /> : null;
+  const policy = useAtomValue(globalManagedPolicyAtom);
+  const gt = useGT();
+  const row = settingRow(props.id);
+  if (!settingRowVisible(row)) return null;
+  // Device preferences follow the active policy even when viewing another environment.
+  const paths =
+    props.managedPaths ?? (row?.clientSetting ? [row.clientSetting] : EMPTY_MANAGED_PATHS);
+  const locked =
+    policy && paths.some((path) => isManagedClientSettingPath(policy, path))
+      ? gt`Managed by ${{ organization: policy.organization }}.`
+      : undefined;
+  return <VisibleSettingsRow {...props} managed={props.managed ?? locked} />;
 }
 
 function VisibleSettingsRow({
@@ -348,7 +358,7 @@ function VisibleSettingsRow({
   serverScoped = false,
   devicePreference = false,
   settingKeys = EMPTY_SETTING_KEYS,
-  managedPaths,
+  managedPaths = EMPTY_MANAGED_PATHS,
   mixed: mixedOverride,
   managed,
   children,
@@ -388,12 +398,9 @@ function VisibleSettingsRow({
       context.connectedEnvironments.every((target) => writableIds.has(target.environmentId))
     : primaryCanWrite;
   const serverConfigs = useServerConfigs();
-  // Client locks follow the active policy; server locks follow the selected targets.
-  const clientPolicy = useAtomValue(globalManagedPolicyAtom);
-  const clientKey = clientSettingForRow(rowProps.id);
-  const clientPaths = managedPaths ?? (clientKey ? [clientKey] : EMPTY_MANAGED_PATHS);
-  const lockablePaths = [...settingKeys, ...(managedPaths ?? EMPTY_MANAGED_PATHS)];
-  const serverManagedBy =
+  // An administrator's lock on any target wins over every other reason a control is inert.
+  const lockablePaths = [...settingKeys, ...managedPaths];
+  const managedBy =
     lockablePaths.length === 0
       ? undefined
       : (context
@@ -406,10 +413,6 @@ function VisibleSettingsRow({
               policy !== undefined &&
               lockablePaths.some((path) => isManagedSettingPath(policy, path)),
           )?.organization;
-  const managedBy =
-    clientPolicy && clientPaths.some((path) => isManagedClientSettingPath(clientPolicy, path))
-      ? clientPolicy.organization
-      : serverManagedBy;
   const clearOverrides = useClearScopedSettings();
   const clearProjectOverrides = useClearProjectOverrides();
   const isProjectScope =

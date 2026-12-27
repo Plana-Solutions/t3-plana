@@ -8,7 +8,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { isRuntimeExternalCliDependency } from "../../../scripts/lib/cli-external-packages.ts";
+import { selectCliRuntimeExternalDependencies } from "../../../scripts/lib/cli-external-packages.ts";
 import serverManifest from "../../../apps/server/package.json" with { type: "json" };
 
 const repoRoot = NodePath.resolve(import.meta.dirname, "../../..");
@@ -71,8 +71,7 @@ const installedVersion = (name: string): string =>
     ) as { version: string }
   ).version;
 const dependencies = Object.fromEntries(
-  Object.keys(serverManifest.dependencies)
-    .filter(isRuntimeExternalCliDependency)
+  Object.keys(selectCliRuntimeExternalDependencies(serverManifest.dependencies))
     .toSorted()
     .map((name) => [name, installedVersion(name)]),
 );

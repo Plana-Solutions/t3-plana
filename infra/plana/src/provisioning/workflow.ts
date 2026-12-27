@@ -27,6 +27,7 @@ import {
   consentRedirect,
   loadProvisioningConfig,
   type Block,
+  type ProvisioningAction,
   type ReportingSelection,
 } from "./model.ts";
 import { checkParent, provideOutboundHttp } from "./parent.ts";
@@ -346,7 +347,7 @@ export const make = Effect.fn("Provisioning.make")(function* (
   const command = Effect.fn("Provisioning.command")(
     function* (
       orgId: string,
-      action: "start" | "resume" | "verify" | "consent" | "status",
+      action: typeof ProvisioningAction.Type,
       consentCallback?: string,
       selection: ReportingSelection = {},
     ) {

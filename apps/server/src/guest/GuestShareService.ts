@@ -26,7 +26,10 @@ import {
 } from "@t3tools/contracts";
 import { chatMarkdownImageSources } from "@t3tools/shared/markdownPipeline";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
-import { restrictedThreadDetails } from "../orchestration-v2/RestrictedThreadDetails.ts";
+import {
+  projectThreadItems,
+  restrictedThreadDetails,
+} from "../orchestration-v2/ThreadVisibility.ts";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -213,9 +216,6 @@ const withoutFileText = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem
   const { diffStr: _diff, oldStr: _old, newStr: _new, ...shown } = item;
   return shown;
 };
-const rowWithoutFileText = <Row extends { readonly item: OrchestrationV2TurnItem }>(
-  row: Row,
-): Row => ({ ...row, item: withoutFileText(row.item) });
 
 const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -230,8 +230,7 @@ const make = Effect.gen(function* () {
   const documents = yield* DocumentText.DocumentText;
   const plana = yield* PlanaShare.make;
   const hosted = yield* restrictedThreadDetails;
-  const shownItem = (item: OrchestrationV2TurnItem) =>
-    hosted ? customerReadOnly.item(item) : withoutFileText(item);
+  const viewer = hosted ? customerReadOnly : projectThreadItems(withoutFileText);
   const signer = yield* PayloadSigner.make(SIGNING_SECRET_NAME);
   /** A truncated HMAC keeps invite links short. 128 bits is still far beyond guessing range. */
   const inviteSignature = (shareId: string) =>
@@ -632,11 +631,7 @@ const make = Effect.gen(function* () {
           if (item.kind !== "event") return [];
           if (endsShare(item.event)) return [ended];
           if (item.event.type === "turn-item.updated") rememberSent(share.id, [item.event.payload]);
-          const shown = hosted
-            ? { ...item, event: customerReadOnly.event(item.event) }
-            : item.event.type === "turn-item.updated"
-              ? { ...item, event: { ...item.event, payload: withoutFileText(item.event.payload) } }
-              : item;
+          const shown = { ...item, event: viewer.event(item.event) };
           const updated = threadOf(item.event);
           const view = updated === null ? null : viewOf(updated);
           return view === null
@@ -654,18 +649,9 @@ const make = Effect.gen(function* () {
     const untilExpiry = Effect.sleep(
       Math.max(0, Date.parse(share.expiresAt) - DateTime.toEpochMillis(yield* DateTime.now)),
     );
-    const projection = snapshot.projection;
     const bounded = buildBoundedThreadProjection({
       snapshotSequence: snapshot.snapshotSequence,
-      projection: projectThreadProjectionForWire(
-        hosted
-          ? customerReadOnly.thread(projection)
-          : {
-              ...projection,
-              turnItems: projection.turnItems.map(withoutFileText),
-              visibleTurnItems: projection.visibleTurnItems.map(rowWithoutFileText),
-            },
-      ),
+      projection: projectThreadProjectionForWire(viewer.thread(snapshot.projection)),
     });
     const openingSnapshot = {
       kind: "snapshot" as const,
@@ -746,7 +732,7 @@ const make = Effect.gen(function* () {
   });
 
   const render = Effect.fn("GuestShareService.render")(function* (session: string, itemId: string) {
-    const item = shownItem((yield* threadItem(session, itemId)).item);
+    const item = viewer.item((yield* threadItem(session, itemId)).item);
     if (item.type !== "dynamic_tool") return yield* unavailable;
     const reference = htmlRenderFromToolItem(item);
     const [attachmentId] = threadHtmlRenderAttachmentIds(item.threadId, [item]);
@@ -760,7 +746,7 @@ const make = Effect.gen(function* () {
 
   const item = Effect.fn("GuestShareService.item")(function* (session: string, itemId: string) {
     const { item } = yield* threadItem(session, itemId);
-    return { item: projectTurnItemForDetail(shownItem(item)) };
+    return { item: projectTurnItemForDetail(viewer.item(item)) };
   });
 
   const history = Effect.fn("GuestShareService.history")(function* (
@@ -775,9 +761,7 @@ const make = Effect.gen(function* () {
       share.id,
       page.items.map((row) => row.item),
     );
-    return hosted
-      ? customerReadOnly.history(page)
-      : { ...page, items: page.items.map(rowWithoutFileText) };
+    return viewer.history(page);
   });
 
   const commandOutput = Effect.fn("GuestShareService.commandOutput")(function* (

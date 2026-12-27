@@ -1,5 +1,6 @@
 import { tokensEqualPromise } from "../sandboxBackup.ts";
-import type { BetterAuthPlugin } from "better-auth";
+import type { AuthContext, BetterAuthPlugin } from "@better-auth/core";
+import { getOrgAdapter } from "better-auth/plugins/organization";
 import { APIError, createAuthEndpoint } from "better-auth/api";
 import * as DateTime from "effect/DateTime";
 import * as Redacted from "effect/Redacted";
@@ -9,23 +10,24 @@ import {
   OutcomeProfile,
   type ReportingSelection,
   Progress,
+  ProvisioningAction,
   ReportKey,
   Stage,
   reportingIdFor,
 } from "../provisioning/model.ts";
 import {
   Email,
+  OwnerAction,
   findMembership,
   findOwner,
   inviteMember,
   isActivated,
-  type InviteContext,
   type InviteDeps,
 } from "./invite.ts";
 
 const CustomerRequest = Schema.Struct({
   stage: Stage,
-  action: Schema.optional(Schema.Literals(["start", "resume", "verify", "consent", "status"])),
+  action: Schema.optional(ProvisioningAction),
   slug: Schema.String.check(Schema.isPattern(/^[a-z0-9-]+$/)),
   name: Schema.String.check(Schema.isNonEmpty()),
   organizationId: Schema.optional(Schema.NonEmptyString),
@@ -35,7 +37,7 @@ const CustomerRequest = Schema.Struct({
   outcomeProfile: Schema.optionalKey(OutcomeProfile),
   invitation: Schema.optional(
     Schema.Struct({
-      action: Schema.Literals(["invite", "resend"]),
+      action: OwnerAction,
       adminEmail: Email,
       inviterEmail: Email,
     }),
@@ -60,7 +62,7 @@ export interface SetupConfig {
   readonly email: boolean;
   readonly provisioning: (
     orgId: string,
-    action: NonNullable<CustomerInput["action"]>,
+    action: typeof ProvisioningAction.Type,
     consentCallback?: string,
     selection?: ReportingSelection,
   ) => Promise<Progress | null>;
@@ -69,16 +71,14 @@ export interface SetupConfig {
 }
 
 const provisionCustomer = async (
-  context: InviteContext,
+  context: AuthContext,
   deps: InviteDeps & { setup: SetupConfig },
   input: CustomerInput,
 ): Promise<typeof CustomerResult.Type> => {
   const { setup } = deps;
   if (input.stage !== setup.stage) throw new APIError("CONFLICT", { message: "Stage mismatch" });
-  let org = await context.adapter.findOne<{ id: string; name: string }>({
-    model: "organization",
-    where: [{ field: "slug", value: input.slug }],
-  });
+  const organizations = getOrgAdapter(context);
+  let org = await organizations.findOrganizationBySlug(input.slug);
   const invite = input.invitation;
   if (
     (org && org.name !== input.name) ||
@@ -100,9 +100,8 @@ const provisionCustomer = async (
   }
   const created = !org && input.apply && (!input.action || input.action === "start");
   if (created) {
-    org = await context.adapter.create<Record<string, unknown>, { id: string; name: string }>({
-      model: "organization",
-      data: {
+    org = await organizations.createOrganization({
+      organization: {
         name: input.name,
         slug: input.slug,
         createdAt: DateTime.toDate(DateTime.nowUnsafe()),
@@ -139,10 +138,7 @@ const provisionCustomer = async (
       !input.organizationId ||
       setup.files(organizationId) ||
       setup.executor(organizationId) ||
-      (await context.adapter.findOne({
-        model: "member",
-        where: [{ field: "organizationId", value: organizationId }],
-      }))
+      (await organizations.countMembers({ organizationId })) > 0
     ) {
       throw new APIError("CONFLICT", {
         message: "Existing organization requires an explicit ID and an empty configuration",
@@ -174,10 +170,7 @@ const provisionCustomer = async (
   };
   if (!invite || !organizationId || !address) return result;
   if (!member) {
-    const existingMember = await context.adapter.findOne({
-      model: "member",
-      where: [{ field: "organizationId", value: organizationId }],
-    });
+    const existingMember = (await organizations.countMembers({ organizationId })) > 0;
     // User creation can succeed before the first membership insert fails.
     const candidate = await context.internalAdapter.findUserByEmail(address, {
       includeAccounts: true,

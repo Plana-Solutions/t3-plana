@@ -5,6 +5,7 @@ import { STATIC_KEYBINDING_COMMANDS, UiSurface } from "@t3tools/contracts";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
 import { describe, expect, it } from "vite-plus/test";
 
+import { settingRow } from "./components/settings/settingsSearch";
 import { COMMAND_PALETTE_SURFACES } from "./components/CommandPalette.logic";
 import { KEYBINDING_SURFACE_PREFIXES, resolveUiSurfaces } from "./uiSurfaces.logic";
 
@@ -28,10 +29,10 @@ describe("resolveUiSurfaces", () => {
 
   it("hides the Settings rows of the settings a policy hides", () => {
     const ui = resolveUiSurfaces({ hiddenSettings: ["chatWidth", "defaultRuntimeMode"] });
-    expect(ui.settingRowVisible("chat-width")).toBe(false);
-    expect(ui.settingRowVisible("default-permissions")).toBe(false);
-    expect(ui.settingRowVisible("language")).toBe(true);
-    expect(ui.settingRowVisible(undefined)).toBe(true);
+    expect(ui.settingRowVisible(settingRow("chat-width"))).toBe(false);
+    expect(ui.settingRowVisible(settingRow("default-permissions"))).toBe(false);
+    expect(ui.settingRowVisible(settingRow("language"))).toBe(true);
+    expect(ui.settingRowVisible(settingRow(undefined))).toBe(true);
   });
 
   it("keeps hidden connection and mobile controls out of visible sections and search", () => {
@@ -47,10 +48,10 @@ describe("resolveUiSurfaces", () => {
       "linked-environments-beta",
       "mobile-app",
     ]) {
-      expect(hidden.settingRowVisible(id)).toBe(false);
-      expect(restored.settingRowVisible(id)).toBe(true);
+      expect(hidden.settingRowVisible(settingRow(id))).toBe(false);
+      expect(restored.settingRowVisible(settingRow(id))).toBe(true);
     }
-    expect(hidden.settingRowVisible("language")).toBe(true);
+    expect(hidden.settingRowVisible(settingRow("language"))).toBe(true);
     expect(
       resolveUiSurfaces({ hidden: ["connect"] }, false).settingsSectionVisible(
         "/settings/connections",

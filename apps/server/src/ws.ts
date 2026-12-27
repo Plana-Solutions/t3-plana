@@ -92,6 +92,7 @@ import {
   type OrchestrationV2GetArchivedShellSnapshotInput,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
+  type OrchestrationV2SubscribeThreadInput,
   type OrchestrationV2ThreadStreamItem,
   type ApplicationStoredEvent,
   type ProjectEntriesFailure,
@@ -1387,20 +1388,7 @@ const enrichProjectShells = Effect.fn("ws.orchestrationV2.enrichProjectShells")(
 
 export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subscribeThread")(
   function* (
-    input: {
-      readonly threadId: ThreadId;
-      readonly afterSequence?: number;
-      readonly requestCompletionMarker?: boolean;
-      readonly acceptBoundedSnapshot?: boolean;
-      readonly acceptDeferredWork?: boolean;
-      readonly acceptDeferredTurns?: boolean;
-      readonly acceptCompactTurnItems?: boolean;
-      readonly acceptDedupedBodies?: boolean;
-      readonly acceptCompactIds?: boolean;
-      readonly acceptTextDeltas?: boolean;
-      readonly acceptCompactItemBodies?: boolean;
-      readonly acceptPrunedOffWindowMessages?: boolean;
-    },
+    input: OrchestrationV2SubscribeThreadInput,
     visibility?: ReturnType<typeof threadVisibility>,
   ) {
     const viewer = visibility ?? threadVisibility(yield* restrictedThreadDetails);

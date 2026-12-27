@@ -8,6 +8,7 @@ import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { requestCustomSnooze } from "../CustomSnoozeDialog";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
+import { useRenameThread } from "../../hooks/useThreadActions";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 import { useDraggable } from "@dnd-kit/core";
@@ -69,6 +70,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -699,11 +701,7 @@ type SidebarThreadRowProps = {
   onThreadClick: (event: ReactMouseEvent, threadRef: ScopedThreadRef) => void;
   onThreadActivate: (threadRef: ScopedThreadRef) => void;
   onStartRename: (threadRef: ScopedThreadRef, title: string) => void;
-  onRenameTitleChange: (title: string) => void;
-  onCommitRename: (threadRef: ScopedThreadRef, title: string) => void;
-  onCancelRename: () => void;
-  isRenaming: boolean;
-  renamingTitle: string;
+  rename: ComponentProps<typeof ThreadRenameInput> | null;
   onContextMenu: (
     threadRef: ScopedThreadRef,
     position: { x: number; y: number },
@@ -724,6 +722,40 @@ type SidebarThreadRowProps = {
   /** A sample row in the layout editor: no live git, pull request or issue lookups, no hover card. */
   preview?: boolean | undefined;
 };
+
+export function useSidebarThreadRename(options?: Parameters<typeof useRenameThread>[0]) {
+  const rename = useRenameThread(options);
+  const [editing, setEditing] = useState<{
+    ref: ScopedThreadRef;
+    original: string;
+    title: string;
+  } | null>(null);
+  const canOperate = useEnvironmentScope(
+    editing?.ref.environmentId ?? null,
+    AuthOrchestrationOperateScope,
+  );
+  // A revoked editor must not commit on blur or reclaim focus if access returns.
+  if (editing && !canOperate) setEditing(null);
+  return {
+    start: (ref: ScopedThreadRef, title: string) => {
+      if (readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope))
+        setEditing({ ref, original: title, title });
+    },
+    key: editing && canOperate ? scopedThreadKey(editing.ref) : null,
+    input:
+      editing && canOperate
+        ? {
+            title: editing.title,
+            onTitleChange: (title: string) => setEditing({ ...editing, title }),
+            onCancel: () => setEditing(null),
+            onCommit: () => {
+              setEditing(null);
+              void rename(editing.ref, editing.original, editing.title);
+            },
+          }
+        : null,
+  };
+}
 
 // Mounted only while renaming, so each rename starts uncommitted.
 export function ThreadRenameInput(props: {
@@ -793,13 +825,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const gt = useGT();
   const messages = useMessages();
   const {
-    isRenaming,
-    onCancelRename,
-    onCommitRename,
+    rename,
     onContextMenu,
     onAcknowledgeWoke,
     onFileDropThreads,
-    onRenameTitleChange,
     onSettle,
     onActionSweepStart,
     onSnooze,
@@ -810,11 +839,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     onUnsnooze,
     onUnpin,
     readOpensPullRequestsInRightPanel,
-    renamingTitle,
     thread,
     variant,
     variantAction,
   } = props;
+  const isRenaming = rename !== null;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const threadKey = scopedThreadKey(threadRef);
   const canOperateThread = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
@@ -1227,10 +1256,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     );
   const title = isRenaming ? (
     <ThreadRenameInput
-      title={renamingTitle}
-      onTitleChange={onRenameTitleChange}
-      onCommit={() => onCommitRename(threadRef, renamingTitle)}
-      onCancel={onCancelRename}
+      {...rename}
       // Card lines clip their overflow, so only padded slim and folder rows can let the frame bleed.
       className={variant === "card" ? undefined : "-mx-1"}
     />

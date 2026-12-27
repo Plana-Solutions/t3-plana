@@ -1,8 +1,9 @@
-import { Memory } from "@alchemy.run/better-auth";
+// @effect-diagnostics nodeBuiltinImport:off - Run Better Auth migrations on in-memory Node SQLite.
+import * as NodeSqlite from "node:sqlite";
+import { Database } from "@alchemy.run/better-auth";
 import { assert, it } from "@effect/vitest";
 import { RuntimeContext } from "alchemy";
-import { APIError } from "better-auth/api";
-import { getSchema } from "better-auth/db";
+import { getMigrations } from "better-auth/db/migration";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
 import * as DateTime from "effect/DateTime";
@@ -24,7 +25,6 @@ import { policyTestLayer, testRuntime } from "../policyTestLayer.ts";
 import type { RelayAccountEvent } from "@t3tools/contracts/relay";
 import { AccountEventNotDelivered } from "./accountWebhook.ts";
 import type { PlanaEmail } from "./email.ts";
-import { inviteMember, type InviteContext } from "./invite.ts";
 import * as PlanaAuth from "./planaAuth.ts";
 import { makePolicyAuth } from "./planaToken.ts";
 
@@ -87,7 +87,21 @@ const settings: PlanaAuth.PlanaAuthSettings = {
 
 const testLayer = Layer.mergeAll(
   policyTestLayer,
-  PlanaAuth.layer(settings).pipe(Layer.provide(Memory())),
+  Layer.effect(
+    PlanaAuth.PlanaAuth,
+    Effect.gen(function* () {
+      const db = yield* Effect.acquireRelease(
+        Effect.sync(() => new NodeSqlite.DatabaseSync(":memory:")),
+        (db) => Effect.sync(() => db.close()),
+      );
+      const auth = yield* PlanaAuth.make(settings).pipe(
+        Effect.provideService(Database, { provider: "sqlite", runtime: Effect.succeed(db) }),
+      );
+      const { options } = yield* auth.auth;
+      yield* Effect.promise(async () => (await getMigrations(options)).runMigrations());
+      return auth;
+    }),
+  ),
   Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
 ).pipe(Layer.provideMerge(Layer.succeed(RuntimeContext, testRuntime)));
 
@@ -649,95 +663,56 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
   it.effect("keeps a pending owner as owner when an admin invites them again", () =>
     Effect.gen(function* () {
       const organizationId = yield* provision("keepowner", "owner@keepowner.test");
-      const context = yield* (yield* PlanaAuth.PlanaAuth).context;
-      yield* Effect.promise(() =>
-        inviteMember(
-          context,
-          {
-            sendEmail: settings.sendEmail,
-            sendAccountEvent: settings.sendAccountEvent,
-            setPasswordLink: (token) => PlanaAuth.setPasswordLink(AUTH_URL, token),
-          },
-          {
-            organizationId,
-            email: "admin@keepowner.test",
-            role: "admin",
-            inviterEmail: "noreply@plana.test",
-          },
-        ),
-      );
-      const admin = yield* acceptInvitation("admin@keepowner.test");
+      const auth = yield* PlanaAuth.PlanaAuth;
+      const email = "admin@keepowner.test";
+      const { user } = yield* auth.api.createUser({
+        body: { email, name: "Admin", password: PASSWORD },
+      });
+      yield* auth.api.addMember({ body: { organizationId, userId: user.id, role: "admin" } });
+      const admin = yield* signIn(email, PASSWORD);
       const resent = yield* inviteMemberAs(admin.cookie, {
         email: "owner@keepowner.test",
         role: "member",
       });
       assert.equal(resent.status, 200);
-      const ownerId = yield* userIdOf("owner@keepowner.test");
-      const membership = yield* Effect.promise(() =>
-        context.adapter.findOne<{ role: string }>({
-          model: "member",
-          where: [{ field: "userId", value: ownerId }],
-        }),
-      );
-      assert.equal(membership?.role, "owner");
+      assert.equal((yield* memberOf("owner@keepowner.test")).role, "owner");
     }),
   );
 
-  it.effect(
-    "enforces a unique member.userId index and recovers from concurrent invite conflicts",
-    () =>
-      Effect.gen(function* () {
-        const orgA = yield* provision("racea", "owner@racea.test");
-        const orgB = yield* provision("raceb", "owner@raceb.test");
-        const context = yield* (yield* PlanaAuth.PlanaAuth).context;
-
-        // Verify the BetterAuth migration schema declares a unique index on member(userId).
-        const schema = getSchema(context.options);
-        const uniqueIndex = schema.member?.indexes?.find(
-          (index) =>
-            index.unique === true && index.columns.length === 1 && index.columns[0] === "userId",
-        );
-        assert.isDefined(uniqueIndex);
-
-        // Simulate a unique-constraint collision where orgB inserted the membership first.
-        const racedEmail = "contested@race.test";
-        const racingContext: InviteContext = {
-          internalAdapter: context.internalAdapter,
-          adapter: {
-            ...context.adapter,
-            create: async (input) => {
-              await context.adapter.create({
-                ...input,
-                data: { ...input.data, organizationId: orgB },
-              });
-              throw new Error("UNIQUE constraint failed: member.userId");
-            },
-          },
-        };
-
-        const conflictResult = yield* Effect.promise(() =>
-          inviteMember(
-            racingContext,
-            {
-              sendEmail: settings.sendEmail,
-              sendAccountEvent: settings.sendAccountEvent,
-              setPasswordLink: (token) => PlanaAuth.setPasswordLink(AUTH_URL, token),
-            },
-            {
-              organizationId: orgA,
-              email: racedEmail,
-              role: "admin",
-              inviterEmail: "owner@racea.test",
-            },
-          ).then(
-            () => null,
-            (error: unknown) => error,
-          ),
-        );
-        assert.instanceOf(conflictResult, APIError);
-        assert.equal(conflictResult.statusCode, 409);
-        assert.equal(conflictResult.message, "This person cannot be invited.");
-      }),
+  it.effect("allows only one company to invite the same person concurrently", () =>
+    Effect.gen(function* () {
+      const orgA = yield* provision("racea", "owner@racea.test");
+      const orgB = yield* provision("raceb", "owner@raceb.test");
+      const a = yield* acceptInvitation("owner@racea.test");
+      const b = yield* acceptInvitation("owner@raceb.test");
+      const email = "contested@race.test";
+      const [left, right] = yield* Effect.all(
+        [
+          inviteMemberAs(a.cookie, { email, role: "admin" }),
+          inviteMemberAs(b.cookie, { email, role: "admin" }),
+        ],
+        { concurrency: "unbounded" },
+      );
+      assert.deepEqual([left.status, right.status].toSorted(), [200, 409]);
+      const loser = left.status === 409 ? left : right;
+      assert.deepInclude(yield* readJson(loser), { message: "This person cannot be invited." });
+      // Exercise the migrated unique index independently of the pre-insert membership check.
+      const userId = yield* userIdOf(email);
+      const { api } = yield* PlanaAuth.PlanaAuth;
+      const duplicate = yield* Effect.exit(
+        api.addMember({
+          body: { organizationId: left.status === 409 ? orgA : orgB, userId, role: "member" },
+        }),
+      );
+      assert.isTrue(Exit.isFailure(duplicate));
+      assert.lengthOf(
+        sentEmails.filter((mail) => mail.to === email),
+        1,
+      );
+      const session = yield* acceptInvitation(email);
+      const token = yield* verifyFromJwks(yield* tokenFor(session.cookie), AUDIENCE);
+      assert.equal(token.claims.org_id, left.status === 200 ? orgA : orgB);
+    }),
   );
 
   it.effect(

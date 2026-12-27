@@ -16,10 +16,12 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { PLANA_AUTH_BASE_PATH } from "@t3tools/contracts";
 
-import { ReportKey } from "../src/provisioning/model.ts";
+import { OutcomeProfile, ProvisioningAction, ReportKey, Stage } from "../src/provisioning/model.ts";
 import { CustomerResult, type CustomerInput } from "../src/auth/customers.ts";
+import { OwnerAction } from "../src/auth/invite.ts";
 import { policyOrigin } from "../src/policyOrigin.ts";
 
+const isOwnerAction = Schema.is(OwnerAction);
 const encodeResult = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const ErrorResponse = Schema.Struct({ message: Schema.String });
 
@@ -36,7 +38,7 @@ export const setupCustomer = Effect.fn("AuthSetup.setupCustomer")(function* ({
   const url = new URL(PLANA_AUTH_BASE_PATH + "/plana/customer-setup", baseURL);
   if (url.protocol !== "https:") return yield* Effect.fail("Policy URL must use HTTPS");
   const response = yield* HttpClientRequest.post(url).pipe(
-    HttpClientRequest.bearerToken(Redacted.value(setupToken)),
+    HttpClientRequest.bearerToken(setupToken),
     HttpClientRequest.bodyJsonUnsafe(body),
     HttpClient.execute,
     Effect.mapError(() => "Policy request failed. Check status before retrying."),
@@ -56,20 +58,14 @@ export const setupCustomer = Effect.fn("AuthSetup.setupCustomer")(function* ({
 const command = Command.make(
   "auth-setup",
   {
-    stage: Flag.Literals("stage", ["dev", "staging", "prod"]),
+    stage: Flag.Literals("stage", Stage.literals),
     customer: Flag.String("customer").pipe(Flag.withDescription("slug=Company name")),
     reportKey: Flag.String("report-key").pipe(Flag.withSchema(ReportKey), Flag.optional),
-    outcomeProfile: Flag.Literals("outcomes", ["standard", "property"]).pipe(Flag.optional),
+    outcomeProfile: Flag.Literals("outcomes", OutcomeProfile.literals).pipe(Flag.optional),
     org: Flag.String("org").pipe(Flag.optional),
-    action: Flag.Literals("action", [
-      "start",
-      "status",
-      "resume",
-      "verify",
-      "consent",
-      "invite",
-      "resend",
-    ]).pipe(Flag.withDefault("start" as const)),
+    action: Flag.Literals("action", [...ProvisioningAction.literals, ...OwnerAction.literals]).pipe(
+      Flag.withDefault("start" as const),
+    ),
     admin: Flag.String("admin").pipe(Flag.optional),
     apply: Flag.Boolean("apply").pipe(Flag.withDefault(false)),
   },
@@ -90,7 +86,7 @@ const command = Command.make(
     const identity = { slug: match[1]!, name: match[2]! };
     const organizationId = Option.getOrUndefined(org);
     const adminEmail = Option.getOrUndefined(admin)?.trim().toLowerCase();
-    const invites = action === "invite" || action === "resend";
+    const invites = isOwnerAction(action);
     if ((invites ? !adminEmail : Option.isSome(admin)) || (action !== "start" && !organizationId)) {
       return yield* Effect.fail("Pin --org after start. Supply --admin only for invite or resend.");
     }

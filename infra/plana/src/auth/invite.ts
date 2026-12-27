@@ -1,5 +1,5 @@
-import type { Auth, BetterAuthPlugin } from "better-auth";
-import type { Member } from "better-auth/plugins/organization";
+import type { AuthContext, BetterAuthPlugin } from "@better-auth/core";
+import { getOrgAdapter, type Member } from "better-auth/plugins/organization";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -10,17 +10,6 @@ import * as Schema from "effect/Schema";
 import type { SendAccountEvent } from "./accountWebhook.ts";
 import type { SendPlanaEmail } from "./email.ts";
 import { isOrgAdminRole, primaryRole } from "@t3tools/shared/planaRoles";
-
-type AuthContext = Awaited<Auth["$context"]>;
-
-/** The slice of the auth context that inviting uses, so any configured instance fits. */
-export interface InviteContext {
-  readonly adapter: Pick<AuthContext["adapter"], "findOne" | "findMany" | "create" | "update">;
-  readonly internalAdapter: Pick<
-    AuthContext["internalAdapter"],
-    "findUserByEmail" | "createUser" | "createVerificationValue"
-  >;
-}
 
 const INVITE_LINK_DAYS = 7;
 const ROLE_LABELS = { owner: "Ägare", admin: "Administratör", member: "Medlem" } as const;
@@ -34,8 +23,10 @@ export interface InviteDeps {
   readonly sendAccountEvent: SendAccountEvent;
 }
 
+export const OwnerAction = Schema.Literals(["invite", "resend"]);
+
 interface InviteInput {
-  readonly ownerAction?: "invite" | "resend";
+  readonly ownerAction?: typeof OwnerAction.Type;
   readonly organizationId: string;
   readonly email: string;
   readonly role: InviteRole;
@@ -65,7 +56,7 @@ export const findMembership = (
     ],
   });
 
-export const findOwner = async (context: InviteContext, organizationId: string) => {
+export const findOwner = async (context: AuthContext, organizationId: string) => {
   const members = await context.adapter.findMany<Member>({
     model: "member",
     where: [
@@ -81,7 +72,7 @@ export const isActivated = (found: {
   readonly accounts: ReadonlyArray<unknown>;
 }): boolean => found.user.emailVerified || found.accounts.length > 0;
 
-const ensureInvitedUser = async (context: InviteContext, email: string) => {
+const ensureInvitedUser = async (context: AuthContext, email: string) => {
   const existing = await context.internalAdapter.findUserByEmail(email, { includeAccounts: true });
   if (existing !== null) return { ...existing, newUser: false };
   try {
@@ -108,7 +99,7 @@ const ensureInvitedUser = async (context: InviteContext, email: string) => {
  * invitee again just sends a fresh one.
  */
 export const inviteMember = async (
-  context: InviteContext,
+  context: AuthContext,
   deps: InviteDeps,
   input: InviteInput,
 ): Promise<void> => {
@@ -120,10 +111,8 @@ export const inviteMember = async (
     return new APIError(status, { message });
   };
   const email = input.email.trim().toLowerCase();
-  const organization = await context.adapter.findOne<{ id: string; name: string }>({
-    model: "organization",
-    where: [{ field: "id", value: input.organizationId }],
-  });
+  const organizations = getOrgAdapter(context);
+  const organization = await organizations.findOrganizationById(input.organizationId);
   if (organization === null) throw refusal("organization_not_found");
 
   const { user, accounts, newUser } = await ensureInvitedUser(context, email);
@@ -167,18 +156,21 @@ export const inviteMember = async (
       }
     }
     try {
-      await context.adapter.create({
-        model: "member",
+      const membership = { organizationId: organization.id, userId: user.id, role: input.role };
+      if (initialOwner) {
         // Concurrent first invites to different addresses must contend for one D1 primary key.
-        forceAllowId: initialOwner,
-        data: {
-          ...(initialOwner ? { id: `initial-owner-${organization.id}` } : {}),
-          organizationId: organization.id,
-          userId: user.id,
-          role: input.role,
-          createdAt: DateTime.toDate(DateTime.nowUnsafe()),
-        },
-      });
+        await context.adapter.create({
+          model: "member",
+          forceAllowId: true,
+          data: {
+            ...membership,
+            id: `initial-owner-${organization.id}`,
+            createdAt: DateTime.toDate(DateTime.nowUnsafe()),
+          },
+        });
+      } else {
+        await organizations.createMember(membership);
+      }
     } catch (error) {
       // A concurrent invite can win the unique userId insert. Apply the same rules to its row.
       member = await pendingMembership();
@@ -197,11 +189,7 @@ export const inviteMember = async (
 
   const role = primaryRole(member?.role) === "owner" ? "owner" : input.role;
   if (member && role !== member.role) {
-    await context.adapter.update({
-      model: "member",
-      where: [{ field: "id", value: member.id }],
-      update: { role },
-    });
+    await organizations.updateMember(member.id, role);
   }
 
   const token = newToken();
@@ -258,16 +246,18 @@ export const planaInvitePlugin = (deps: InviteDeps) =>
           const { user, session } = ctx.context.session;
           const organizationId =
             "activeOrganizationId" in session ? session.activeOrganizationId : undefined;
-          if (
-            typeof organizationId !== "string" ||
-            !isOrgAdminRole(
-              (await findMembership(ctx.context.adapter, user.id, organizationId))?.role,
-            )
-          ) {
+          const member =
+            typeof organizationId === "string"
+              ? await getOrgAdapter(ctx.context).checkMembership({
+                  userId: user.id,
+                  organizationId,
+                })
+              : null;
+          if (!member || !isOrgAdminRole(member.role)) {
             throw new APIError("FORBIDDEN", { message: "Only organization admins can invite." });
           }
           await inviteMember(ctx.context, deps, {
-            organizationId,
+            organizationId: member.organizationId,
             email: ctx.body.email,
             role: ctx.body.role,
             inviterEmail: user.email,

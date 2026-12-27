@@ -1,6 +1,7 @@
 import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
+  CatchBoundary,
   Outlet,
   Link,
   redirect,
@@ -12,16 +13,7 @@ import {
 } from "@tanstack/react-router";
 import { msg, T, useGT, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import {
-  Component,
-  lazy,
-  type ReactNode,
-  Suspense,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-} from "react";
+import { lazy, type ReactNode, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { McpAppPageHost } from "../mcpAppPages/McpAppPageHost";
 import { PlanaSignInGate } from "../auth/PlanaSignInGate";
@@ -119,28 +111,18 @@ const ThemeEditorHost = lazy(() =>
   import("../components/settings/ThemeEditorHost").then((m) => ({ default: m.ThemeEditorHost })),
 );
 
-class OptionalHostBoundary extends Component<
-  { readonly children: ReactNode },
-  { readonly failed: boolean }
-> {
-  override state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  override componentDidCatch(error: unknown) {
-    if (isChunkLoadError(error) && reloadOnceForChunkLoadError()) return;
-    console.error("Optional host failed to render", error);
-  }
-  override render() {
-    return this.state.failed ? null : this.props.children;
-  }
-}
-
 function LazyHost({ children }: { readonly children: ReactNode }) {
   return (
-    <OptionalHostBoundary>
+    <CatchBoundary
+      getResetKey={() => 0}
+      errorComponent={() => null}
+      onCatch={(error) => {
+        if (isChunkLoadError(error) && reloadOnceForChunkLoadError()) return;
+        console.error("Optional host failed to render", error);
+      }}
+    >
       <Suspense fallback={null}>{children}</Suspense>
-    </OptionalHostBoundary>
+    </CatchBoundary>
   );
 }
 

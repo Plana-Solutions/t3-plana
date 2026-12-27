@@ -23,6 +23,7 @@ export interface RemotePolicySourceOptions {
   readonly bootRetryDelay?: Duration.Input | undefined;
 }
 
+const REMOTE_POLICY_MAX_CHARACTERS = 1024 * 1024;
 const REMOTE_POLICY_TIMEOUT = Duration.seconds(10);
 const REMOTE_POLICY_POLL_INTERVAL = Duration.seconds(30);
 const PersistedPolicyCacheSchema = Schema.fromJsonString(
@@ -40,9 +41,15 @@ const encodePersistedCache = Schema.encodeEffect(PersistedPolicyCacheSchema);
 export const isAllowedRemotePolicyUrl = (rawUrl: string): boolean =>
   URL.parse(rawUrl)?.protocol === "https:";
 
+const isPolicyFileError = Schema.is(ManagedPolicyFileError);
+
 const timed = <A, E>(effect: Effect.Effect<A, E>, failReason: string, timeoutReason: string) =>
   effect.pipe(
-    Effect.mapError((cause) => ({ _tag: "Unreachable" as const, reason: failReason, cause })),
+    Effect.mapError((cause) =>
+      isPolicyFileError(cause)
+        ? cause
+        : { _tag: "Unreachable" as const, reason: failReason, cause },
+    ),
     Effect.timeoutOrElse({
       duration: REMOTE_POLICY_TIMEOUT,
       orElse: () => Effect.fail({ _tag: "Unreachable" as const, reason: timeoutReason }),
@@ -144,7 +151,18 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
       return yield* new ManagedPolicyFileError({ path, reason: `HTTP ${res.status}` });
     }
     const text = yield* timed(
-      res.text,
+      res.stream.pipe(
+        Stream.decodeText(),
+        Stream.runFoldEffect(
+          () => "",
+          (text, chunk) =>
+            text.length + chunk.length > REMOTE_POLICY_MAX_CHARACTERS
+              ? Effect.fail(
+                  new ManagedPolicyFileError({ path, reason: "remote policy is too large" }),
+                )
+              : Effect.succeed(text + chunk),
+        ),
+      ),
       "failed to read remote policy body",
       "timed out reading remote policy body",
     );

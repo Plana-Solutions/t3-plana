@@ -110,6 +110,6 @@ export function useAvailableSettingsSearchItems() {
     (item) =>
       (!isPlanaAuthConfigured() || item.id !== "tool-call-visibility") &&
       settingsSectionVisible(item.to) &&
-      settingRowVisible(item.id),
+      settingRowVisible(item),
   );
 }

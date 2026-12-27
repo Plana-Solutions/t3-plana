@@ -25,9 +25,14 @@ import { toastManager } from "../components/ui/toast";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { mcpAppPages } from "../mcpAppPages/state";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import type { ControlPlaneConnection } from "./companyPolicy.logic";
 import { authClient, getPlanaToken } from "../auth/planaAuthClient";
 import { resolvePolicyApiUrl } from "./policyApiUrl";
+
+interface ControlPlaneConnection {
+  readonly apiUrl: string;
+  readonly orgId: string;
+  readonly getBearerToken: () => Promise<string | null>;
+}
 
 interface Props {
   readonly environmentId: EnvironmentId;

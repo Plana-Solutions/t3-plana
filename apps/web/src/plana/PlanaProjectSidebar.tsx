@@ -6,7 +6,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { usePlanaAuth } from "../auth/planaAuthClient";
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import {
@@ -54,8 +54,8 @@ import {
   SidebarMenuItem,
 } from "../components/ui/sidebar";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
-import { useRenameThread, useThreadActions } from "../hooks/useThreadActions";
-import { ThreadRenameInput } from "../components/sidebar/SidebarThreadRow";
+import { useThreadActions } from "../hooks/useThreadActions";
+import { ThreadRenameInput, useSidebarThreadRename } from "../components/sidebar/SidebarThreadRow";
 import { SidebarSection } from "../components/sidebar/SidebarSection";
 import { SidebarDraftBlock } from "../components/sidebar/SidebarDraftBlock";
 import { useComposerDraftStore } from "../composerDraftStore";
@@ -283,99 +283,57 @@ function ChatRows({
   const gt = useGT();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const { confirmAndDeleteThread } = useThreadActions();
-  const rename = useRenameThread({ showErrorDetails: false });
-  const actions = canOperate
-    ? {
-        rename,
-        async remove(chat: Chat) {
-          const result = await confirmAndDeleteThread(
-            scopeThreadRef(environmentId, chat.id),
-            chat.title,
-            { alwaysConfirm: true },
-          );
-          if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-            toastManager.add({ type: "error", title: gt`Failed to delete thread` });
-          }
-        },
+  const rename = useSidebarThreadRename({ showErrorDetails: false });
+  return chats.map((chat) => {
+    const ref = scopeThreadRef(environmentId, chat.id);
+    if (rename.key === scopedThreadKey(ref) && rename.input) {
+      return (
+        <SidebarMenuItem key={chat.id} className="flex h-7 items-center">
+          <ThreadRenameInput {...rename.input} />
+        </SidebarMenuItem>
+      );
+    }
+    const remove = async () => {
+      const result = await confirmAndDeleteThread(ref, chat.title, { alwaysConfirm: true });
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        toastManager.add({ type: "error", title: gt`Failed to delete thread` });
       }
-    : null;
-  return chats.map((chat) => (
-    <ChatRow
-      key={chat.id}
-      environmentId={environmentId}
-      chat={chat}
-      actions={actions}
-      onNavigate={onNavigate}
-    />
-  ));
-}
-
-function ChatRow(props: {
-  readonly environmentId: EnvironmentId;
-  readonly chat: Chat;
-  readonly actions: {
-    rename: ReturnType<typeof useRenameThread>;
-    remove: (chat: Chat) => Promise<void>;
-  } | null;
-  readonly onNavigate: () => void;
-}) {
-  const { chat, actions } = props;
-  const gt = useGT();
-  const [editing, setEditing] = useState<{ original: string; title: string } | null>(null);
-  if (editing !== null && actions) {
+    };
     return (
-      <SidebarMenuItem className="flex h-7 items-center">
-        <ThreadRenameInput
-          title={editing.title}
-          onTitleChange={(title) => setEditing({ ...editing, title })}
-          onCancel={() => setEditing(null)}
-          onCommit={() => {
-            setEditing(null);
-            void actions.rename(
-              scopeThreadRef(props.environmentId, chat.id),
-              editing.original,
-              editing.title,
-            );
-          }}
-        />
-      </SidebarMenuItem>
-    );
-  }
-  return (
-    <RowWithMenu
-      label={gt`Thread actions for ${{ title: chat.title }}`}
-      menu={
-        actions && (
-          <>
-            <MenuItem
-              onClick={() => setEditing({ original: chat.title, title: chat.title })}
-            >{gt`Rename`}</MenuItem>
-            <MenuSeparator />
-            <MenuItem variant="destructive" onClick={() => void actions.remove(chat)}>{gt({
-              context: "verb, delete the thread",
-            })`Delete`}</MenuItem>
-          </>
-        )
-      }
-    >
-      <SidebarMenuButton
-        size="sm"
-        render={
-          <Link
-            to="/$environmentId/$threadId"
-            params={{ environmentId: props.environmentId, threadId: chat.id }}
-            preload="intent"
-            activeOptions={{ exact: true, includeSearch: false }}
-            activeProps={{ "data-active": true }}
-            onClick={props.onNavigate}
-          />
+      <RowWithMenu
+        key={chat.id}
+        label={gt`Thread actions for ${{ title: chat.title }}`}
+        menu={
+          canOperate && (
+            <>
+              <MenuItem onClick={() => rename.start(ref, chat.title)}>{gt`Rename`}</MenuItem>
+              <MenuSeparator />
+              <MenuItem variant="destructive" onClick={() => void remove()}>{gt({
+                context: "verb, delete the thread",
+              })`Delete`}</MenuItem>
+            </>
+          )
         }
       >
-        <MessageSquareIcon className="size-4" />
-        <span className="min-w-0 flex-1 truncate">{chat.title}</span>
-      </SidebarMenuButton>
-    </RowWithMenu>
-  );
+        <SidebarMenuButton
+          size="sm"
+          render={
+            <Link
+              to="/$environmentId/$threadId"
+              params={ref}
+              preload="intent"
+              activeOptions={{ exact: true, includeSearch: false }}
+              activeProps={{ "data-active": true }}
+              onClick={onNavigate}
+            />
+          }
+        >
+          <MessageSquareIcon className="size-4" />
+          <span className="min-w-0 flex-1 truncate">{chat.title}</span>
+        </SidebarMenuButton>
+      </RowWithMenu>
+    );
+  });
 }
 
 function ActionRow(props: {

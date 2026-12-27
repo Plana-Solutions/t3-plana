@@ -423,7 +423,7 @@ function makeCustomerProjection(answerable: boolean) {
     ...(page.messages === undefined ? {} : { messages: page.messages.map(message) }),
   });
 
-  return { item, event, appThread, thread, history } as const;
+  return { item, row, event, appThread, thread, history } as const;
 }
 
 export const customerOwner = makeCustomerProjection(true);

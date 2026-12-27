@@ -25,6 +25,13 @@ export const consentRedirect = "http://127.0.0.1:49217/callback";
 export const Stage = Schema.Literals(["dev", "staging", "prod"]);
 export type Stage = typeof Stage.Type;
 export const OrgId = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,128}$/));
+export const ProvisioningAction = Schema.Literals([
+  "start",
+  "status",
+  "resume",
+  "verify",
+  "consent",
+]);
 export const OutcomeProfile = Schema.Literals(["standard", "property"]);
 export type OutcomeProfile = typeof OutcomeProfile.Type;
 export const ReportKey = Schema.String.check(Schema.isUUID(4));

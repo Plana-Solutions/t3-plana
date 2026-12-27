@@ -1,21 +1,19 @@
 import { type EnvironmentId, McpAppPagesState } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { useEffect } from "react";
 
+import { sessionStore } from "../lib/sessionStore";
 import { STARTING_LOOK } from "./startingLook";
 
-const CACHE_PREFIX = "plana:sidebar-swr:";
+const cache =
+  STARTING_LOOK &&
+  sessionStore(
+    "plana:sidebar-swr:",
+    Schema.Struct({ scope: Schema.String, savedAt: Schema.Number, value: Schema.Unknown }),
+  );
 const CACHE_TTL_MS = 30 * 60 * 1000;
-
-function storage(): Storage | null {
-  if (!STARTING_LOOK || typeof window === "undefined") return null;
-  try {
-    return window.sessionStorage;
-  } catch {
-    return null;
-  }
-}
 
 // Keep only the last catalog and the two root lists. Detail pages stay in memory.
 type Slot = "catalog" | "projects" | "properties";
@@ -36,21 +34,15 @@ export function sidebarCacheKey(
   };
 }
 
-const CacheEntry = Schema.fromJsonString(
-  Schema.Struct({ scope: Schema.String, savedAt: Schema.Number, value: Schema.Unknown }),
-);
-const decodeEntry = Schema.decodeUnknownOption(CacheEntry);
-const encodeEntry = Schema.encodeSync(CacheEntry);
-
 export function readCachedSidebarTool({ slot, scope }: Key): unknown {
-  try {
-    const raw = storage()?.getItem(CACHE_PREFIX + slot);
-    if (!raw) return null;
-    const entry = Option.getOrNull(decodeEntry(raw));
-    return entry?.scope === scope && Date.now() - entry.savedAt < CACHE_TTL_MS ? entry.value : null;
-  } catch {
-    return null;
-  }
+  if (!cache) return null;
+  const entry = Effect.runSync(
+    cache.get(slot).pipe(
+      Effect.map(Option.getOrNull),
+      Effect.orElseSucceed(() => null),
+    ),
+  );
+  return entry?.scope === scope && Date.now() - entry.savedAt < CACHE_TTL_MS ? entry.value : null;
 }
 
 const isCatalog = Schema.is(McpAppPagesState);
@@ -65,33 +57,22 @@ export function useCacheSidebarValue(key: Key | undefined, value: unknown) {
   const scope = key?.scope;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persist only committed live results for the next sidebar load
   useEffect(() => {
-    if (!slot || !scope || value == null) return;
-    const store = storage();
-    if (!store) return;
-    try {
-      const raw = encodeEntry({ scope, savedAt: Date.now(), value });
-      try {
-        store.setItem(CACHE_PREFIX + slot, raw);
-      } catch (error) {
-        if (!(error instanceof DOMException && error.name === "QuotaExceededError")) return;
-        clearCachedSidebar();
-        store.setItem(CACHE_PREFIX + slot, raw);
-      }
-    } catch {
-      // Storage may be full or disabled.
-    }
+    if (!cache || !slot || !scope || value == null) return;
+    const save = cache.set(slot, { scope, savedAt: Date.now(), value });
+    Effect.runSync(
+      save.pipe(
+        Effect.catchTags({
+          KeyValueStoreError: ({ cause }) =>
+            cause instanceof DOMException && cause.name === "QuotaExceededError"
+              ? Effect.andThen(cache.clear, save)
+              : Effect.void,
+        }),
+        Effect.ignore,
+      ),
+    );
   }, [slot, scope, value]);
 }
 
 export function clearCachedSidebar(): void {
-  const store = storage();
-  if (!store) return;
-  try {
-    for (let i = store.length - 1; i >= 0; i--) {
-      const key = store.key(i);
-      if (key?.startsWith(CACHE_PREFIX)) store.removeItem(key);
-    }
-  } catch {
-    // Ignore storage errors.
-  }
+  if (cache) Effect.runSync(Effect.ignore(cache.clear));
 }

@@ -7,14 +7,12 @@ import {
   type UiSurface,
 } from "@t3tools/contracts";
 
-import type { SettingsSearchItemId } from "./components/settings/settingsSearch";
-import { hiddenSettingRowIds } from "./plana/companyPolicy.logic";
+import type { SettingsSearchItem } from "./components/settings/settingsSearch";
 
 export interface UiSurfaces {
   readonly visible: (surface: UiSurface) => boolean;
   readonly settingsSectionVisible: (pathname: string) => boolean;
-  /** Whether a Settings row, by its search id, survives the policy's hidden settings. */
-  readonly settingRowVisible: (rowId: string | undefined) => boolean;
+  readonly settingRowVisible: (row: SettingsSearchItem | undefined) => boolean;
 }
 
 function settingsSectionAvailable(
@@ -26,23 +24,15 @@ function settingsSectionAvailable(
 }
 
 export function resolveUiSurfaces(ui: ManagedPolicyUi | undefined, hosted = false): UiSurfaces {
-  const hiddenRows = new Set(hiddenSettingRowIds(ui?.hiddenSettings ?? []));
-  const hideRow = (id: SettingsSearchItemId) => hiddenRows.add(id);
-  if (!isUiSurfaceVisible(ui, "mobileClients")) hideRow("mobile-app");
-  if (!isUiSurfaceVisible(ui, "connect")) {
-    hideRow("t3-connect");
-    hideRow("connect-device-approval");
-    hideRow("mcp-url");
-    hideRow("publish-agent-activity");
-    hideRow("hold-webhooks-while-offline");
-    hideRow("guest-links");
-    hideRow("linked-environments-beta");
-  }
   return {
     visible: (surface) => isUiSurfaceVisible(ui, surface),
     settingsSectionVisible: (pathname) =>
       settingsSectionAvailable(ui, pathname, hosted) && isSettingsSectionVisible(ui, pathname),
-    settingRowVisible: (rowId) => rowId === undefined || !hiddenRows.has(rowId),
+    settingRowVisible: (row) => {
+      if (row?.surface && !isUiSurfaceVisible(ui, row.surface)) return false;
+      const key = row?.clientSetting ?? row?.serverSetting;
+      return key === undefined || !ui?.hiddenSettings?.includes(key);
+    },
   };
 }
 

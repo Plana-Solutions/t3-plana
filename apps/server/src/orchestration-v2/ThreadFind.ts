@@ -15,6 +15,9 @@ import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/tool
 import * as Cache from "effect/Cache";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import * as Hash from "effect/Hash";
+import * as Option from "effect/Option";
 import * as RcRef from "effect/RcRef";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -452,6 +455,33 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               !(row.type === "user_message" && foldedAnswerRunIds.get(row.entryId) === row.runId),
           );
         const documents = new Map<number, FindDocument & RenderedDocument>();
+        const admitted = new Set<readonly string[]>();
+        const overflow = new Map<number, FindPayload>();
+        const largeSegments = Effect.fnUntraced(function* (row: FindPayload, key: TextKey) {
+          // A sequential scan one key over capacity would evict every entry just before its next hit.
+          // Count cached arrays by identity so duplicates only use one slot.
+          const cache = textCache.largeText;
+          if (admitted.size < cache.capacity) {
+            const segments = yield* Cache.get(cache, key);
+            admitted.add(segments);
+            return segments;
+          }
+          const cached = yield* Cache.getOption(cache, key);
+          if (Option.isSome(cached)) return cached.value;
+          // Reuse duplicates within this scan without holding another cache of decoded bodies.
+          // The hash only locates a candidate. Verify its full render key before reuse.
+          const hash = Hash.hash(key);
+          const previous = overflow.get(hash);
+          if (previous) {
+            const { item } = yield* decode(previous);
+            if (Equal.equals(key, textKey(item, cwd, input.skills ?? [], input.theme))) {
+              return documents.get(previous.position)!.segments;
+            }
+          }
+          if (overflow.size >= cache.capacity) overflow.delete(overflow.keys().next().value!);
+          overflow.set(hash, row);
+          return parseText(key);
+        });
         const count = Effect.fnUntraced(function* (row: FindPayload | RenderedDocument) {
           const cached = documents.get(row.position);
           if (cached) return cached;
@@ -466,10 +496,9 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               row.emptyText &&
               embeddedResultRunIds.has(decoded.item.runId)
                 ? []
-                : yield* Cache.get(
-                    key.text.length <= 32_768 ? textCache.text : textCache.largeText,
-                    key,
-                  );
+                : key.text.length <= 32_768
+                  ? yield* Cache.get(textCache.text, key)
+                  : yield* largeSegments(row, key);
             rendered = { ...documentFor(decoded, 0), segments, sourceLength: key.text.length };
           }
           const document = {

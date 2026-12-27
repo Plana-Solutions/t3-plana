@@ -145,6 +145,28 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
+  it.effect("builds the issue index with malformed thread payloads and keeps them writable", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 133 });
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_threads (
+          thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+          created_at, updated_at, payload_json
+        ) VALUES (
+          'thread-1', 'project-1', 'Chat', 'codex', 'full-access', 'default',
+          '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z', '{not json'
+        )
+      `;
+      yield* runMigrations();
+      const rows = yield* sql`
+        UPDATE orchestration_v2_projection_threads SET payload_json = '{}'
+        WHERE thread_id = 'thread-1' RETURNING thread_id
+      `;
+      assert.deepStrictEqual(rows, [{ thread_id: "thread-1" }]);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("strips image bytes stored before #49136 from tool rows with a viewedImagePath", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

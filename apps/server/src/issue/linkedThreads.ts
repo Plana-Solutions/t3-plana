@@ -15,8 +15,9 @@ const decodeLinkedThreads = Schema.decodeUnknownEffect(IssueLinkedThreadsResult)
 export const listLinkedIssueThreads = Effect.fn("listLinkedIssueThreads")(
   function* (key: ThreadIssueKey) {
     const sql = yield* SqlClient.SqlClient;
-    // The CASE stops SQLite hoisting the side-chat check out of the link loop,
-    // where it would re-parse every thread's payload, not just matching ones.
+    const issueKey = key.key.trim();
+    // Migration 134 indexes single links by their string key. Integer 0 includes every
+    // multi-link thread so json_each can still match a key at any position.
     const rows = yield* sql<{
       id: string;
       projectId: string;
@@ -40,7 +41,12 @@ export const listLinkedIssueThreads = Effect.fn("listLinkedIssueThreads")(
       FROM orchestration_v2_projection_threads AS t
       JOIN json_each(t.payload_json, '$.issues') AS link
       WHERE t.deleted_at IS NULL
-        AND CASE WHEN json_extract(link.value, '$.key') = ${key.key.trim()}
+        AND (CASE WHEN json_valid(t.payload_json) THEN json_array_length(t.payload_json, '$.issues') END) > 0
+        AND CASE WHEN json_type(t.payload_json, '$.issues[1]') IS NULL
+          THEN json_extract(t.payload_json, '$.issues[0].key')
+          ELSE 0
+        END IN (${issueKey}, 0)
+        AND CASE WHEN json_extract(link.value, '$.key') = ${issueKey}
           THEN json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
           ELSE 0
         END

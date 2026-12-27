@@ -122,7 +122,8 @@ export const layer = Layer.effect(
         WITH boundary AS (
           SELECT COALESCE(MAX(b.ordinal), 0) AS min_ordinal
           FROM orchestration_v2_projection_runs AS b
-          WHERE b.thread_id = ${threadId}
+          -- Cast both thread id parameters so SQLite can reuse the plan across bindings.
+          WHERE b.thread_id = CAST(${threadId} AS TEXT)
             AND json_extract(b.payload_json, '$.freshContext') = 1
             AND b.status <> 'queued'
             AND NOT (
@@ -130,19 +131,30 @@ export const layer = Layer.effect(
               AND json_extract(b.payload_json, '$.startedAt') IS NULL
               AND json_extract(b.payload_json, '$.restartContinuationOfRunId') IS NULL
             )
-            -- Mirrors isScheduledFreshRun: the run's first prompt, else its userMessageId's row.
-            AND (
-              SELECT json_extract(ti.payload_json, '$.scheduledTaskId')
-              FROM orchestration_v2_projection_turn_items AS ti
-              WHERE ti.thread_id = b.thread_id
-                AND ti.type = 'user_message'
-                AND (
-                  ti.run_id = b.run_id
-                  OR json_extract(ti.payload_json, '$.messageId') = json_extract(b.payload_json, '$.userMessageId')
-                )
-              ORDER BY ti.run_id = b.run_id DESC, ti.ordinal
-              LIMIT 1
-            ) IS NULL
+            -- As in isScheduledFreshRun, only a missing prompt allows the message-id fallback.
+            -- A run's first prompt wins even when it has no scheduledTaskId.
+            AND json_extract(COALESCE(
+              (
+                SELECT ti.payload_json
+                FROM orchestration_v2_projection_turn_items AS ti
+                  INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx
+                WHERE ti.run_id = b.run_id AND ti.thread_id = b.thread_id
+                  AND ti.type = 'user_message'
+                ORDER BY ti.ordinal
+                LIMIT 1
+              ),
+              (
+                SELECT ti.payload_json
+                FROM orchestration_v2_projection_turn_items AS ti
+                  INDEXED BY orchestration_v2_projection_turn_items_message_ordinal_idx
+                WHERE ti.thread_id = b.thread_id
+                  AND ti.type IN ('user_message', 'assistant_message') AND json_valid(ti.payload_json)
+                  AND ti.type = 'user_message'
+                  AND json_extract(ti.payload_json, '$.messageId') = json_extract(b.payload_json, '$.userMessageId')
+                ORDER BY ti.run_id IS NULL, ti.ordinal
+                LIMIT 1
+              )
+            ), '$.scheduledTaskId') IS NULL
         )
         SELECT context.item_id AS "itemId", context.server, context.tool, context.text,
           context.updated_at AS "updatedAt"
@@ -152,7 +164,7 @@ export const layer = Layer.effect(
           ON item.turn_item_id = context.item_id
         LEFT JOIN orchestration_v2_projection_runs AS run
           ON run.run_id = item.run_id
-        WHERE context.thread_id = ${threadId}
+        WHERE context.thread_id = CAST(${threadId} AS TEXT)
           AND (
             run.status IS NULL
             OR run.status <> 'rolled_back'

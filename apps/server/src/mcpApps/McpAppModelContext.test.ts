@@ -95,6 +95,34 @@ layer("McpAppModelContext", (it) => {
       assert.deepEqual(yield* texts(threadId), ["kept"]);
       assert.deepEqual(yield* texts(forkId), ["from the fork", "inherited before the rollback"]);
 
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runs
+          (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+        VALUES ('restart', ${forkId}, 2, 'codex', 'completed', '2026-01-01',
+          '{"freshContext":true,"userMessageId":"scheduled","restartContinuationOfRunId":"original"}')
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
+        VALUES ('original-prompt', ${forkId}, 'original', 1, 'user_message', 'completed', '2026-01-01',
+          '{"messageId":"scheduled","scheduledTaskId":"task"}')
+      `;
+      assert.deepEqual(yield* texts(forkId), ["from the fork", "inherited before the rollback"]);
+
+      // An ordinary first prompt makes this a /clear even if a later prompt is scheduled.
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
+        VALUES
+          ('later', ${forkId}, 'restart', 3, 'user_message', 'completed', '2026-01-01',
+            '{"messageId":"later","scheduledTaskId":"task"}'),
+          ('clear', ${forkId}, 'restart', 2, 'user_message', 'completed', '2026-01-01',
+            '{"messageId":"clear"}')
+      `;
+      assert.deepEqual(yield* texts(forkId), []);
+      assert.deepEqual(yield* texts(threadId), ["kept"]);
+
       yield* set(threadId, "item-kept", "");
       assert.deepEqual(yield* texts(threadId), []);
     }),

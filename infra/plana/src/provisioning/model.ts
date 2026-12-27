@@ -1,16 +1,38 @@
+import * as Effect from "effect/Effect";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
-import * as Redacted from "effect/Redacted";
+import { executorOrigin } from "../../../executor/src/origin.ts";
+import {
+  optionalNonEmptyRedacted,
+  optionalNonEmptyString,
+} from "@t3tools/shared/planaOptionalConfig";
+import * as Config from "effect/Config";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-export const decodeExecutorConnections = Schema.decodeUnknownExit(
-  Schema.fromJsonString(Schema.Record(Schema.String, Schema.NonEmptyString)),
-);
+export const executorNextOrigin = executorOrigin("prod");
 
-export const executorNextOrigin = "https://executor-next.planasolutions.ai";
-export const projectId = "44700023-a45c-40a7-9f95-2ca69713cce2";
+/** The connection-scoped MCP URL; workspace grants are bound to this exact string. */
+export const executorMcpResource = (origin: string, connection: string) =>
+  origin + "/mcp?connection=" + connection;
+
+export const oauthServer = (origin: string) => ({
+  issuer: origin + "/api/auth",
+  registration_endpoint: origin + "/api/auth/oauth2/register",
+  token_endpoint: origin + "/api/auth/oauth2/token",
+  revocation_endpoint: origin + "/api/auth/oauth2/revoke",
+});
+
+export const consentRedirect = "http://127.0.0.1:49217/callback";
 export const Stage = Schema.Literals(["dev", "staging", "prod"]);
 export type Stage = typeof Stage.Type;
 export const OrgId = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,128}$/));
+export const ProvisioningAction = Schema.Literals([
+  "start",
+  "status",
+  "resume",
+  "verify",
+  "consent",
+]);
 export const OutcomeProfile = Schema.Literals(["standard", "property"]);
 export type OutcomeProfile = typeof OutcomeProfile.Type;
 export const ReportKey = Schema.String.check(Schema.isUUID(4));
@@ -77,6 +99,7 @@ export const StorageBlock = Schema.Literals([
   "R2 bucket creation",
   "Bucket jurisdiction mismatch",
   "Cloudflare token listing",
+  "Cloudflare token lookup",
   "Incomplete token inventory",
   "Cloudflare token creation",
   "Ambiguous one-time token",
@@ -128,18 +151,26 @@ export const Progress = Schema.Struct({
 });
 export type Progress = typeof Progress.Type;
 
-export interface ProvisioningConfig {
-  readonly accountId: string;
-  readonly cloudflareToken: Redacted.Redacted<string>;
-  readonly infisicalToken: Redacted.Redacted<string>;
-  readonly nextOrigin: string;
-  readonly nextOrg: string;
-  readonly nextDevelopers: string;
-  readonly nextMaintainer: string;
-  readonly nextPassword: Redacted.Redacted<string>;
-  readonly propertyBase: string;
-  readonly propertyCommit: string;
-}
+const commonConfig = {
+  accountId: optionalNonEmptyString("PLANA_PROVISION_CF_ACCOUNT_ID"),
+  nextOrg: optionalNonEmptyString("PLANA_NEXT_ORG"),
+  nextDevelopers: optionalNonEmptyString("PLANA_NEXT_DEVELOPERS"),
+  propertyBase: optionalNonEmptyString("PLANA_PROPERTY_BASE"),
+  propertyCommit: optionalNonEmptyString("PLANA_PROPERTY_COMMIT"),
+};
+
+const standardConfig = Config.all({
+  ...commonConfig,
+  cloudflareToken: optionalNonEmptyRedacted("PLANA_PROVISION_CF_TOKEN"),
+  infisicalToken: optionalNonEmptyRedacted("PLANA_PROVISION_INFISICAL_TOKEN"),
+  nextMaintainer: optionalNonEmptyString("PLANA_NEXT_MAINTAINER"),
+  nextPassword: optionalNonEmptyRedacted("PLANA_NEXT_PASSWORD"),
+  nextOrigin: optionalNonEmptyString("PLANA_NEXT_ORIGIN").pipe(
+    Config.map(Option.orElseSome(() => executorNextOrigin)),
+  ),
+}).pipe(Config.map((fields) => Option.getOrNull(Option.all(fields))));
+
+export type ProvisioningConfig = NonNullable<Config.Success<typeof standardConfig>>;
 
 export const DevAssignment = Schema.Struct({
   orgId: OrgId,
@@ -161,3 +192,36 @@ export type ExistingDevConfig = Pick<
   readonly assignment: typeof DevAssignment.Type;
   readonly nextOrigin: typeof executorNextOrigin;
 };
+
+const decodeAssignment = Schema.decodeOption(Schema.fromJsonString(DevAssignment));
+
+export const provisioningConfigForStage = Effect.fn("Provisioning.config")(function* (
+  stage: string,
+) {
+  if (stage !== "dev") return yield* standardConfig;
+  const raw = yield* Config.option(Config.String("PLANA_DEV_ASSIGNMENT"));
+  if (Option.isNone(raw)) return yield* standardConfig;
+  const assignment = decodeAssignment(raw.value);
+  const fields = Option.all(
+    yield* Config.all({
+      ...commonConfig,
+      internal: optionalNonEmptyString("PLANA_INTERNAL_ORG_ID"),
+      cloudflareToken: optionalNonEmptyRedacted("PLANA_DEV_TOKEN_READER"),
+      infisicalToken: optionalNonEmptyRedacted("PLANA_DEV_FILE_READER"),
+    }),
+  );
+  if (
+    Option.isNone(assignment) ||
+    Option.isNone(fields) ||
+    Option.isNone(yield* optionalNonEmptyRedacted("PLANA_PARENT_READER")) ||
+    assignment.value.orgId !== fields.value.internal ||
+    assignment.value.assessment.app !== assignment.value.executor.app ||
+    assignment.value.assessment.deployment !== assignment.value.executor.deployment
+  )
+    return yield* Effect.die("Invalid development assignment, assessment or readers");
+  return {
+    ...fields.value,
+    assignment: assignment.value,
+    nextOrigin: executorNextOrigin,
+  } satisfies ExistingDevConfig;
+});

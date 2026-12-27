@@ -1,5 +1,6 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import { McpAppPageOpened, type McpAppRequestError } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { readMcpAppReference } from "@t3tools/shared/mcpApp";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -263,6 +264,44 @@ describe("McpAppPages", () => {
     }),
   );
 
+  it.effect("resolves saved rows by ID without listing them on the sidebar", () => {
+    const app = projectOnly();
+    const fake = makeFakeExecutor({
+      apps: [
+        {
+          ...app,
+          tools: [
+            ...app.tools,
+            {
+              name: "list_items",
+              uri: CASES_URI,
+              visibility: ["app"],
+              readOnly: true,
+              required: ["rowId"],
+              properties: { rowId: stringField },
+              value: ({ rowId }) => ({
+                items: [{ id: rowId, title: "Saved", tool: "show_case", arguments: { key: "1" } }],
+              }),
+            },
+          ],
+        },
+      ],
+    });
+    return Effect.gen(function* () {
+      const pages = yield* McpAppPages.McpAppPages;
+      const catalog = yield* pages.list({ rowApps: [] });
+      assert.deepStrictEqual(catalog._tag === "ready" && catalog.rowApps, []);
+      yield* pages.list();
+      yield* pages.list({ rowId: "unscoped" });
+      const resolved = yield* pages.list({ rowApps: ["cases"], rowId: "saved" });
+      assert.strictEqual(resolved._tag === "ready" && resolved.apps[0]?.rows[0]?.id, "saved");
+      assert.deepStrictEqual(
+        fake.requests.filter((r) => r.method === "tools/call").map((r) => r.params),
+        [{ name: "cases.list_items", arguments: { rowId: "saved" } }],
+      );
+    }).pipe(withToken, Effect.provide(pagesLayer(fake)));
+  });
+
   it.effect("lists pages, sidebar pages and list_items rows from every tools/list page", () => {
     const fake = makeFakeExecutor({ apps: [inbox, items], pageSize: 2 });
     const inboxUri = pageUri("mcp-apps-inbox", "ui://mcp-apps-inbox/inbox.html");
@@ -346,16 +385,10 @@ describe("McpAppPages", () => {
 
       // McpClient keeps app-only tools, so an app can call its own operations.
       const source = yield* pages.source("mcp-apps-inbox.list_inbox");
-      const tools = yield* source.listTools;
-      assert.deepStrictEqual(
-        tools.map((tool) => [tool.name, tool._meta]),
-        [
-          ["mcp-apps-inbox.list_inbox", { ui: { resourceUri: inboxUri } }],
-          ["mcp-apps-inbox.read_message", { ui: { resourceUri: inboxUri } }],
-          ["mcp-apps-inbox.list_items", { ui: { resourceUri: inboxUri, visibility: ["app"] } }],
-          ["mcp-apps-inbox.mark_read", { ui: { resourceUri: inboxUri, visibility: ["app"] } }],
-        ],
-      );
+      assert.deepStrictEqual((yield* source.findTool("mcp-apps-inbox.mark_read"))?._meta, {
+        ui: { resourceUri: inboxUri, visibility: ["app"] },
+      });
+      assert.isUndefined(yield* source.findTool("items.show_item"));
     }).pipe(withToken, Effect.provide(pagesLayer(fake)));
   });
 
@@ -391,7 +424,7 @@ describe("McpAppPages", () => {
     }).pipe(withToken, Effect.provide(pagesLayer(fake)));
   });
 
-  it.effect("stops sending T3's sign-in once the user signs out", () => {
+  it.effect("sends only the OAuth bearer while signed in and stops after sign-out", () => {
     const fake = makeFakeExecutor({ apps: [items] });
     let token: string | undefined = "signed-in-token";
     const oauth = Layer.mock(McpClientOAuth.McpClientOAuth)({
@@ -403,7 +436,14 @@ describe("McpAppPages", () => {
     return Effect.gen(function* () {
       const pages = yield* McpAppPages.McpAppPages;
       yield* pages.list();
-      assert.isTrue(carriesToken(0));
+      assert.isAbove(fake.requests.length, 0);
+      for (const request of fake.requests) {
+        assert.deepStrictEqual(
+          Object.keys(request.headers).filter((key) => key.toLowerCase() === "authorization"),
+          ["authorization"],
+        );
+        assert.strictEqual(request.authorization, "Bearer signed-in-token");
+      }
       const signedOut = fake.requests.length;
       token = undefined;
       yield* pages.list();
@@ -549,6 +589,20 @@ describe("McpAppPages", () => {
       assert.deepEqual(warm.toolCall.result.structuredContent, {
         items: [{ id: "2", text: "milk" }],
       });
+      const beforeSibling = fake.requests.length;
+      const sibling = yield* pages.open({
+        pageTool: "items.show_items",
+        arguments: {},
+        reuseCatalog: true,
+      });
+      assert.deepEqual(
+        fake.requests.slice(beforeSibling).map((r) => r.method),
+        ["tools/call"],
+      );
+      assert.deepEqual(readMcpAppReference(sibling.document), {
+        ...first.document,
+        tool: "items.show_items",
+      });
       yield* TestClock.adjust("61 seconds");
       assert.isTrue((yield* pages.knownReads("executor")).has("items.show_item"));
 
@@ -652,98 +706,73 @@ describe("McpAppPages", () => {
     }),
   );
 
-  it.effect("strips case-variant Authorization headers before setting OAuth Bearer token", () => {
-    const fake = makeFakeExecutor({ apps: [items] });
-    const oauth = Layer.mock(McpClientOAuth.McpClientOAuth)({
-      holdsToken: () => Effect.succeed(true),
-      accessToken: () => Effect.succeed("oauth-token"),
-    });
-    return Effect.gen(function* () {
-      const pages = yield* McpAppPages.McpAppPages;
-      yield* pages.list();
-      assert.isAbove(fake.requests.length, 0);
-      for (const request of fake.requests) {
-        const authKeys = Object.keys(request.headers).filter(
-          (key) => key.toLowerCase() === "authorization",
-        );
-        assert.deepStrictEqual(authKeys, ["authorization"]);
-        assert.strictEqual(request.authorization, "Bearer oauth-token");
-      }
-    }).pipe(withToken, Effect.provide(pagesLayer(fake).pipe(Layer.provide(oauth))));
-  });
-
-  it.effect("revokes cached documents when resolved credentials change", () => {
+  it.effect("revokes cached documents when resolved credentials or server address change", () => {
+    const atServer = (HOST: string, TOKEN: string) =>
+      Effect.provideService(HostProcess.Environment, { HOST, TOKEN });
     const fake = makeFakeExecutor({ apps: [items] });
     return Effect.gen(function* () {
       const pages = yield* McpAppPages.McpAppPages;
       const settings = yield* ServerSettings.ServerSettingsService;
-      const opened = yield* pages.open({ pageTool: "items.show_items", arguments: {} });
-      const ref = readMcpAppReference(opened.document)!;
-      assert.isTrue(yield* pages.documentAllowed(ref.attachmentId));
-
       yield* settings.updateSettings({
         mcpServers: {
           executor: {
             enabled: false,
             transport: {
               type: "http",
-              url: "https://executor.test/mcp",
-              headers: [
-                {
-                  name: "Authorization",
-                  value: "Bearer rotated-api-key",
-                  sensitive: false,
-                },
-              ],
+              url: "https://${HOST}/mcp",
+              headers: [{ name: "Authorization", value: "Bearer ${TOKEN}", sensitive: false }],
             },
           },
         },
       });
-      assert.isFalse(yield* pages.documentAllowed(ref.attachmentId));
-    }).pipe(withToken, Effect.provide(pagesLayer(fake)));
+      const opened = yield* pages.open({ pageTool: "items.show_items", arguments: {} });
+      const allowed = pages.documentAllowed(readMcpAppReference(opened.document)!.attachmentId);
+      assert.isTrue(yield* allowed);
+      assert.isFalse(yield* allowed.pipe(atServer("executor.test", "rotated")));
+      assert.isFalse(yield* allowed.pipe(atServer("other.test", "original")));
+    }).pipe(atServer("executor.test", "original"), Effect.provide(pagesLayer(fake)));
   });
 
-  it.effect("reaches an app's unlisted data tools through Executor's call gateway", () => {
+  it.effect("uses only listed tools and read hints even when Executor advertises call", () => {
+    const cases = projectOnly();
     const fake = makeFakeExecutor({
-      apps: [inbox, items],
-      gateway: {
-        'tools["items"].cases.list': (input) => ({ ok: true, value: { items: [input] } }),
-        'tools["items"].cases.get': () => ({ ok: false, error: { message: "No such case." } }),
-        'tools["mcp-apps-inbox"].cases.list': () => ({ ok: true, value: { items: ["leak"] } }),
-      },
+      apps: [
+        {
+          ...cases,
+          slug: "property-base",
+          tools: [
+            ...cases.tools,
+            { name: "show_property", readOnly: true, uri: CASES_URI, value: () => ({}) },
+            {
+              name: "cases.list",
+              readOnly: true,
+              visibility: ["app"],
+              uri: CASES_URI,
+              value: (args) => ({ items: [args] }),
+            },
+          ],
+        },
+        {
+          slug: "",
+          tools: [{ name: "call", readOnly: false, uri: CASES_URI, value: () => ({}) }],
+          pages: {},
+        },
+      ],
     });
     return Effect.gen(function* () {
       const pages = yield* McpAppPages.McpAppPages;
-      const source = yield* pages.source("items.show_items");
-
-      assert.deepStrictEqual(plain(yield* source.callTool("items.cases.list", { state: "open" })), {
-        content: [{ type: "text", text: '{"items":[{"state":"open"}]}' }],
-        structuredContent: { items: [{ state: "open" }] },
-        isError: false,
-      });
-      assert.deepStrictEqual(
-        fake.requests.filter((request) => request.method === "tools/call").at(-1)?.params,
-        {
-          name: "call",
-          arguments: { calls: { path: 'tools["items"].cases.list', input: { state: "open" } } },
-        },
-      );
-      assert.deepStrictEqual(plain(yield* source.callTool("items.cases.get", { key: "x" })), {
-        content: [{ type: "text", text: "No such case." }],
-        isError: true,
-      });
-
-      // Another app's tools, the gateway itself, and paths that could escape the app stay refused.
-      for (const name of ["mcp-apps-inbox.cases.list", "call", 'items.x"].evil', "items."]) {
+      const source = yield* pages.source("property-base.show_case");
+      const reads = yield* pages.knownReads("executor");
+      assert.isTrue(reads.has("property-base.cases.list"));
+      assert.isFalse(reads.has("property-base.cases.get"));
+      for (const name of ["property-base.cases.get", "call"]) {
         assert.strictEqual(yield* reason(source.callTool(name, {})), "tool-not-callable");
       }
-      const settings = yield* ServerSettings.ServerSettingsService;
-      yield* settings.updateSettings({ mcpAppPages: { hidden: ["items"] } });
-      assert.strictEqual(yield* reason(pages.source("items.show_items")), "app-hidden");
-      const inboxSource = yield* pages.source("mcp-apps-inbox.list_inbox");
-      assert.strictEqual(
-        yield* reason(inboxSource.callTool("items.cases.list", {})),
-        "tool-not-callable",
+      const result = yield* source.callTool("property-base.cases.list", { state: "open" });
+      assert.deepStrictEqual(plain(result.structuredContent), { items: [{ state: "open" }] });
+      assert.deepStrictEqual(
+        fake.requests.filter((r) => r.method === "tools/call").map((r) => r.params.name),
+        ["property-base.cases.list"],
       );
     }).pipe(withToken, Effect.provide(pagesLayer(fake)));
   });
@@ -838,11 +867,8 @@ describe("McpAppPages", () => {
     return Effect.gen(function* () {
       const pages = yield* McpAppPages.McpAppPages;
       const source = yield* pages.source("show_dashboard");
-      const tools = yield* source.listTools;
-      assert.deepStrictEqual(
-        tools.map((tool) => tool.name),
-        ["show_dashboard", "save_item"],
-      );
+      assert.isDefined(yield* source.findTool("show_dashboard"));
+      assert.isDefined(yield* source.findTool("save_item"));
       const called = yield* source.callTool("save_item", { id: "42" });
       assert.deepStrictEqual(plain(called.structuredContent), { saved: "42" });
       const resource = yield* source.readResource("ui://dashboard/index.html");

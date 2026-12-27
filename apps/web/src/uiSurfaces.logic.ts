@@ -7,25 +7,38 @@ import {
   type UiSurface,
 } from "@t3tools/contracts";
 
-import { hiddenSettingRowIds } from "./plana/companyPolicy.logic";
+import type { SettingsSearchItem } from "./components/settings/settingsSearch";
 
 export interface UiSurfaces {
   readonly visible: (surface: UiSurface) => boolean;
   readonly settingsSectionVisible: (pathname: string) => boolean;
-  /** Whether a Settings row, by its search id, survives the policy's hidden settings. */
-  readonly settingRowVisible: (rowId: string | undefined) => boolean;
+  readonly settingRowVisible: (row: SettingsSearchItem | undefined) => boolean;
 }
 
-export function resolveUiSurfaces(ui: ManagedPolicyUi | undefined): UiSurfaces {
-  const hiddenRows = hiddenSettingRowIds(ui?.hiddenSettings ?? []);
+function settingsSectionAvailable(
+  ui: ManagedPolicyUi | undefined,
+  pathname: string,
+  hosted: boolean,
+) {
+  return pathname !== "/settings/connections" || !hosted || isUiSurfaceVisible(ui, "connect");
+}
+
+export function resolveUiSurfaces(ui: ManagedPolicyUi | undefined, hosted = false): UiSurfaces {
   return {
     visible: (surface) => isUiSurfaceVisible(ui, surface),
-    settingsSectionVisible: (pathname) => isSettingsSectionVisible(ui, pathname),
-    settingRowVisible: (rowId) => rowId === undefined || !hiddenRows.has(rowId),
+    settingsSectionVisible: (pathname) =>
+      settingsSectionAvailable(ui, pathname, hosted) && isSettingsSectionVisible(ui, pathname),
+    settingRowVisible: (row) => {
+      if (row?.surface && !isUiSurfaceVisible(ui, row.surface)) return false;
+      const key = row?.clientSetting ?? row?.serverSetting;
+      return key === undefined || !ui?.hiddenSettings?.includes(key);
+    },
   };
 }
 
-const KEYBINDING_SURFACE_PREFIXES: ReadonlyArray<readonly [prefix: string, surface: UiSurface]> = [
+export const KEYBINDING_SURFACE_PREFIXES: ReadonlyArray<
+  readonly [prefix: string, surface: UiSurface]
+> = [
   ["terminal.", "dev"],
   ["rightPanel.", "dev"],
   ["threadPanel.", "workspaceDetails"],

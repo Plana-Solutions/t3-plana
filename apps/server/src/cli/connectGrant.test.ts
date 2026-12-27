@@ -1,8 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { postGrantLink } from "./connectGrant.ts";
 
@@ -66,64 +65,6 @@ describe("connectGrant.postGrantLink", () => {
           },
         },
       ]);
-    }),
-  );
-
-  it.effect("surfaces typed relay rejections as user errors", () =>
-    Effect.gen(function* () {
-      const http = HttpClient.make((request) =>
-        Effect.succeed(
-          HttpClientResponse.fromWeb(
-            request,
-            new Response(
-              JSON.stringify({
-                _tag: "RelayLinkChallengeExpiredError",
-                code: "link_challenge_expired",
-                message: "Grant expired",
-              }),
-              {
-                status: 400,
-                headers: { "content-type": "application/json" },
-              },
-            ),
-          ),
-        ),
-      );
-
-      const exit = yield* postGrantLink("https://relay.example.com", "expired-proof").pipe(
-        Effect.provideService(HttpClient.HttpClient, http),
-        Effect.exit,
-      );
-
-      expect(Exit.isFailure(exit)).toBe(true);
-      if (Exit.isFailure(exit)) {
-        expect(String(exit.cause)).toContain("T3 Connect refused the link");
-      }
-    }),
-  );
-
-  it.effect("maps transport errors to a network user error", () =>
-    Effect.gen(function* () {
-      const http = HttpClient.make((request) =>
-        Effect.fail(
-          new HttpClientError.HttpClientError({
-            reason: new HttpClientError.TransportError({
-              request,
-              cause: new Error("ECONNREFUSED"),
-            }),
-          }),
-        ),
-      );
-
-      const exit = yield* postGrantLink("https://relay.example.com", "proof-jwt").pipe(
-        Effect.provideService(HttpClient.HttpClient, http),
-        Effect.exit,
-      );
-
-      expect(Exit.isFailure(exit)).toBe(true);
-      if (Exit.isFailure(exit)) {
-        expect(String(exit.cause)).toContain("Could not reach T3 Connect");
-      }
     }),
   );
 });

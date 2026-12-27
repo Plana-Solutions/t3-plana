@@ -1,6 +1,6 @@
+import { EXECUTOR_MCP_SERVER, localExecutorServiceEnv } from "@t3tools/shared/planaExecutor";
 import {
   isManagedSettingPath,
-  McpServerName,
   type ManagedPolicySummary,
   type OrchestrationV2ThreadShell,
   type ResolvedMcpServer,
@@ -42,16 +42,7 @@ const restart = Effect.fn("WorktreeExecutor.restart")(
         stdout: "ignore",
         stderr: "ignore",
         extendEnv: true,
-        env: {
-          EXECUTOR_DATA_DIR: dataDir,
-          EXECUTOR_KEY_STORAGE: "file",
-          EXECUTOR_APPS_PLATFORM: "true",
-          EXECUTOR_ACCESS_TOKEN: undefined,
-          EXECUTOR_API_KEY: undefined,
-          EXECUTOR_ENCRYPTION_KEY: undefined,
-          EXECUTOR_PORT: undefined,
-          EXECUTOR_BROWSER_ORIGIN: undefined,
-        },
+        env: localExecutorServiceEnv(dataDir),
       }),
     );
     return Number(yield* child.exitCode) === 0;
@@ -108,13 +99,13 @@ export const worktreeExecutor = Effect.fn("WorktreeExecutor.resolve")(function* 
       }
     } else {
       return {
-        name: McpServerName.make("executor"),
+        name: EXECUTOR_MCP_SERVER,
         transport: { type: "http", url: url + "/mcp", headers: [] },
       } satisfies ResolvedMcpServer;
     }
   }
   return {
-    name: McpServerName.make("executor"),
+    name: EXECUTOR_MCP_SERVER,
     transport: {
       type: "http",
       url: local.url + "/mcp",
@@ -127,7 +118,7 @@ export const gatewayThread = (name: string, policy: ManagedPolicySummary | undef
   Effect.fn("WorktreeExecutor.gatewayThread")(function* (
     thread: OrchestrationV2ThreadShell | null,
   ) {
-    if (name !== "executor" || !thread?.worktreePath) return thread;
+    if (name !== EXECUTOR_MCP_SERVER || !thread?.worktreePath) return thread;
     const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
     if (Option.isNone(fs)) return null;
     const localExecutor = yield* worktreeExecutor(fs.value, thread.worktreePath, policy, "gateway");

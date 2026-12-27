@@ -21,13 +21,13 @@ const config = {
 
 const TokenClaims = Schema.Struct({
   ...Jwt.RegisteredClaims.fields,
+  act: Schema.optionalKey(Schema.Struct({ sub: Schema.String })),
   email: Schema.String,
   org_id: Schema.NullOr(Schema.String),
   org_role: Schema.NullOr(Schema.String),
 });
 
 const NOW_SECONDS = 1_800_000_000;
-const nowSeconds = () => NOW_SECONDS;
 
 const makeKeys = Effect.gen(function* () {
   const trusted = yield* Jwk.generateKeyPair({ algorithm: "EdDSA", kid: "trusted" });
@@ -49,8 +49,8 @@ const mint = Effect.fnUntraced(function* (
       email: "a@example.com",
       org_id: "org_1",
       org_role: "admin",
-      iat: nowSeconds(),
-      exp: nowSeconds() + 900,
+      iat: NOW_SECONDS,
+      exp: NOW_SECONDS + 900,
       ...overrides,
     },
     privateKey,
@@ -69,18 +69,15 @@ const verify = (publicKey: Jwk.KeyPair["publicKey"], token: string) =>
     Effect.provide(layerCrypto),
   );
 
-const rejected = (label: string, publicKey: Jwk.KeyPair["publicKey"], token: string) =>
-  verify(publicKey, token).pipe(
-    Effect.flip,
-    Effect.map((error) => `${label}:${error._tag}`),
-    Effect.orElseSucceed(() => `${label}:ACCEPTED`),
-  );
-
 describe("PlanaTokens", () => {
   it.effect("accepts a valid EdDSA token and returns the org claims", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_SECONDS * 1_000);
       const { trusted } = yield* makeKeys;
+      const acting = yield* mint(trusted, { act: { sub: "operator" }, exp: NOW_SECONDS + 60 });
+      expect((yield* verify(trusted.publicKey, acting)).impersonationExpiresAt).toBe(
+        NOW_SECONDS + 60,
+      );
       expect(yield* verify(trusted.publicKey, yield* mint(trusted))).toEqual({
         userId: "user_ba_1",
         orgId: "org_1",
@@ -97,32 +94,21 @@ describe("PlanaTokens", () => {
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_SECONDS * 1_000);
       const { trusted, rogue } = yield* makeKeys;
-      const outcomes = [
-        yield* rejected(
-          "issuer",
-          trusted.publicKey,
-          yield* mint(trusted, { iss: "https://evil.test" }),
+      const cases = [
+        ["issuer", yield* mint(trusted, { iss: "https://evil.test" })],
+        ["audience", yield* mint(trusted, { aud: "someone-else" })],
+        ["expired", yield* mint(trusted, { iat: NOW_SECONDS - 2_000, exp: NOW_SECONDS - 1_000 })],
+        ["signature", yield* mint(rogue)],
+        ["garbage", "not-a-jwt"],
+      ] as const;
+      const outcomes = yield* Effect.forEach(cases, ([label, token]) =>
+        verify(trusted.publicKey, token).pipe(
+          Effect.flip,
+          Effect.map((error) => `${label}:${error._tag}`),
+          Effect.orElseSucceed(() => `${label}:ACCEPTED`),
         ),
-        yield* rejected(
-          "audience",
-          trusted.publicKey,
-          yield* mint(trusted, { aud: "someone-else" }),
-        ),
-        yield* rejected(
-          "expired",
-          trusted.publicKey,
-          yield* mint(trusted, { iat: nowSeconds() - 2_000, exp: nowSeconds() - 1_000 }),
-        ),
-        yield* rejected("signature", trusted.publicKey, yield* mint(rogue)),
-        yield* rejected("garbage", trusted.publicKey, "not-a-jwt"),
-      ];
-      expect(outcomes).toEqual([
-        "issuer:PlanaTokenRejected",
-        "audience:PlanaTokenRejected",
-        "expired:PlanaTokenRejected",
-        "signature:PlanaTokenRejected",
-        "garbage:PlanaTokenRejected",
-      ]);
+      );
+      expect(outcomes).toEqual(cases.map(([label]) => `${label}:PlanaTokenRejected`));
     }).pipe(Effect.provide(layerCrypto)),
   );
 });

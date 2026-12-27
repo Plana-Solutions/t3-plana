@@ -11,7 +11,7 @@ Use a trusted maintainer machine and read [PLANA.md](../../../PLANA.md) and [the
 
 Confirm the stage, exact name, slug, known Better Auth ID and authorized action. Default to read-only status. Use private Plana Operations on the internal host. Check its configured stage before any change. Never assume a dev request authorizes production work.
 
-The CLI fallback runs from `infra/plana` with securely injected `PLANA_POLICY_URL` and `PLANA_AUTH_SETUP_TOKEN`. Set `stage` and `customer` (for example `dev` and `acme=Acme AB`). Keep tracing off.
+The CLI fallback runs from `infra/plana` with securely injected `PLANA_AUTH_SETUP_TOKEN` (`PLANA_POLICY_URL` is an optional override of the stage's default Policy origin). Set `stage` and `customer` (for example `dev` and `acme=Acme AB`). Keep tracing off.
 
 ```sh
 plana_customer_setup() {
@@ -26,7 +26,7 @@ This dry run writes nothing. A missing ID means the organization is new. A 404 c
 
 1. Start only with authorization. Use Operations or `plana_customer_setup --action start --apply`. Save the returned ID as `org` and pin it on all later calls. If the ID is known, include `--org "$org"` even on start. Repeating start must reuse the organization without inviting anyone. Never edit shared maps or deploy Policy to add a customer.
 2. The Policy Worker's Cloudflare Effect Workflow runs `storage` and `executor` automatically, then prepares bot consent. The app generates its file identity automatically. Follow [Executor setup and recovery](references/executor.md).
-3. The workflow sets `blocked: "consent"` with a `consentUrl`. Open that URL in a private browser signed in as the dedicated bot, verify the company and connection, approve, then submit the loopback redirect with `plana_customer_setup --action consent --org "$org" --apply` (or Operations). Keep the callback URL out of chat and logs.
+3. The workflow sets `blocked: "consent"` with a `consentUrl`. Open that URL in a private browser signed in as the dedicated bot, verify the company and connection, approve, then submit the loopback redirect (copy the full URL even if the browser reports no listener) with `plana_customer_setup --action consent --org "$org" --apply` (or Operations). Keep the callback URL out of chat and logs.
 4. Check `plana_customer_setup --action status --org "$org"`. Inspect the generation, step and blocker. A file assignment and an Executor ID alone do not prove readiness. Resolve any blocker and use `--action resume --org "$org" --apply`. A ready company can be checked again with `--action verify --org "$org" --apply`.
 5. Run [the isolation checks](references/verify.md) with disposable dev companies. Report what ran independently of configuration. Defer first-login and employee checks until authorized. Preserve all working credentials, copies and storage.
 
@@ -40,4 +40,4 @@ Check the owner email against the approved target. Require a ready run, enabled 
 plana_customer_setup --org "$org" --action invite --admin "${owner:?}"
 ```
 
-Only add `--apply` for an explicitly authorized first invitation to an absent owner. A pending owner may already have received mail. Check delivery before an explicitly requested resend using `--action resend`. An active owner needs no link. Never use onboarding to promote an employee or change an owner. Admins manage employees in Settings → Organization.
+Only add `--apply` for an explicitly authorized first invitation to an absent owner. A pending owner may already have received mail, even if delivery timed out. Check delivery before an explicitly requested resend using `--action resend`. An active owner needs no link. Never use onboarding to promote an employee or change an owner. Admins manage employees in Settings → Organization.

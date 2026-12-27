@@ -19,7 +19,9 @@ import {
 
 export { shouldBundleCliDependency };
 
-const repoEnv = loadRepoEnv();
+// Sandbox releases get their relay and organization configuration at runtime.
+const repoEnv: ReturnType<typeof loadRepoEnv> =
+  process.env.T3CODE_SANDBOX_BUILD === "1" ? {} : loadRepoEnv();
 const serverManifestPath = NodePath.join(import.meta.dirname, "package.json");
 // The desktop packager passes APP_VERSION; it can equal the manifest at a commit tagged otherwise.
 const buildVersion =

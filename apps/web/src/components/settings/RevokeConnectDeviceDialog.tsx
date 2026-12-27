@@ -82,8 +82,8 @@ function RevokeConnectDeviceDialogPopup({
         <AlertDialogTitle>{request.title}</AlertDialogTitle>
         <AlertDialogDescription>
           <T>
-            Approval for new devices is off, so a revoked device signed in to your T3 Connect
-            account can connect again on its own.
+            Approval for new devices is off, so a revoked device signed in to your account can
+            reconnect automatically.
           </T>
         </AlertDialogDescription>
         <label className="mt-2 flex cursor-pointer items-start gap-3">

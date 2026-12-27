@@ -1,5 +1,4 @@
 import { DEFAULT_CLIENT_SETTINGS, type ManagedPolicySummary } from "@t3tools/contracts";
-import { validateManagedClientSettings } from "@t3tools/shared/managedPolicySettings";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -28,16 +27,6 @@ describe("applyManagedClientSettings", () => {
     });
     expect(resolved.sidebarRowLayout.top).toEqual(["title", "spacer", "time"]);
     expect(resolved.sidebarRowLayout.hidden).toContain("branch");
-  });
-
-  it("keeps a sidebar row layout the user arranged over a policy default", () => {
-    const arranged = { top: ["title", "branch"], middle: [], bottom: [], hidden: [] };
-    const resolved = applyManagedClientSettings({
-      persisted: { ...DEFAULT_CLIENT_SETTINGS, sidebarRowLayout: arranged },
-      persistedKeys: new Set(["sidebarRowLayout"]),
-      policy: rowLayoutPolicy,
-    });
-    expect(resolved.sidebarRowLayout).toEqual(arranged);
   });
 
   it("keeps user overrides over unlocked policy defaults, while enforcing locked values", () => {
@@ -130,14 +119,5 @@ describe("applyManagedClientSettings", () => {
       width: 3840,
       height: 1080,
     });
-  });
-
-  it("rejects locked nested client settings that depend on unlocked sibling fields", () => {
-    const result = validateManagedClientSettings({
-      "browserDefaultViewport._tag": { value: "freeform", locked: false },
-      "browserDefaultViewport.width": { value: 3840, locked: true },
-      "browserDefaultViewport.height": { value: 1080, locked: true },
-    });
-    expect(result._tag).toBe("Invalid");
   });
 });

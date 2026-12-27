@@ -27,6 +27,7 @@ const DPOP_DATABASE_VERSION = 1;
 const DPOP_KEY_STORE_NAME = "keys";
 const DPOP_KEY_ID = "relay-dpop-proof-key";
 const decodeDpopPublicJwk = Schema.decodeUnknownEffect(DpopPublicJwk);
+let cachedBrowserDpopKey: BrowserDpopKey | null = null;
 
 export const layer = Layer.mergeAll(Digest.layerWebCrypto, Signature.layerWebCrypto).pipe(
   Layer.provideMerge(SecureRandom.layerWebCrypto),
@@ -144,9 +145,10 @@ const generateBrowserDpopKey = Effect.gen(function* () {
 /** The stored key, or a new one persisted on first use, as a DPoP proof key. */
 export const loadOrCreateProofKey = Effect.fn("dpop.loadOrCreateProofKey")(function* () {
   const signature = yield* Signature.Signature;
-  const stored = yield* readStoredBrowserDpopKey();
+  const stored = cachedBrowserDpopKey ?? (yield* readStoredBrowserDpopKey());
   const browserKey = stored ?? (yield* generateBrowserDpopKey);
   if (stored === null) yield* writeStoredBrowserDpopKey(browserKey);
+  cachedBrowserDpopKey = browserKey;
   const privateKey = yield* Signature.privateKeyFromCryptoKey(
     Signature.ecdsaP256,
     browserKey.privateKey,

@@ -297,6 +297,7 @@ export const ServerProvider = Schema.Struct({
     }),
   ),
   configurableProviders: Schema.optional(Schema.Boolean),
+  lockedModel: Schema.optionalKey(TrimmedNonEmptyString),
   runtimePaths: Schema.optionalKey(
     Schema.Struct({
       homePath: TrimmedNonEmptyString,
@@ -1308,19 +1309,12 @@ export const ServerConfigStreamHostPressureUpdatedEvent = Schema.Struct({
 export type ServerConfigStreamHostPressureUpdatedEvent =
   typeof ServerConfigStreamHostPressureUpdatedEvent.Type;
 
-export const ServerConfigManagedPolicyUpdatedPayload = Schema.Struct({
-  managedPolicy: Schema.optionalKey(ManagedPolicySummary),
-});
-export type ServerConfigManagedPolicyUpdatedPayload =
-  typeof ServerConfigManagedPolicyUpdatedPayload.Type;
-
-export const ServerConfigStreamManagedPolicyUpdatedEvent = Schema.Struct({
+const ServerConfigStreamManagedPolicyUpdatedEvent = Schema.Struct({
   version: Schema.Literal(1),
   type: Schema.Literal("managedPolicyUpdated"),
-  payload: ServerConfigManagedPolicyUpdatedPayload,
+  payload: ServerConfig.mapFields(({ managedPolicy }) => ({ managedPolicy })),
 });
-export type ServerConfigStreamManagedPolicyUpdatedEvent =
-  typeof ServerConfigStreamManagedPolicyUpdatedEvent.Type;
+
 export const ServerConfigDiscoveryUpdatedPayload = Schema.Struct({
   availableEditors: Schema.optionalKey(ForwardCompatibleArray(EditorId)),
   shellRevealInFileManager: Schema.optionalKey(Schema.Boolean),

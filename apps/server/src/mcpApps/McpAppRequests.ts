@@ -13,14 +13,17 @@ import {
   type ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
-import { mcpAppToolCallableByApp, type McpAppReference } from "@t3tools/shared/mcpApp";
+import {
+  mcpAppContextText,
+  mcpAppToolCallableByApp,
+  type McpAppReference,
+} from "@t3tools/shared/mcpApp";
 import { mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
-import * as Schema from "effect/Schema";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -50,9 +53,6 @@ export class McpAppRequests extends Context.Service<
     ) => Effect.Effect<void, McpAppRequestError>;
   }
 >()("t3/mcpApps/McpAppRequests") {}
-
-const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-const utf8 = new TextEncoder();
 
 const readOnlyHint = (tool: ProviderAdapter.ProviderAdapterV2McpTool) =>
   Predicate.isObject(tool.annotations) && tool.annotations.readOnlyHint === true;
@@ -126,7 +126,11 @@ const make = Effect.gen(function* () {
     const server = app.server;
     const failed = adapterFailure(input.threadId);
     return {
-      listTools: mcpApps.listTools({ providerThread, server }).pipe(Effect.mapError(failed)),
+      findTool: (name) =>
+        mcpApps.listTools({ providerThread, server }).pipe(
+          Effect.map((tools) => tools.find((tool) => tool.name === name)),
+          Effect.mapError(failed),
+        ),
       callTool: (tool, args) =>
         mcpApps
           .callTool({ providerThread, server, tool, arguments: args })
@@ -142,34 +146,31 @@ const make = Effect.gen(function* () {
   ): Effect.Effect<McpAppPages.McpAppSource, McpAppRequestError> =>
     isMcpAppPageTarget(target) ? pages.source(target.pageTool) : resolveThread(target);
 
-  const findTool = (source: McpAppPages.McpAppSource, name: string) =>
-    source.listTools.pipe(Effect.map((tools) => tools.find((tool) => tool.name === name)));
+  const describeTool = Effect.fnUntraced(function* (
+    source: McpAppPages.McpAppSource,
+    name: string,
+  ) {
+    const tool = yield* source.findTool(name);
+    if (!tool) return { callable: false, readOnly: false };
+    const title = toolTitle(tool);
+    return {
+      callable: mcpAppToolCallableByApp(tool._meta),
+      readOnly: readOnlyHint(tool),
+      ...(title === undefined ? {} : { title }),
+      tool,
+    } satisfies McpAppToolInfo;
+  });
 
   const toolInfo = Effect.fn("McpAppRequests.toolInfo")(function* (input: McpAppToolInfoInput) {
-    const source = yield* resolve(input);
-    const tool = yield* findTool(source, input.name);
-    if (tool === undefined && source.gatewayCallable?.(input.name) === true) {
-      return { callable: true, readOnly: false } satisfies McpAppToolInfo;
-    }
-    const title = tool === undefined ? undefined : toolTitle(tool);
-    return {
-      callable: tool !== undefined && mcpAppToolCallableByApp(tool._meta),
-      readOnly: tool !== undefined && readOnlyHint(tool),
-      ...(title === undefined ? {} : { title }),
-      ...(tool === undefined ? {} : { tool }),
-    } satisfies McpAppToolInfo;
+    return yield* describeTool(yield* resolve(input), input.name);
   });
 
   const callTool = Effect.fn("McpAppRequests.callTool")(function* (input: McpAppCallToolInput) {
     const source = yield* resolve(input);
     const guarded = "readOnlyName" in input;
     const name = guarded ? input.readOnlyName : input.name;
-    const tool = yield* findTool(source, name);
-    const allowed =
-      tool !== undefined
-        ? mcpAppToolCallableByApp(tool._meta) && (!guarded || readOnlyHint(tool))
-        : !guarded && source.gatewayCallable?.(name) === true;
-    if (!allowed) {
+    const info = yield* describeTool(source, name);
+    if (!info.callable || (guarded && !info.readOnly)) {
       return yield* fail(
         isMcpAppPageTarget(input) ? undefined : input.threadId,
         "tool-not-callable",
@@ -210,18 +211,9 @@ const make = Effect.gen(function* () {
     if (!(yield* descendsFrom(input.conversationThreadId, input.threadId))) {
       return yield* fail(input.threadId, "not-an-app");
     }
-    const texts: Array<string> = [];
-    for (const block of input.content ?? []) {
-      if (!Predicate.isObject(block) || block.type !== "text" || typeof block.text !== "string") {
-        return yield* fail(input.threadId, "unsupported-content");
-      }
-      texts.push(block.text);
-    }
-    if (input.structuredContent !== undefined) {
-      texts.push(encodeJson(input.structuredContent));
-    }
-    const text = texts.join("\n");
-    if (utf8.encode(text).byteLength > McpAppModelContext.MCP_APP_MODEL_CONTEXT_MAX_BYTES) {
+    const context = mcpAppContextText(input);
+    if (context.error === "unsupported-content") return yield* fail(input.threadId, context.error);
+    if (context.error === "too-large") {
       return yield* fail(
         input.threadId,
         "request-failed",
@@ -234,7 +226,7 @@ const make = Effect.gen(function* () {
         itemId: input.itemId,
         server: app.server,
         tool: app.tool,
-        text,
+        text: context.text,
       })
       .pipe(Effect.mapError((cause) => fail(input.threadId, "request-failed", cause)));
   });

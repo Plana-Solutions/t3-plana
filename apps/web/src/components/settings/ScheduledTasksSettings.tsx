@@ -151,6 +151,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { useSearchableSetting } from "./settingsSearch";
 import {
   SettingsPageContainer,
+  useSettingsLinkVisible,
   SettingsRow,
   SettingsSection,
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
@@ -1264,6 +1265,7 @@ function WebhookEndpointField({
 }
 
 function WebhookDeliveryMode({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const canChange = useSettingsLinkVisible("/settings/access", "hold-webhooks-while-offline");
   const gt = useGT();
   const cloudLink = usePrimaryCloudLinkState();
   if (cloudLink.target?.environmentId !== environmentId || cloudLink.data === null) return null;
@@ -1272,9 +1274,11 @@ function WebhookDeliveryMode({ environmentId }: { readonly environmentId: Enviro
       {cloudLink.data.holdWebhooksWhileOffline
         ? gt`Held for up to 24 hours while this environment is offline. `
         : gt`Forwarded live. Requests fail while this environment is offline. `}
-      <Link to="/settings/access" className="underline underline-offset-2">
-        <T>Change in Sharing & access</T>
-      </Link>
+      {canChange ? (
+        <Link to="/settings/access" className="underline underline-offset-2">
+          <T>Change in Sharing & access</T>
+        </Link>
+      ) : null}
     </p>
   );
 }
@@ -1673,7 +1677,7 @@ function ScheduledTaskEditorForm({
     if (schedule.type === "once" && !offersOnce) {
       reportFailure(
         gt`Once is not available here`,
-        gt`This environment runs an older T3 Code. Update it to schedule a one-time task, or pick another schedule.`,
+        gt`This environment runs an older server version. Update it to schedule a one-time task, or pick another schedule.`,
       );
       return;
     }

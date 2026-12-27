@@ -1,9 +1,7 @@
-import { useAtomValue } from "@effect/atom-react";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   type EnvironmentId,
-  type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
 import { filePreviewKind, isWorkspacePreviewEntryPath } from "@t3tools/shared/filePreview";
@@ -17,45 +15,50 @@ import { FileSurfaceFailure } from "../components/files/fileSurfaceChrome";
 import { toastManager } from "../components/ui/toast";
 import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
 import { useStableCallback } from "../hooks/useStableCallback";
-import { appAtomRegistry } from "../rpc/atomRegistry";
+import { mcpAppEnvironment } from "../state/mcpApps";
+import { useAtomCommand } from "../state/use-atom-command";
 import { assetEnvironment } from "../state/assets";
 import { useEnvironmentScope, usePreparedConnection } from "../state/session";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
-import type { ProjectFileTarget } from "./projectSidebar.logic";
-import { planaCatalog, presignProjectFile } from "./projectSidebarState";
+import { decodeProjectFileAccess, type ProjectFileTarget } from "./projectSidebar.logic";
+
+const createUrlOptions = {
+  refresh: true,
+  reportFailure: false,
+} as const;
 
 export default function ProjectFilePreview(props: {
   readonly environmentId: EnvironmentId;
   readonly file: ProjectFileTarget;
-  readonly draft?: ScopedThreadRef | DraftId;
   readonly onNewChat?: (() => Promise<DraftId | undefined>) | undefined;
   readonly onClose?: () => void;
 }) {
-  const { environmentId, file, draft, onNewChat } = props;
+  const { environmentId, file, onNewChat } = props;
   const { appId, desk, caseKey, key, name } = file;
   const gt = useGT();
-  const catalog = useAtomValue(planaCatalog);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canRead = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const connection = usePreparedConnection(environmentId);
-  const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
-    refresh: true,
-    reportFailure: false,
-  });
+  const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, createUrlOptions);
   const [context, setContext] = useState<ReturnType<typeof mcpAppResourceContextRecord> | null>(
     null,
   );
   const pageTool = `${appId}.show_case`;
   const [direct, setDirect] = useState(false);
+  const callTool = useAtomCommand(mcpAppEnvironment.callTool, { reportFailure: false });
   const sign = async () => {
-    const access = await presignProjectFile(appAtomRegistry, {
+    const result = await callTool({
       environmentId,
-      pageTool,
-      name: `${appId}.files.presign`,
-      desk,
-      caseKey,
-      key,
+      input: {
+        pageTool,
+        readOnlyName: `${appId}.page.files.presign`,
+        arguments: { desk, caseKey, key },
+      },
     });
+    const access =
+      result._tag === "Success" &&
+      !result.value.isError &&
+      decodeProjectFileAccess(result.value.structuredContent, file);
     if (!access) throw new Error(gt`Could not open file.`);
     return access;
   };
@@ -114,24 +117,17 @@ export default function ProjectFilePreview(props: {
     return access.url;
   });
   const attach =
-    context && (draft || onNewChat)
+    context && onNewChat
       ? async () => {
           try {
-            const target = draft ?? (await onNewChat?.());
+            const target = await onNewChat();
             if (target) useComposerDraftStore.getState().addEnvironmentContexts(target, [context]);
           } catch {
             toastManager.add({ type: "error", title: gt`Unable to add to chat` });
           }
         }
       : undefined;
-  if (
-    !canOperate ||
-    (draft &&
-      (catalog?.environmentId !== environmentId ||
-        catalog.app?.id !== appId ||
-        catalog.pages?.server !== "executor"))
-  )
-    return <FileSurfaceFailure message={gt`Could not open file.`} />;
+  if (!canOperate) return <FileSurfaceFailure message={gt`Could not open file.`} />;
   return (
     <AttachmentFilePreview
       name={name}

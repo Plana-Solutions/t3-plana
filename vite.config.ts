@@ -446,7 +446,6 @@ export default defineConfig({
         excludeFiles: [
           "apps/web/src/components/ui/**",
           "apps/web/src/components/pullRequest/pullRequestIcons.tsx",
-          "**/*.logic.ts",
           "**/*.test.*",
           "apps/web/src/hostedPairing.ts",
           "apps/web/src/plana/**",
@@ -461,7 +460,7 @@ export default defineConfig({
                 {
                   name: "@t3tools/shared/planaConfig",
                   message:
-                    "Read Plana product config through a *.logic.ts module, hostedPairing.ts, or apps/web/src/plana/.",
+                    "Read Plana product config through hostedPairing.ts or apps/web/src/plana/.",
                 },
               ],
               patterns: RESTRICTED_UI_VARIANT_PATTERNS,

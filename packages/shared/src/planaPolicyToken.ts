@@ -12,6 +12,8 @@ import * as Schema from "effect/Schema";
 export const workspacePath = "/v1/executor/mcp";
 
 const TOKEN_DOMAIN = "plana-policy-read-v1:";
+// Older policy Workers grant overlays to every valid v1 token. They must reject scoped reads.
+const HOST_PREFIX = "v2.";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const layerMac = Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto));
@@ -20,26 +22,19 @@ const PolicyReadTokenClaimsSchema = Schema.fromJsonString(
   Schema.Struct({
     orgId: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128)),
     userId: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128)),
+    environmentId: Schema.optionalKey(Schema.NonEmptyString),
   }),
 );
 const decodeClaims = Schema.decodeUnknownOption(PolicyReadTokenClaimsSchema);
 const encodeClaims = Schema.encodeSync(PolicyReadTokenClaimsSchema);
 
-export interface PolicyReadTokenClaims {
-  readonly orgId: string;
-  readonly userId: string;
-}
+export type PolicyReadTokenClaims = typeof PolicyReadTokenClaimsSchema.Type;
 
-/**
- * Mints a read-only HMAC-SHA256 policy token scoped to `{ orgId, userId }`:
- * `<base64url(json)>.<hex-hmac>`. Derived deterministically from the shared signing key so
- * `SandboxWake` can mint per-sandbox policy credentials without storing per-org static tokens.
- */
 export const signPolicyReadToken = Effect.fn("PlanaPolicyToken.sign")(
   function* (key: Redacted.Redacted<string>, claims: PolicyReadTokenClaims) {
-    const payload = Base64Url.encode(
-      encoder.encode(encodeClaims({ orgId: claims.orgId, userId: claims.userId })),
-    );
+    const payload =
+      (claims.environmentId === undefined ? "" : HOST_PREFIX) +
+      Base64Url.encode(encodeClaims(claims));
     const mac = yield* Mac.Mac;
     const macKey = yield* Mac.key(Mac.hmacSha256, encoder.encode(Redacted.value(key)));
     const signature = yield* mac.sign(macKey, encoder.encode(`${TOKEN_DOMAIN}${payload}`));
@@ -49,7 +44,6 @@ export const signPolicyReadToken = Effect.fn("PlanaPolicyToken.sign")(
   Effect.orDie,
 );
 
-/** Verifies an HMAC policy read token, returning `{ orgId, userId }` or `undefined` if invalid. */
 export const verifyPolicyReadToken = Effect.fn("PlanaPolicyToken.verify")(
   function* (key: Redacted.Redacted<string>, token: string) {
     const dot = token.lastIndexOf(".");
@@ -65,10 +59,13 @@ export const verifyPolicyReadToken = Effect.fn("PlanaPolicyToken.verify")(
       encoder.encode(`${TOKEN_DOMAIN}${payload}`),
     );
     if (!valid) return undefined;
-    const decodedBytes = Base64Url.decode(payload);
+    const scoped = payload.startsWith(HOST_PREFIX);
+    const decodedBytes = Base64Url.decode(scoped ? payload.slice(HOST_PREFIX.length) : payload);
     if (Result.isFailure(decodedBytes)) return undefined;
     const claims = decodeClaims(decoder.decode(decodedBytes.success));
-    return Option.isSome(claims) ? claims.value : undefined;
+    if (Option.isNone(claims) || scoped !== (claims.value.environmentId !== undefined))
+      return undefined;
+    return claims.value;
   },
   Effect.provide(layerMac),
   Effect.orDie,

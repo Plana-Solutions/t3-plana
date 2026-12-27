@@ -1,3 +1,4 @@
+import { PLANA_MIN_PASSWORD_LENGTH } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { useState, type ReactNode, type SubmitEvent } from "react";
 
@@ -7,8 +8,6 @@ import { Alert, AlertDescription } from "../ui/alert";
 import { Button, InlineButton } from "../ui/button";
 import { Input } from "../ui/input";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
-
-const MIN_PASSWORD_LENGTH = 8;
 
 function PlanaAuthPage({
   title,
@@ -151,16 +150,25 @@ export function SetPasswordSurface({ token }: { readonly token: string | undefin
 
   const submit = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (password.length < MIN_PASSWORD_LENGTH) {
-      return setError(gt`Use at least ${{ count: MIN_PASSWORD_LENGTH }} characters.`);
-    }
+    const tooShort = gt`Use at least ${{ count: PLANA_MIN_PASSWORD_LENGTH }} characters.`;
+    if (password.length < PLANA_MIN_PASSWORD_LENGTH) return setError(tooShort);
     if (password !== confirmation) return setError(gt`The passwords do not match.`);
     setBusy(true);
     setError(null);
     const { error: resetError } = await authClient.resetPassword({ newPassword: password, token });
     if (resetError) {
       setBusy(false);
-      return setError(gt`This link has expired. Ask for a new one from the sign-in page.`);
+      switch (resetError.code) {
+        case "INVALID_TOKEN":
+        case "USER_NOT_FOUND":
+          return setError(gt`This link has expired. Ask for a new one from the sign-in page.`);
+        case "PASSWORD_TOO_SHORT":
+          return setError(tooShort);
+        case "PASSWORD_TOO_LONG":
+          return setError(gt`This password is too long.`);
+        default:
+          return setError(gt`Could not set the password. Try again.`);
+      }
     }
     window.location.assign(SIGN_IN_PATH);
   };

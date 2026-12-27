@@ -1,8 +1,9 @@
 import { BetterAuth } from "@alchemy.run/better-auth";
-import type { BetterAuthPlugin } from "better-auth";
-import { APIError, createAuthMiddleware, isAPIError } from "better-auth/api";
+import { getCurrentAuthEndpointContext } from "@better-auth/core/context";
+import { APIError } from "better-auth/api";
 import { jwt, organization } from "better-auth/plugins";
-import { defaultRoles, memberAc } from "better-auth/plugins/organization/access";
+import { platformAdmin, platformGuard } from "./platform.ts";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -11,10 +12,10 @@ import type * as Redacted from "effect/Redacted";
 import type { SendAccountEvent } from "./accountWebhook.ts";
 import { planaProvisionPlugin, type SetupConfig } from "./customers.ts";
 import type { SendPlanaEmail } from "./email.ts";
-import { planaInvitePlugin, type InviteDeps } from "./invite.ts";
-import { hasDeveloperRole, primaryRole, withDeveloperRole } from "@t3tools/shared/planaRoles";
+import { userMemberships, planaInvitePlugin, type InviteDeps } from "./invite.ts";
+import { primaryRole } from "@t3tools/shared/planaRoles";
 
-export const PLANA_AUTH_BASE_PATH = "/api/plana-auth";
+import { PLANA_AUTH_BASE_PATH, PLANA_MIN_PASSWORD_LENGTH } from "@t3tools/contracts";
 
 // Use `?reset=` rather than `?token=`, which T3's client consumes and strips as a pairing token.
 export const setPasswordLink = (baseURL: string, token: string) =>
@@ -30,49 +31,51 @@ export interface PlanaAuthSettings {
   readonly secret?: Redacted.Redacted<string> | undefined;
 }
 
-const MEMBERSHIP_CHANGE_PATHS = new Set([
-  "/organization/update-member-role",
-  "/organization/remove-member",
-  "/organization/leave",
-]);
-
-// End sessions on role change/removal so stale admin sessions stop minting admin tokens.
-const endSessionsOnMembershipChange = {
-  id: "plana-membership-sessions",
-  hooks: {
-    after: [
-      {
-        matcher: (ctx) => ctx.path !== undefined && MEMBERSHIP_CHANGE_PATHS.has(ctx.path),
-        handler: createAuthMiddleware(async (ctx) => {
-          const returned: unknown = ctx.context.returned;
-          if (!returned || typeof returned !== "object" || isAPIError(returned)) return;
-          const changed = "member" in returned ? returned.member : returned;
-          if (
-            changed &&
-            typeof changed === "object" &&
-            "userId" in changed &&
-            typeof changed.userId === "string"
-          ) {
-            await ctx.context.internalAdapter.deleteUserSessions(changed.userId);
-          }
-        }),
-      },
-    ],
-  },
-} satisfies BetterAuthPlugin;
+// Sessions carry the organization role used when minting workspace tokens.
+const endMemberSessions = ({ member }: { member: { userId: string } }) =>
+  getCurrentAuthEndpointContext().context.internalAdapter.deleteUserSessions(member.userId);
 
 export const make = (settings: PlanaAuthSettings) => {
   const baseURL = settings.baseURL.replace(/\/+$/, "");
   const inviteDeps: InviteDeps = {
     sendEmail: settings.sendEmail,
     setPasswordLink: (token) => setPasswordLink(baseURL, token),
-    onMemberAdded: ({ userId, organizationId }) =>
-      Effect.runPromise(
-        settings
-          .sendAccountEvent({ type: "user.created", data: { id: userId, orgId: organizationId } })
-          .pipe(Effect.ignore),
-      ),
+    sendAccountEvent: settings.sendAccountEvent,
   };
+  const workspaceJwt = jwt({
+    jwks: { keyPairConfig: { alg: "EdDSA", crv: "Ed25519" } },
+    jwt: {
+      issuer: baseURL,
+      audience: settings.audience,
+      definePayload: ({ user, session }) => {
+        if (typeof session.activeOrganizationId !== "string") throw new APIError("FORBIDDEN");
+        return {
+          ...(session.impersonatedBy
+            ? {
+                act: { sub: session.impersonatedBy },
+                exp: Math.floor(
+                  Math.min(
+                    session.expiresAt.getTime(),
+                    DateTime.nowUnsafe().epochMilliseconds + 60_000,
+                  ) / 1000,
+                ),
+              }
+            : {}),
+          email: user.email,
+          org_id: session.activeOrganizationId,
+          org_role: primaryRole(session.activeOrganizationRole),
+        };
+      },
+    },
+  });
+  // Better Auth also signs a relay token on get-session, independently of /token.
+  workspaceJwt.hooks.after = workspaceJwt.hooks.after.map((hook) => ({
+    ...hook,
+    matcher: (ctx) => {
+      const session = ctx.context.session?.session;
+      return !!session?.activeOrganizationId && !session.impersonatedBy && hook.matcher(ctx);
+    },
+  }));
   return BetterAuth({
     basePath: PLANA_AUTH_BASE_PATH,
     baseURL,
@@ -82,6 +85,8 @@ export const make = (settings: PlanaAuthSettings) => {
     emailAndPassword: {
       enabled: true,
       disableSignUp: true,
+      revokeSessionsOnPasswordReset: true,
+      minPasswordLength: PLANA_MIN_PASSWORD_LENGTH,
       sendResetPassword: ({ user, token }) =>
         Effect.runPromise(
           settings.sendEmail({
@@ -99,6 +104,8 @@ export const make = (settings: PlanaAuthSettings) => {
     },
     rateLimit: { enabled: true, storage: "database" },
     disabledPaths: [
+      // Account deletion must also tear down the relay and sandbox.
+      "/admin/remove-user",
       "/organization/invite-member",
       "/organization/accept-invitation",
       "/organization/leave",
@@ -119,12 +126,28 @@ export const make = (settings: PlanaAuthSettings) => {
         },
       },
       session: {
+        update: {
+          before: async (_, ctx) => {
+            if (ctx?.context.session?.session.impersonatedBy) return false;
+          },
+        },
         create: {
+          after: async (session, ctx) => {
+            if (!ctx || !("impersonatedBy" in session) || !session.impersonatedBy) return;
+            await ctx.context.adapter.create({
+              model: "platformAudit",
+              data: {
+                actorId: session.impersonatedBy,
+                targetId: session.userId,
+                action: "impersonate",
+                createdAt: session.createdAt,
+              },
+            });
+          },
           before: async (session, ctx) => {
-            const membership = await ctx?.context.adapter.findOne<{
-              organizationId: string;
-              role: string;
-            }>({ model: "member", where: [{ field: "userId", value: session.userId }] });
+            const [membership] = ctx
+              ? await userMemberships(ctx.context.adapter, session.userId)
+              : [];
             return {
               data: {
                 ...session,
@@ -137,19 +160,16 @@ export const make = (settings: PlanaAuthSettings) => {
       },
     },
     plugins: [
+      platformAdmin,
       organization({
         allowUserToCreateOrganization: false,
         disableOrganizationDeletion: true,
-        roles: { ...defaultRoles, developer: memberAc },
         organizationHooks: {
-          beforeUpdateMemberRole: async ({ member, newRole }) => {
-            const developer = hasDeveloperRole(member.role);
-            if (hasDeveloperRole(newRole) && !developer) {
-              throw new APIError("FORBIDDEN", {
-                message: "The developer role is assigned by Plana maintainers.",
-              });
-            }
-            if (developer) return { data: { role: withDeveloperRole(newRole, true) } };
+          afterUpdateMemberRole: endMemberSessions,
+          afterRemoveMember: endMemberSessions,
+          beforeUpdateMemberRole: async ({ newRole }) => {
+            if (newRole !== "owner" && newRole !== "admin" && newRole !== "member")
+              throw new APIError("FORBIDDEN");
           },
           beforeRemoveMember: async ({ member }) => {
             const stopped = await Effect.runPromise(
@@ -172,46 +192,36 @@ export const make = (settings: PlanaAuthSettings) => {
           },
         },
       }),
-      jwt({
-        jwks: { keyPairConfig: { alg: "EdDSA", crv: "Ed25519" } },
-        jwt: {
-          issuer: baseURL,
-          audience: settings.audience,
-          definePayload: ({ user, session }) => ({
-            email: user.email,
-            org_id:
-              typeof session.activeOrganizationId === "string"
-                ? session.activeOrganizationId
-                : null,
-            org_role: primaryRole(session.activeOrganizationRole),
-          }),
-        },
-      }),
+      platformGuard,
+      workspaceJwt,
       planaInvitePlugin(inviteDeps),
       planaProvisionPlugin({
         ...inviteDeps,
         setup: settings.setup,
         setupToken: settings.setupToken,
       }),
-      endSessionsOnMembershipChange,
     ],
   }).pipe(
-    Effect.map((instance) => ({
-      ...instance,
-      // Notify relay before BetterAuth deletes sessions/credentials so relay refusal leaves login intact.
-      deleteUser: Effect.fn("PlanaAuth.deleteUser")(function* (userId: string) {
-        const context = yield* instance.auth.pipe(
-          Effect.flatMap((raw) => Effect.promise(() => raw.$context)),
-        );
-        const user = yield* Effect.promise(() => context.internalAdapter.findUserById(userId));
-        if (user === null) return;
-        yield* settings.sendAccountEvent({
-          type: "user.deleted",
-          data: { id: user.id, email: user.email },
-        });
-        yield* Effect.promise(() => context.internalAdapter.deleteUser(userId));
-      }),
-    })),
+    Effect.map((instance) => {
+      const context = instance.auth.pipe(
+        Effect.flatMap((raw) => Effect.promise(() => raw.$context)),
+      );
+      return {
+        ...instance,
+        context,
+        // Notify relay before BetterAuth deletes sessions/credentials so relay refusal leaves login intact.
+        deleteUser: Effect.fn("PlanaAuth.deleteUser")(function* (userId: string) {
+          const { internalAdapter } = yield* context;
+          const user = yield* Effect.promise(() => internalAdapter.findUserById(userId));
+          if (user === null) return;
+          yield* settings.sendAccountEvent({
+            type: "user.deleted",
+            data: { id: user.id, email: user.email },
+          });
+          yield* Effect.promise(() => internalAdapter.deleteUser(userId));
+        }),
+      };
+    }),
   );
 };
 

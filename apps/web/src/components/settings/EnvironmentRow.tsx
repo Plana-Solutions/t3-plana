@@ -9,6 +9,7 @@ import * as Option from "effect/Option";
 import { msg, useMessages } from "gt-react";
 import type { ReactNode } from "react";
 
+import { usePrimaryUiSurfaces } from "~/uiSurfaces";
 import { cn } from "~/lib/utils";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { usePreparedConnection } from "~/state/session";
@@ -59,6 +60,8 @@ export function environmentTransportLabel(
 export function useEnvironmentTransportLabel(environment: EnvironmentPresentation): string {
   const prepared = usePreparedConnection(environment.environmentId);
   const resolve = useMessages();
+  const showConnect = usePrimaryUiSurfaces().visible("connect");
+  if (!showConnect && environment.relayManaged) return resolve(msg("Workspace"));
   return environmentTransportLabel(
     environment,
     environment.connection.phase === "connected" && prepared._tag === "Some"

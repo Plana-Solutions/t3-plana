@@ -23,15 +23,13 @@ export class SandboxWakeObject extends Cloudflare.DurableObject<
       orgId: string,
       linkGrant: string,
     ) => Call<SandboxWake.SandboxUnlinkedEnsureResult>;
+    readonly canJoin: (orgId: string) => Call<boolean | null>;
     readonly changeMembership: (change: SandboxWake.MembershipChange) => Call<boolean>;
-    readonly getSelectedOrgId: () => Call<string | null>;
-    readonly setSelectedOrgId: (orgId: string) => Call<void>;
     readonly clear: () => Call<void>;
   }
 >()("SandboxWakeObject") {}
 
 const RESTART_ATTEMPTED_AT_KEY = "restartAttemptedAt";
-const SELECTED_ORG_ID_KEY = "selectedOrgId";
 
 export const layer = SandboxWakeObject.make(
   Effect.gen(function* () {
@@ -39,25 +37,14 @@ export const layer = SandboxWakeObject.make(
     const binding = yield* EnvironmentWakeClient.SandboxWakeBinding;
     const { options } = yield* RelayPolicyProxy.PolicyBinding;
     return Effect.sync(() => {
-      const getSelectedOrgId = () =>
-        state.storage
-          .get<string>(SELECTED_ORG_ID_KEY)
-          .pipe(Effect.map((v) => (typeof v === "string" && v.length > 0 ? v : null)));
-      const setSelectedOrgId = (orgId: string) => state.storage.put(SELECTED_ORG_ID_KEY, orgId);
-
       if (Option.isNone(binding)) {
+        const unavailable = () => Effect.die("sandbox wake not configured");
         return {
-          awaitReady: () =>
-            Effect.succeed<SandboxWake.SandboxReadiness>({
-              status: "failed",
-              reason: "wake_failed",
-            }),
-          ensureUnlinked: () =>
-            Effect.succeed<SandboxWake.SandboxUnlinkedEnsureResult>({ status: "unavailable" }),
-          changeMembership: () => Effect.succeed(false),
-          getSelectedOrgId,
-          setSelectedOrgId,
-          clear: () => state.storage.deleteAll(),
+          awaitReady: unavailable,
+          ensureUnlinked: unavailable,
+          canJoin: unavailable,
+          changeMembership: unavailable,
+          clear: unavailable,
         };
       }
       const client = binding.value;
@@ -73,25 +60,16 @@ export const layer = SandboxWakeObject.make(
         read: state.storage.get<SandboxWake.MembershipChange>("membership"),
         write: (change) => state.storage.put("membership", change),
       });
-      const stepFailed = (step: "run" | "restart") => (cause: unknown) =>
-        new SandboxWake.SandboxWakeStepFailed({ step, cause });
       const waker = SandboxWake.makeSandboxWaker<Alchemy.RuntimeContext>({
-        run: (userId) =>
-          access
-            .whenActive(client.ensureSandbox({ userId, linked: true }))
-            .pipe(Effect.asVoid, Effect.mapError(stepFailed("run"))),
-        ensureUnlinked: (userId, orgId, linkGrant) =>
+        ensureSandbox: (request) =>
           access.whenActive(
-            client.ensureSandbox({ userId, orgId, linked: false, linkGrant }),
-            orgId,
+            client.ensureSandbox(request),
+            request.linked ? undefined : request.orgId,
           ),
-        restart: (userId) =>
-          access
-            .whenActive(client.restartSandbox({ userId }))
-            .pipe(Effect.mapError(stepFailed("restart"))),
+        restart: (userId) => access.whenActive(client.restartSandbox({ userId })),
         serverAnswers: (target) =>
           SandboxWake.serverAnswers(target).pipe(Effect.provide(FetchHttpClient.layer)),
-        probeBootPhase: (userId) => client.probeBootPhase(userId),
+        probeBootPhase: client.probeBootPhase,
         restartAttemptedAt: {
           get: state.storage
             .get<number>(RESTART_ATTEMPTED_AT_KEY)
@@ -104,6 +82,7 @@ export const layer = SandboxWakeObject.make(
         background: (effect) => state.waitUntil(effect),
       });
       return {
+        canJoin: access.canJoin,
         changeMembership: (change: SandboxWake.MembershipChange) =>
           access.changeMembership(
             change,
@@ -117,15 +96,12 @@ export const layer = SandboxWakeObject.make(
             }),
           ),
         ensureUnlinked: (userId: string, orgId: string, linkGrant: string) =>
-          state.storage.put(SELECTED_ORG_ID_KEY, orgId).pipe(
-            Effect.andThen(waker.ensureUnlinked(userId, orgId, linkGrant)),
+          waker.ensureUnlinked(userId, orgId, linkGrant).pipe(
             Effect.withSpan("relay.sandbox_wake.ensure_unlinked", {
               root: true,
               attributes: { "relay.user_id": userId, "relay.org_id": orgId },
             }),
           ),
-        getSelectedOrgId,
-        setSelectedOrgId,
         clear: () =>
           waker
             .clear()

@@ -6,19 +6,17 @@ import * as Clock from "effect/Clock";
 
 import * as OAuth from "oauth4webapi";
 
-import { orgPrefix } from "../projectFiles.ts";
+import { euR2Endpoint, orgPrefix } from "../projectFiles.ts";
 import {
   ConsentChallenge,
   FileKey,
+  consentRedirect,
+  executorMcpResource,
+  oauthServer,
   type Executor,
-  type ExistingDevConfig,
-  type ProvisioningConfig,
-  type OutcomeProfile,
-  type Stage,
   type Storage,
 } from "./model.ts";
-import { reconcileExecutor, validateNextOrigin } from "./executor.ts";
-import { verifyAccess } from "./storage.ts";
+import { oauthOptions, renewGrant, tokenRequest } from "./workspace.ts";
 
 const response = Schema.decodeUnknownEffect(
   Schema.Struct({
@@ -40,14 +38,14 @@ const cases = Schema.decodeUnknownEffect(Schema.Struct({ items: Schema.Array(Sch
 const signed = Schema.decodeUnknownOption(Schema.Struct({ url: Schema.String }));
 const decodeChallenge = Schema.decodeUnknownEffect(ConsentChallenge);
 
-export const matchesReader = (orgId: string, storage: Storage | null, value: unknown) => {
+export const matchesReader = (orgId: string, storage: Storage, value: unknown) => {
   const sign = signed(value);
-  if (!storage || sign._tag === "None") return false;
+  if (sign._tag === "None") return false;
   const url = URL.parse(sign.value.url);
   const { account, bucket, reader } = storage;
   return (
     !!url &&
-    url.origin === "https://" + account + ".eu.r2.cloudflarestorage.com" &&
+    url.origin === euR2Endpoint(account) &&
     url.pathname === "/" + bucket + "/" + orgPrefix(orgId) + "files/plana-verification" &&
     url.searchParams.get("X-Amz-Credential")?.split("/")[0] === reader
   );
@@ -143,49 +141,27 @@ const probe = Effect.fn("Provisioning.probe")(function* (
 const oauthRequest = <T>(request: () => Promise<T>) =>
   Effect.tryPromise({ try: request, catch: () => "consent" as const });
 
-const oauthServer = (origin: string) => ({
-  issuer: origin + "/api/auth",
-  registration_endpoint: origin + "/api/auth/oauth2/register",
-  token_endpoint: origin + "/api/auth/oauth2/token",
-  revocation_endpoint: origin + "/api/auth/oauth2/revoke",
-});
-
 // Registers a temporary public PKCE client for the exact locked MCP URL.
 // The PKCE verifier stays inside the Cloudflare Workflow step state; only the
 // authorize URL is surfaced for the maintainer's browser consent.
 export const prepareConsent = Effect.fn("Provisioning.prepareConsent")(function* (
-  config: ProvisioningConfig | ExistingDevConfig,
-  input: {
-    readonly stage: Stage;
-    readonly orgId: string;
-    readonly storage: Storage;
-    readonly executor: Executor;
-    readonly outcomeProfile: OutcomeProfile | null;
-  },
+  origin: string,
+  copy: Executor,
 ) {
-  yield* verifyAccess(config, input.storage).pipe(
-    Effect.catchCause(() => Effect.fail("storage" as const)),
-  );
-  const copy = yield* reconcileExecutor(config, input);
-  const origin = yield* validateNextOrigin(input.stage, config.nextOrigin).pipe(
-    Effect.mapError(() => "connection" as const),
-  );
-  const resource = origin + "/mcp?connection=" + copy.connection;
+  const resource = executorMcpResource(origin, copy.connection);
   const server = oauthServer(origin);
-  const options = { [OAuth.allowInsecureRequests]: origin.startsWith("http://127.0.0.1:") };
-  const redirect = "http://127.0.0.1:49217/callback";
   const client = yield* oauthRequest(async () =>
     OAuth.processDynamicClientRegistrationResponse(
       await OAuth.dynamicClientRegistrationRequest(
         server,
         {
           client_name: "Plana company workspaces",
-          redirect_uris: [redirect],
+          redirect_uris: [consentRedirect],
           grant_types: ["authorization_code", "refresh_token"],
           response_types: ["code"],
           token_endpoint_auth_method: "none",
         },
-        options,
+        oauthOptions(origin),
       ),
     ),
   );
@@ -193,7 +169,7 @@ export const prepareConsent = Effect.fn("Provisioning.prepareConsent")(function*
   const verifier = OAuth.generateRandomCodeVerifier();
   const query = new URLSearchParams({
     response_type: "code",
-    redirect_uri: redirect,
+    redirect_uri: consentRedirect,
     client_id: client.client_id,
     resource,
     scope: "mcp offline_access",
@@ -204,7 +180,7 @@ export const prepareConsent = Effect.fn("Provisioning.prepareConsent")(function*
   return yield* decodeChallenge({
     origin,
     resource,
-    redirect,
+    redirect: consentRedirect,
     clientId: client.client_id,
     clientSecret: typeof client.client_secret === "string" ? client.client_secret : null,
     state,
@@ -223,17 +199,7 @@ export const completeVerification = Effect.fn("Provisioning.completeVerification
   if (!callback || callback.origin + callback.pathname !== challenge.redirect) {
     return yield* Effect.fail("consent" as const);
   }
-  const server = oauthServer(challenge.origin);
-  const client: OAuth.Client = {
-    client_id: challenge.clientId,
-    ...(challenge.clientSecret !== null ? { client_secret: challenge.clientSecret } : {}),
-  };
-  const auth =
-    challenge.clientSecret !== null ? OAuth.ClientSecretPost(challenge.clientSecret) : OAuth.None();
-  const options = {
-    [OAuth.allowInsecureRequests]: challenge.origin.startsWith("http://127.0.0.1:"),
-  };
-  const params = { ...options, additionalParameters: { resource: challenge.resource } };
+  const { server, client, auth, params } = tokenRequest(challenge.origin, challenge);
   const grant = yield* oauthRequest(async () =>
     OAuth.processAuthorizationCodeResponse(
       server,
@@ -252,7 +218,7 @@ export const completeVerification = Effect.fn("Provisioning.completeVerification
   const revoke = (token: string) =>
     oauthRequest(async () =>
       OAuth.processRevocationResponse(
-        await OAuth.revocationRequest(server, client, auth, token, options),
+        await OAuth.revocationRequest(server, client, auth, token, oauthOptions(challenge.origin)),
       ),
     );
   const refresh = grant.refresh_token;
@@ -260,30 +226,20 @@ export const completeVerification = Effect.fn("Provisioning.completeVerification
     yield* revoke(grant.access_token).pipe(Effect.ignore);
     return yield* Effect.fail("consent" as const);
   }
-  const fresh = yield* oauthRequest(async () =>
-    OAuth.processRefreshTokenResponse(
-      server,
-      client,
-      await OAuth.refreshTokenGrantRequest(server, client, auth, refresh, params),
-    ),
+  const fresh = yield* renewGrant(
+    { ...challenge, refresh },
+    yield* Clock.currentTimeMillis,
+    challenge.origin,
   ).pipe(
-    Effect.onExit((exit) =>
-      exit._tag === "Failure" ? revoke(refresh).pipe(Effect.ignore) : Effect.void,
-    ),
+    Effect.mapError(() => "consent" as const),
+    Effect.onError(() => revoke(refresh).pipe(Effect.ignore)),
   );
-  const checked = yield* probe(challenge.resource, fresh.access_token, challenge.slug, input).pipe(
+  const checked = yield* probe(challenge.resource, fresh.access, challenge.slug, input).pipe(
     Effect.exit,
   );
-  if (checked._tag === "Failure" || fresh.access_token === grant.access_token) {
-    yield* revoke(fresh.refresh_token ?? refresh).pipe(Effect.ignore);
+  if (checked._tag === "Failure" || fresh.access === grant.access_token) {
+    yield* revoke(fresh.refresh).pipe(Effect.ignore);
     return yield* Effect.fail("verification" as const);
   }
-  return {
-    resource: challenge.resource,
-    clientId: challenge.clientId,
-    clientSecret: challenge.clientSecret,
-    access: fresh.access_token,
-    refresh: fresh.refresh_token ?? refresh,
-    expiresAt: (yield* Clock.currentTimeMillis) + (fresh.expires_in ?? 60) * 1000,
-  };
+  return fresh;
 });

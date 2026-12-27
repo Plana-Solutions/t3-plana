@@ -41,7 +41,6 @@ function PlanaOrganizationMembersContent(): ReactNode {
     let err: string | null = null;
     try {
       const result = await action();
-      await organization.refetch();
       if (result.error) err = result.error.message ?? gt`Something went wrong. Try again.`;
     } catch {
       err = gt`Something went wrong. Try again.`;
@@ -56,12 +55,15 @@ function PlanaOrganizationMembersContent(): ReactNode {
     const email = inviteEmail.trim();
     if (!email) return;
     if (
-      await run(() =>
-        authClient.$fetch("/plana/invite-member", {
+      await run(async () => {
+        const result = await authClient.$fetch("/plana/invite-member", {
           method: "POST",
           body: { email, role: inviteRole },
-        }),
-      )
+        });
+        // Better Auth refreshes its own organization routes. An invite can add a member even if email fails.
+        await organization.refetch();
+        return result;
+      })
     ) {
       setInviteEmail("");
     }

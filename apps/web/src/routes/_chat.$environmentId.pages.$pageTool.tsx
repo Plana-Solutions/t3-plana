@@ -11,8 +11,6 @@ type PageSearch = {
 export const Route = createFileRoute("/_chat/$environmentId/pages/$pageTool")({
   validateSearch: (search: Record<string, unknown>): PageSearch => ({
     ...(typeof search.row === "string" && search.row !== "" ? { row: search.row } : {}),
-    ...(Predicate.isObject(search.args) && !Array.isArray(search.args)
-      ? { args: search.args as Readonly<Record<string, unknown>> }
-      : {}),
+    ...(Predicate.isObject(search.args) ? { args: search.args } : {}),
   }),
 });

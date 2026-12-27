@@ -291,6 +291,28 @@ export function searchablePlanSegments(
   ];
 }
 
+// Each th/td starts a new segment. Only skip Markdown when every cell is literal
+// and no extra columns could be discarded by GFM.
+function plainTableSegments(markdown: string): string[] | null {
+  if (!markdown.startsWith("|") || /[^\p{L}0-9 ,%|\n-]/u.test(markdown)) return null;
+  const rows = markdown.split("\n");
+  const delimiter = rows[1];
+  if (!delimiter || !/^\|(?: *-{3,} *\|)+$/.test(delimiter)) return null;
+
+  const width = delimiter.split("|").length;
+  const segments: string[] = [];
+  for (const [index, row] of rows.entries()) {
+    if (index === 1) continue;
+    const cells = row.split("|");
+    if (cells.length !== width || cells[0] !== "" || cells.at(-1) !== "") return null;
+    for (const cell of cells) {
+      const value = cell.trim();
+      if (value) segments.push(value);
+    }
+  }
+  return segments;
+}
+
 export function searchableMessageSegments(
   message: Pick<OrchestrationV2ConversationMessage, "role" | "text" | "streaming" | "context">,
   cwd?: string,
@@ -301,9 +323,14 @@ export function searchableMessageSegments(
     // Clients hide this prompt, so find must not match text nobody can see.
     if (isAttachmentOnlyBootstrapPrompt(message.text)) return [];
     const text = message.context ? message.text : upgradeLegacyContextMessage(message.text).text;
-    return markdownThreadFindText(text, { userMessage: true, cwd, skills, theme });
+    return (
+      plainTableSegments(text) ??
+      markdownThreadFindText(text, { userMessage: true, cwd, skills, theme })
+    );
   }
   if (message.role !== "assistant") return null;
+  const table = plainTableSegments(message.text);
+  if (table) return table;
   const text =
     !message.streaming && message.text.trim().length === 0 ? "(empty response)" : message.text;
   return markdownThreadFindText(text, {

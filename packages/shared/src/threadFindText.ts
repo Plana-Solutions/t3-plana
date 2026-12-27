@@ -126,6 +126,16 @@ function markdownThreadFindText(
     theme: "dark" | "light" | undefined;
   },
 ): string[] {
+  // A letter rules out list markers and indentation. Keep dotted names on the
+  // Markdown path for GFM autolinks, and let the parser handle trailing spaces.
+  if (
+    /^\p{L}[\p{L}0-9 ,.!?']*$/u.test(markdown) &&
+    !markdown.endsWith(" ") &&
+    !/\.[^ ]/.test(markdown)
+  ) {
+    return [markdown];
+  }
+
   const processor = userMessage
     ? userProcessor
     : lineBreaks

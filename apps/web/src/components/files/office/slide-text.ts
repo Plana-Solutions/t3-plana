@@ -227,15 +227,18 @@ function withoutMedia(bytes: Uint8Array): Uint8Array {
 
   if (!entries || !entries.some((entry) => entry.name.startsWith("ppt/media/"))) return bytes;
 
-  // An entry's local header and data run up to the next entry's, or to the central directory.
-  const starts = entries.map((entry) => entry.local).toSorted((left, right) => left - right);
+  // Include media boundaries even though we drop the media. For duplicate offsets the last
+  // write wins, so every record at that offset runs up to the next distinct local header.
+  const starts = entries.map((entry) => entry.local).sort((left, right) => left - right);
+  const ends = new Map<number, number>();
+  starts.forEach((start, index) => ends.set(start, starts[index + 1] ?? directory));
 
   const kept = entries
     .filter((entry) => !entry.name.startsWith("ppt/media/"))
     .map((entry) => ({
       entry,
       start: entry.local,
-      end: starts.find((start) => start > entry.local) ?? directory,
+      end: ends.get(entry.local) ?? directory,
     }));
 
   // Where each kept entry's local data and directory record land in the new package.

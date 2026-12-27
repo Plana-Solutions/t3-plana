@@ -10,11 +10,13 @@ import * as Ref from "effect/Ref";
 import * as Logger from "effect/Logger";
 import * as Console from "effect/Console";
 import * as NodeUtil from "node:util";
-import type { DatabaseMigrationProgress as Progress } from "@t3tools/contracts";
+import { type DatabaseMigrationProgress as Progress, IssueTrackerKind } from "@t3tools/contracts";
 import {
   databaseMigrationProgress,
   DATABASE_MIGRATION_PROGRESS_MESSAGE,
 } from "@t3tools/shared/databaseMigrationLog";
+import { listLinkedIssueThreads } from "../issue/linkedThreads.ts";
+import { traceSqlRouting } from "./testkit/SqliteRouting.ts";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
 import { migrationManifest, runMigrations } from "./Migrations.ts";
@@ -145,26 +147,61 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("builds the issue index with malformed thread payloads and keeps them writable", () =>
+  it.effect("reopens the issue index with existing links and writable malformed payloads", () =>
     Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 133 });
-      yield* sql`
-        INSERT INTO orchestration_v2_projection_threads (
-          thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
-          created_at, updated_at, payload_json
-        ) VALUES (
-          'thread-1', 'project-1', 'Chat', 'codex', 'full-access', 'default',
-          '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z', '{not json'
-        )
-      `;
-      yield* runMigrations();
-      const rows = yield* sql`
-        UPDATE orchestration_v2_projection_threads SET payload_json = '{}'
-        WHERE thread_id = 'thread-1' RETURNING thread_id
-      `;
-      assert.deepStrictEqual(rows, [{ thread_id: "thread-1" }]);
-    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const filename = path.join(yield* fs.makeTempDirectoryScoped(), "state.sqlite");
+      const issue = {
+        tracker: IssueTrackerKind.make("linear"),
+        host: "linear.app",
+        scope: "eng",
+        key: "ENG-7",
+      };
+
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`PRAGMA journal_mode = WAL`;
+        yield* runMigrations({ toMigrationInclusive: 133 });
+        const payload = JSON.stringify({ issues: [{ ...issue, key: "ENG-8" }, issue] });
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            created_at, updated_at, payload_json
+          ) VALUES (
+            'thread-1', 'project-1', 'Chat', 'codex', 'full-access', 'default',
+            '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z', '{not json'
+          ), (
+            'thread-2', 'project-1', 'Chat', 'codex', 'full-access', 'default',
+            '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z', ${payload}
+          )
+        `;
+        yield* runMigrations();
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename })));
+
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        assert.deepStrictEqual(yield* runMigrations(), []);
+        const trace = traceSqlRouting();
+        const result = yield* trace.trace(listLinkedIssueThreads(issue));
+        assert.deepStrictEqual(
+          result.threads.map((thread) => thread.id),
+          ["thread-2"],
+        );
+        const plan = yield* sql.unsafe<{ detail: string }>(
+          `EXPLAIN QUERY PLAN ${trace.queries[0]!.query}`,
+        );
+        assert.match(
+          plan.map((row) => row.detail).join("\n"),
+          /SEARCH .* USING INDEX orchestration_v2_projection_threads_issue_key_idx/,
+        );
+        const rows = yield* sql`
+          UPDATE orchestration_v2_projection_threads SET payload_json = '{}'
+          WHERE thread_id = 'thread-1' RETURNING thread_id
+        `;
+        assert.deepStrictEqual(rows, [{ thread_id: "thread-1" }]);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename })));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("strips image bytes stored before #49136 from tool rows with a viewedImagePath", () =>

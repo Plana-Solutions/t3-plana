@@ -45,7 +45,7 @@ main > .property {
 .case-view > header .primary:hover {
   background: var(--wash);
 }
-.case-view > header [data-action="ask"] svg {
+.case-view > header [data-action="ask"] {
   display: none;
 }
 .property .heading {

@@ -16,12 +16,13 @@ import {
   PlanaSharedChat,
   executorDeskScope,
   parseExecutorDeskScope,
+  threadIssueKeyOf,
   type EnvironmentId,
   type McpAppPagesApp,
   type ScopedProjectRef,
 } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
-import { Link, useRouter } from "@tanstack/react-router";
+import { Link, useLocation, useRouter } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { part, plural, T, useGT } from "gt-react";
 import {
@@ -192,6 +193,12 @@ export function usePlanaSidebar(): PlanaSidebarTarget | PendingCatalog | null {
   };
 }
 
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    planaCaseKey?: string;
+  }
+}
+
 export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
   const gt = useGT();
   const target = useAtomValue(planaCatalog);
@@ -212,8 +219,11 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
       ? planaCatalogFor(thread.environmentId)
       : planaCatalog,
   );
+  const selectedKey = useLocation({ select: (location) => location.state.planaCaseKey });
   const project =
-    linkedCase(links, catalog?.app?.id ?? null) ?? (draft && { ...draft, ...draft.key });
+    links?.find((link) => threadIssueKeyOf(link) === selectedKey) ??
+    linkedCase(links, catalog?.app?.id ?? null) ??
+    (draft && { ...draft, ...draft.key });
   const scope = project && parseExecutorDeskScope(project.scope);
   const background = use(BackgroundThreadContext);
   const environmentId =
@@ -411,6 +421,7 @@ function useChatActions(environmentId: EnvironmentId) {
 function ChatRow(props: {
   readonly environmentId: EnvironmentId;
   readonly chat: Chat;
+  readonly caseKey?: string | undefined;
   readonly actions: ReturnType<typeof useChatActions>;
   readonly onNavigate: () => void;
 }) {
@@ -444,6 +455,7 @@ function ChatRow(props: {
           <Link
             to="/$environmentId/$threadId"
             params={{ environmentId: props.environmentId, threadId: chat.id }}
+            state={{ planaCaseKey: props.caseKey }}
             preload="intent"
             activeOptions={{ exact: true, includeSearch: false }}
             activeProps={{ "data-active": true }}
@@ -1695,6 +1707,7 @@ function ProjectView(props: {
               key={chat.id}
               environmentId={environmentId}
               chat={chat}
+              caseKey={key ? threadIssueKeyOf(key) : undefined}
               actions={chatActions}
               onNavigate={props.onNavigate}
             />

@@ -213,12 +213,13 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
       ? planaCatalogFor(thread.environmentId)
       : planaCatalog,
   );
+  const catalogAppId = catalog?.app?.id ?? null;
+  const resolved = linkedCase(links, catalogAppId);
   const view = useAtomValue(
-    catalog?.app && links && links.length > 1
+    catalog?.app && !resolved && links && links.length > 1
       ? planaSidebarView(catalog.environmentId, catalog.app.id)
       : NO_PROJECT_VIEW,
   );
-  const catalogAppId = catalog?.app?.id ?? null;
   const selected =
     view._tag === "project" && catalogAppId
       ? links?.find(
@@ -226,8 +227,7 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
             link.scope === executorDeskScope(catalogAppId, view.desk) && link.key === view.caseKey,
         )
       : undefined;
-  const project =
-    selected ?? linkedCase(links, catalogAppId) ?? (draft && { ...draft, ...draft.key });
+  const project = resolved ?? selected ?? (draft && { ...draft, ...draft.key });
   const scope = project && parseExecutorDeskScope(project.scope);
   const background = use(BackgroundThreadContext);
   const environmentId =

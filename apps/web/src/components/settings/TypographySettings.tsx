@@ -1,6 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
-import { isManagedClientSettingPath } from "@t3tools/contracts";
-import { globalManagedPolicyAtom } from "../../state/server";
 import type { ReactNode } from "react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
@@ -40,6 +37,7 @@ import {
   SettingResetButton,
   SettingsRow,
   SettingsSection,
+  useClientLockReason,
   useSettingsSearchTargetId,
 } from "./settingsLayout";
 import {
@@ -75,8 +73,6 @@ function useFontDefaultFamilies() {
 function InterfaceFontRow({ preview }: { preview?: ReactNode }) {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
   const defaults = useFontDefaultFamilies();
   return (
     <FontFamilySettingsRow
@@ -85,23 +81,11 @@ function InterfaceFontRow({ preview }: { preview?: ReactNode }) {
       resetLabel={gt`Reset interface font to default`}
       description={gt`Everything outside code blocks and the terminal.`}
       defaultFamily={defaults.sans}
-      defaultValue={DEFAULT_UNIFIED_SETTINGS.fontFamilySans}
-      value={settings.fontFamilySans}
-      onValueChange={(fontFamilySans) => updateSettings({ fontFamilySans })}
-      onReset={() =>
-        updateSettings({
-          fontFamilySans: DEFAULT_UNIFIED_SETTINGS.fontFamilySans,
-          fontSizeInterface: DEFAULT_UNIFIED_SETTINGS.fontSizeInterface,
-        })
-      }
       size={{
         settingKey: "fontSizeInterface",
         label: gt`Interface font size`,
         min: MIN_INTERFACE_FONT_SIZE,
         max: MAX_INTERFACE_FONT_SIZE,
-        value: settings.fontSizeInterface,
-        defaultValue: DEFAULT_UNIFIED_SETTINGS.fontSizeInterface,
-        onChange: (fontSizeInterface) => updateSettings({ fontSizeInterface }),
       }}
       {...(preview !== undefined ? { preview } : {})}
     />
@@ -111,8 +95,6 @@ function InterfaceFontRow({ preview }: { preview?: ReactNode }) {
 function PromptFontRow() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
   const defaults = useFontDefaultFamilies();
   return (
     <FontFamilySettingsRow
@@ -121,23 +103,11 @@ function PromptFontRow() {
       resetLabel={gt`Reset prompt font to default`}
       description={gt`Only the box you write prompts in. Mono works well here.`}
       defaultFamily={defaults.interfaceFamily}
-      defaultValue={DEFAULT_UNIFIED_SETTINGS.fontFamilyComposer}
-      value={settings.fontFamilyComposer}
-      onValueChange={(fontFamilyComposer) => updateSettings({ fontFamilyComposer })}
-      onReset={() =>
-        updateSettings({
-          fontFamilyComposer: DEFAULT_UNIFIED_SETTINGS.fontFamilyComposer,
-          fontSizePrompt: DEFAULT_UNIFIED_SETTINGS.fontSizePrompt,
-        })
-      }
       size={{
         settingKey: "fontSizePrompt",
         label: gt`Prompt font size`,
         min: MIN_PROMPT_FONT_SIZE,
         max: MAX_PROMPT_FONT_SIZE,
-        value: settings.fontSizePrompt,
-        defaultValue: DEFAULT_UNIFIED_SETTINGS.fontSizePrompt,
-        onChange: (fontSizePrompt) => updateSettings({ fontSizePrompt }),
       }}
       preview={<PromptFontPreview />}
     />
@@ -157,8 +127,6 @@ function CodeFontRow({
 }) {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
   const defaults = useFontDefaultFamilies();
   return (
     <FontFamilySettingsRow
@@ -168,24 +136,12 @@ function CodeFontRow({
       resetLabel={resetLabel ?? gt`Reset code font to default`}
       description={description ?? gt`Code blocks, diffs, and file previews.`}
       defaultFamily={defaults.code}
-      defaultValue={DEFAULT_UNIFIED_SETTINGS.fontFamilyCode}
-      value={settings.fontFamilyCode}
-      onValueChange={(fontFamilyCode) => updateSettings({ fontFamilyCode })}
-      onReset={() =>
-        updateSettings({
-          fontFamilyCode: DEFAULT_UNIFIED_SETTINGS.fontFamilyCode,
-          fontSizeCode: DEFAULT_UNIFIED_SETTINGS.fontSizeCode,
-        })
-      }
       requireMonospace
       size={{
         settingKey: "fontSizeCode",
         label: gt`Code font size`,
         min: MIN_CODE_FONT_SIZE,
         max: MAX_CODE_FONT_SIZE,
-        value: settings.fontSizeCode,
-        defaultValue: DEFAULT_UNIFIED_SETTINGS.fontSizeCode,
-        onChange: (fontSizeCode) => updateSettings({ fontSizeCode }),
       }}
       preview={preview ?? <CodeFontPreview />}
     />
@@ -196,7 +152,6 @@ function TerminalFontRow() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
   const defaults = useFontDefaultFamilies();
   return (
     <FontFamilySettingsRow
@@ -205,24 +160,12 @@ function TerminalFontRow() {
       resetLabel={gt`Reset terminal font to default`}
       description={gt`Terminal output, independent from code blocks and diffs.`}
       defaultFamily={defaults.code}
-      defaultValue={DEFAULT_UNIFIED_SETTINGS.fontFamilyTerminal}
-      value={settings.fontFamilyTerminal}
-      onValueChange={(fontFamilyTerminal) => updateSettings({ fontFamilyTerminal })}
-      onReset={() =>
-        updateSettings({
-          fontFamilyTerminal: DEFAULT_UNIFIED_SETTINGS.fontFamilyTerminal,
-          fontSizeTerminal: DEFAULT_UNIFIED_SETTINGS.fontSizeTerminal,
-        })
-      }
       requireMonospace
       size={{
         settingKey: "fontSizeTerminal",
         label: gt`Terminal font size`,
         min: MIN_TERMINAL_FONT_SIZE,
         max: MAX_TERMINAL_FONT_SIZE,
-        value: settings.fontSizeTerminal,
-        defaultValue: DEFAULT_UNIFIED_SETTINGS.fontSizeTerminal,
-        onChange: (fontSizeTerminal) => updateSettings({ fontSizeTerminal }),
       }}
       preview={
         <TerminalFontPreview
@@ -403,44 +346,35 @@ function FontFamilySettingsRow({
   resetLabel,
   description,
   defaultFamily,
-  defaultValue,
   preview,
-  value,
-  onValueChange,
-  onReset,
   requireMonospace = false,
   size,
 }: {
   id?: string;
-  familySettingKey: string;
+  familySettingKey: Extract<keyof typeof DEFAULT_UNIFIED_SETTINGS, `fontFamily${string}`>;
   title: string;
   resetLabel: string;
   description: string;
   defaultFamily: string;
-  defaultValue: string;
   preview?: ReactNode;
-  value: string;
-  onValueChange: (value: string) => void;
-  onReset: () => void;
   requireMonospace?: boolean;
   size: {
-    settingKey: string;
+    settingKey: Extract<keyof typeof DEFAULT_UNIFIED_SETTINGS, `fontSize${string}`>;
     label: string;
     min: number;
     max: number;
-    value: number;
-    defaultValue: number;
-    onChange: (v: number) => void;
   };
 }) {
   const gt = useGT();
-  const policy = useAtomValue(globalManagedPolicyAtom);
-  const familyManagedBy =
-    policy && isManagedClientSettingPath(policy, familySettingKey)
-      ? policy.organization
-      : undefined;
-  const sizeManagedBy =
-    policy && isManagedClientSettingPath(policy, size.settingKey) ? policy.organization : undefined;
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const familyLock = useClientLockReason([familySettingKey]);
+  const sizeLock = useClientLockReason([size.settingKey]);
+  const value = settings[familySettingKey];
+  const sizeValue = settings[size.settingKey];
+  const defaultValue = DEFAULT_UNIFIED_SETTINGS[familySettingKey];
+  const defaultSize = DEFAULT_UNIFIED_SETTINGS[size.settingKey];
+  const onValueChange = (next: string) => updateSettings({ [familySettingKey]: next });
   const trimmed = value.trim();
   const [draft, setDraft] = useState(value);
   const [draftSettled, setDraftSettled] = useState(true);
@@ -485,15 +419,18 @@ function FontFamilySettingsRow({
   };
   const draftPending = draftSettled && draftTrimmed.length > 0 && draftTrimmed !== trimmed;
   const resetToDefault = () => {
-    if (familyManagedBy === undefined) {
+    if (familyLock === undefined) {
       cancelPendingCommit();
       setDraft(defaultValue);
       setDraftSettled(true);
     }
-    onReset();
+    updateSettings({
+      ...(familyLock === undefined && { [familySettingKey]: defaultValue }),
+      ...(sizeLock === undefined && { [size.settingKey]: defaultSize }),
+    });
   };
-  const canResetFamily = familyManagedBy === undefined && value !== defaultValue;
-  const canResetSize = sizeManagedBy === undefined && size.value !== size.defaultValue;
+  const canResetFamily = familyLock === undefined && value !== defaultValue;
+  const canResetSize = sizeLock === undefined && sizeValue !== defaultSize;
   const resetAction =
     canResetFamily || canResetSize ? (
       <SettingResetButton ariaLabel={resetLabel} onClick={resetToDefault} />
@@ -563,21 +500,19 @@ function FontFamilySettingsRow({
         value={draft}
       />
     );
-  const sizeDisabledMessage =
-    sizeManagedBy !== undefined ? gt`Managed by ${{ organization: sizeManagedBy }}.` : undefined;
   const sizeSelect = (
     <Select
-      value={String(size.value)}
+      value={String(sizeValue)}
       onValueChange={(next) => {
         if (typeof next !== "string") return;
         const parsed = Number(next);
         if (Number.isInteger(parsed) && parsed >= size.min && parsed <= size.max) {
-          size.onChange(parsed);
+          updateSettings({ [size.settingKey]: parsed });
         }
       }}
     >
       <SelectTrigger size="sm" className="w-22 shrink-0" aria-label={size.label}>
-        <SelectValue>{size.value} px</SelectValue>
+        <SelectValue>{sizeValue} px</SelectValue>
       </SelectTrigger>
       <SelectPopup align="end" alignItemWithTrigger={false}>
         {Array.from({ length: size.max - size.min + 1 }, (_, index) => size.min + index).map(
@@ -593,19 +528,11 @@ function FontFamilySettingsRow({
   const control = (
     <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto @min-[32rem]/settings-row:flex-nowrap">
       <div className="min-w-36 flex-1 sm:w-44 sm:flex-none">
-        <ManagedControl
-          reason={
-            familyManagedBy !== undefined
-              ? gt`Managed by ${{ organization: familyManagedBy }}.`
-              : undefined
-          }
-          className="flex"
-          innerClassName="w-full"
-        >
+        <ManagedControl reason={familyLock} className="flex" innerClassName="w-full">
           {familyControl}
         </ManagedControl>
       </div>
-      <ManagedControl reason={sizeDisabledMessage} className="inline-flex shrink-0">
+      <ManagedControl reason={sizeLock} className="inline-flex shrink-0">
         {sizeSelect}
       </ManagedControl>
     </div>

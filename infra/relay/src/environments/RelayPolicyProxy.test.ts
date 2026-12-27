@@ -162,7 +162,7 @@ describe("RelayPolicyProxy", () => {
       const membership = { id: "member", organizationId: "acme", joinedAt: 1 };
       const resolve = (organizationIds: string[]) =>
         RelayPolicyProxy.makeOrgMembershipsResolver({
-          policyToken: SIGNING_KEY,
+          policySigningKey: SIGNING_KEY,
           policyBaseUrl: "http://plana-policy/",
           policyClient: HttpClient.make((request) =>
             Effect.succeed(

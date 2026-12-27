@@ -6,6 +6,7 @@ import {
   type ManagedProviderInstance,
 } from "@t3tools/contracts";
 import { quoteCliArg, splitCliFlag, tokenizeCliArgs } from "@t3tools/shared/cliArgs";
+import { optionalNonEmptyString } from "@t3tools/shared/planaOptionalConfig";
 import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
 import * as Config from "effect/Config";
@@ -33,14 +34,11 @@ export const resolveEnabledAiGatewayProviders = (
 };
 
 export const EnabledAiGatewayProviders = Config.all({
-  raw: Config.option(Config.String("PLANA_AI_GATEWAY_PROVIDERS")),
-  azureResourceName: Config.option(Config.String("AZURE_OPENAI_RESOURCE_NAME")),
+  raw: optionalNonEmptyString("PLANA_AI_GATEWAY_PROVIDERS"),
+  azureResourceName: optionalNonEmptyString("AZURE_OPENAI_RESOURCE_NAME"),
 }).pipe(
   Config.map(({ raw, azureResourceName }) =>
-    resolveEnabledAiGatewayProviders(
-      Option.getOrUndefined(raw),
-      Option.isSome(Option.filter(azureResourceName, (value) => value.trim().length > 0)),
-    ),
+    resolveEnabledAiGatewayProviders(Option.getOrUndefined(raw), Option.isSome(azureResourceName)),
   ),
 );
 
@@ -48,10 +46,7 @@ export const AZURE_GPT63_ASTRA_MODEL = "gpt-6.3-astra";
 export const PLANA_AZURE_CODEX_PROVIDER_ID = "plana-azure";
 export const PLANA_AI_GATEWAY_AUTH_ENV = "PLANA_AI_GATEWAY_AUTHORIZATION";
 
-export interface AzureOpenAiGatewayContext {
-  readonly resourceName: string;
-  readonly deploymentName: string;
-}
+type AzureOpenAiGatewayContext = Config.Success<typeof PlanaAzureOpenAiConfig>;
 
 export interface AiGatewayRuntimeContext {
   readonly accountId: string;
@@ -65,8 +60,8 @@ export interface AiGatewayRuntimeContext {
 
 export const PlanaAzureOpenAiConfig = Config.all({
   resourceName: Config.schema(TrimmedNonEmptyString, "AZURE_OPENAI_RESOURCE_NAME"),
-  deploymentName: Config.option(Config.String("AZURE_OPENAI_DEPLOYMENT_NAME")).pipe(
-    Config.map((raw) => Option.getOrUndefined(raw)?.trim() || AZURE_GPT63_ASTRA_MODEL),
+  deploymentName: optionalNonEmptyString("AZURE_OPENAI_DEPLOYMENT_NAME").pipe(
+    Config.map(Option.getOrElse(() => AZURE_GPT63_ASTRA_MODEL)),
   ),
 });
 
@@ -182,8 +177,9 @@ export const applyAiGatewayPolicy = (
       : undefined;
   if (!applyClaude && azureOpenAi === undefined) return document;
 
-  const existingInstances = document.limits?.providers?.instances;
-  const nextInstances: Record<string, ManagedProviderInstance> = { ...existingInstances };
+  const instances: Record<string, ManagedProviderInstance> = {
+    ...document.limits?.providers?.instances,
+  };
 
   if (applyClaude) {
     const gatewayEnv: NonNullable<ManagedProviderInstance["environment"]> = [
@@ -205,8 +201,8 @@ export const applyAiGatewayPolicy = (
         sensitive: true,
       },
     ];
-    const existingClaude = existingInstances?.[CLAUDE_DRIVER];
-    nextInstances[CLAUDE_DRIVER] = {
+    const existingClaude = instances[CLAUDE_DRIVER];
+    instances[CLAUDE_DRIVER] = {
       ...existingClaude,
       locked: true,
       environment: overlayEnvironment(existingClaude?.environment, gatewayEnv),
@@ -225,8 +221,8 @@ export const applyAiGatewayPolicy = (
         sensitive: true,
       },
     ];
-    const existingCodex = existingInstances?.[CODEX_DRIVER];
-    nextInstances[CODEX_DRIVER] = {
+    const existingCodex = instances[CODEX_DRIVER];
+    instances[CODEX_DRIVER] = {
       ...existingCodex,
       locked: true,
       binaryPath: existingCodex?.binaryPath ?? "codex",
@@ -240,10 +236,7 @@ export const applyAiGatewayPolicy = (
     ...document,
     limits: {
       ...document.limits,
-      providers: {
-        ...document.limits?.providers,
-        instances: nextInstances,
-      },
+      providers: { ...document.limits?.providers, instances },
     },
   };
 };

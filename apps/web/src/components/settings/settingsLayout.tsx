@@ -31,7 +31,7 @@ import { usePrimaryUiSurfaces } from "../../uiSurfaces";
 import { WorkspacePageContainer, type WorkspacePageWidth } from "../WorkspacePageContainer";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ManagedControl } from "../ManagedPolicy";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import { SettingsScopeSentence } from "./SettingsScopeSentence";
 import {
@@ -332,19 +332,22 @@ function projectOverrides(
   });
 }
 
-export function SettingsRow(props: ComponentProps<typeof VisibleSettingsRow>) {
-  const { settingRowVisible } = usePrimaryUiSurfaces();
+// Device preferences follow the active policy even when viewing another environment.
+export function useClientLockReason(paths: readonly string[]) {
   const policy = useAtomValue(globalManagedPolicyAtom);
   const gt = useGT();
+  return policy && paths.some((path) => isManagedClientSettingPath(policy, path))
+    ? gt`Managed by ${{ organization: policy.organization }}.`
+    : undefined;
+}
+
+export function SettingsRow(props: ComponentProps<typeof VisibleSettingsRow>) {
+  const { settingRowVisible } = usePrimaryUiSurfaces();
   const row = settingRow(props.id);
+  const locked = useClientLockReason(
+    props.managedPaths ?? (row?.clientSetting ? [row.clientSetting] : EMPTY_MANAGED_PATHS),
+  );
   if (!settingRowVisible(row)) return null;
-  // Device preferences follow the active policy even when viewing another environment.
-  const paths =
-    props.managedPaths ?? (row?.clientSetting ? [row.clientSetting] : EMPTY_MANAGED_PATHS);
-  const locked =
-    policy && paths.some((path) => isManagedClientSettingPath(policy, path))
-      ? gt`Managed by ${{ organization: policy.organization }}.`
-      : undefined;
   return <VisibleSettingsRow {...props} managed={props.managed ?? locked} />;
 }
 
@@ -462,22 +465,13 @@ function VisibleSettingsRow({
       resetAction
     );
   const inertControl = (message: string) => (
-    <SharedTooltipTrigger
-      render={
-        <span
-          tabIndex={0}
-          className="flex w-full items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[32rem]/settings-row:w-auto"
-        />
-      }
-      label={message}
+    <ManagedControl
+      reason={message}
+      className="flex w-full items-center @min-[32rem]/settings-row:w-auto"
+      innerClassName="flex w-full items-center gap-2 @min-[32rem]/settings-row:w-auto"
     >
-      <div
-        inert
-        className="flex w-full items-center gap-2 opacity-50 @min-[32rem]/settings-row:w-auto"
-      >
-        {control}
-      </div>
-    </SharedTooltipTrigger>
+      {control}
+    </ManagedControl>
   );
   const lackingPermissionMessage = () => {
     const environments = context

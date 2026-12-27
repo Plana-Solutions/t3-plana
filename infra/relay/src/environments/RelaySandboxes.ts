@@ -77,20 +77,16 @@ const layerPolicyBinding = Layer.effect(
     if (Option.isNone(policyClientOption) || Option.isNone(signingKey)) {
       return { client: policyClientOption, options: undefined };
     }
-    const policyClient = policyClientOption.value;
-    const policyBaseUrl = "http://plana-policy/";
-    const resolveMemberships = RelayPolicyProxy.makeOrgMembershipsResolver({
-      policyToken: signingKey.value,
-      policyBaseUrl,
-      policyClient,
-    });
+    const connection = {
+      policySigningKey: signingKey.value,
+      policyBaseUrl: "http://plana-policy/",
+      policyClient: policyClientOption.value,
+    };
     return {
       client: policyClientOption,
       options: {
-        policySigningKey: signingKey.value,
-        policyBaseUrl,
-        policyClient,
-        resolveMemberships,
+        ...connection,
+        resolveMemberships: RelayPolicyProxy.makeOrgMembershipsResolver(connection),
       },
     };
   }).pipe(Effect.orDie),

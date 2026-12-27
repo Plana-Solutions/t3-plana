@@ -18,7 +18,7 @@ import {
 import {
   Email,
   OwnerAction,
-  findMembership,
+  userMemberships,
   findOwner,
   inviteMember,
   isActivated,
@@ -177,7 +177,8 @@ const provisionCustomer = async (
     });
     const unavailable =
       candidate &&
-      (isActivated(candidate) || (await findMembership(context.adapter, candidate.user.id, null)));
+      (isActivated(candidate) ||
+        (await userMemberships(context.adapter, candidate.user.id)).length > 0);
     if (existingMember || unavailable) {
       throw new APIError("CONFLICT", {
         message: "Initial setup requires an empty organization and an unassigned owner",

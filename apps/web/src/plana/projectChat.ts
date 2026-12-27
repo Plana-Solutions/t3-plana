@@ -1,12 +1,11 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
-import type { AnyRouter } from "@tanstack/react-router";
-import { Effect } from "effect";
-import { awaitAtomResult } from "@t3tools/client-runtime/state/runtime";
+import { type AnyRouter, useRouter } from "@tanstack/react-router";
+import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult, Atom } from "effect/reactivity";
 
-import type { NewThreadHandler } from "../hooks/useHandleNewThread";
-import type { createScratchProjectActions } from "../hooks/useScratchProject";
+import { type NewThreadHandler, useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { type createScratchProjectActions, useScratchProject } from "../hooks/useScratchProject";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSession, sessionHasScope } from "../state/session";
 import {
@@ -78,13 +77,17 @@ export async function resolveProjectChatLink(
   desk: string,
   key: string,
 ) {
-  const data = await Effect.runPromise(
-    awaitAtomResult(appAtomRegistry, projectCaseRead(environmentId, app, desk, key)).pipe(
-      Effect.orElseSucceed(() => null),
-    ),
+  const result = await executeAtomQuery(
+    appAtomRegistry,
+    projectCaseRead(environmentId, app, desk, key),
+    { reportFailure: false },
   );
-  const project = decodeProjectCase(data?.structuredContent, desk, key);
-  return projectChatTarget(environmentId, app, project);
+  if (result._tag === "Failure") return null;
+  return projectChatTarget(
+    environmentId,
+    app,
+    decodeProjectCase(result.value?.structuredContent, desk, key),
+  );
 }
 
 type ScratchActions = ReturnType<typeof createScratchProjectActions>;
@@ -95,6 +98,13 @@ type ChatActions = {
   readonly onNavigate?: () => void;
   readonly isCurrent?: () => boolean;
 };
+
+export function useProjectChatActions() {
+  const router = useRouter();
+  const handleNewThread = useNewThreadHandler();
+  const { openScratchProject } = useScratchProject();
+  return { router, handleNewThread, openScratchProject };
+}
 
 const latestNavigation = new WeakMap<AnyRouter, symbol>();
 

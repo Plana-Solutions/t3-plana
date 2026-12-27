@@ -61,7 +61,7 @@ import { SidebarDraftBlock } from "../components/sidebar/SidebarDraftBlock";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
-import { type NewThreadHandler, useNewThreadHandler } from "../hooks/useHandleNewThread";
+import type { NewThreadHandler } from "../hooks/useHandleNewThread";
 import { Skeleton } from "../components/ui/skeleton";
 import {
   AppPageButton,
@@ -92,6 +92,7 @@ import {
   beginProjectNavigation,
   startPlanaChat,
   startProjectChat,
+  useProjectChatActions,
 } from "./projectChat";
 import {
   isExecutorAppLink,
@@ -514,9 +515,8 @@ function useOpenProject(
   canOperate: boolean,
   onNavigate?: () => void,
 ) {
-  const router = useRouter();
-  const handleNewThread = useNewThreadHandler();
-  const { openScratchProject } = useScratchProject();
+  const actions = useProjectChatActions();
+  const { router } = actions;
   return async (project: ProjectCase) => {
     if (!canOperate) {
       appAtomRegistry.set(planaSidebarView(environmentId, app.id), openProjectView(project));
@@ -526,12 +526,7 @@ function useOpenProject(
     onNavigate?.();
     const chat = projectChatTarget(environmentId, app, project);
     if (chat) {
-      const started = await startProjectChat(chat, {
-        router,
-        handleNewThread,
-        openScratchProject,
-        isCurrent,
-      });
+      const started = await startProjectChat(chat, { ...actions, isCurrent });
       if (!isCurrent()) return;
       if (started) {
         // Reusing the current draft can leave the route unchanged.
@@ -854,11 +849,9 @@ function ProjectView(
   },
 ) {
   const { target, project } = props;
-  const { openScratchProject } = useScratchProject();
   const { environmentId, app } = target;
   const gt = useGT();
-  const router = useRouter();
-  const handleNewThread = useNewThreadHandler();
+  const actions = useProjectChatActions();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const listsLinkedThreads =
     useServerConfigs().get(environmentId)?.environment.capabilities.issueLinkedThreads === true;
@@ -888,21 +881,11 @@ function ProjectView(
           ),
         });
   const properties = project?.properties ?? [];
-  const startChat = async () => {
-    if (!chat) return;
-    await startProjectChat(chat, {
-      router,
-      handleNewThread,
-      openScratchProject,
-      onNavigate: props.onNavigate,
-    });
-  };
-
   const backToProjects = () => {
     appAtomRegistry.set(planaSidebarView(environmentId, app.id), ROOT_VIEW);
     if (canOperate && app.overviewTool) {
       props.onNavigate();
-      void router.navigate({
+      void actions.router.navigate({
         to: "/$environmentId/pages/$pageTool",
         params: { environmentId, pageTool: app.overviewTool },
         search: {},
@@ -983,7 +966,9 @@ function ProjectView(
               icon={<PlusIcon className="size-4" />}
               label={gt`New chat`}
               disabled={!canOperate || !chat}
-              onClick={() => void startChat()}
+              onClick={() => {
+                if (chat) void startProjectChat(chat, { ...actions, onNavigate: props.onNavigate });
+              }}
             />
           )}
         </SidebarMenu>

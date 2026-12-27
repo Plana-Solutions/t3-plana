@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { McpAppHostRefusal } from "@t3tools/client-runtime/mcp-apps";
-import { awaitAtomResult } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   McpAppContextObject,
@@ -11,8 +10,6 @@ import {
 } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
 import { mcpAppContextText, pageAppId } from "@t3tools/shared/mcpApp";
-import { useRouter } from "@tanstack/react-router";
-import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { T, useGT, Var } from "gt-react";
 import { MessageSquareIcon, RefreshCwIcon } from "lucide-react";
@@ -39,7 +36,6 @@ import {
 import { isElectron } from "../env";
 import { cn } from "../lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
-import { useScratchProject } from "../hooks/useScratchProject";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { FolderImport } from "../plana/FolderImport";
@@ -55,21 +51,16 @@ import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 import { useManagedPolicy } from "../state/managedPolicy";
 import { isManagedExecutor } from "../plana/pageConfirmation";
 import { ProjectPageFilePanel } from "../plana/ProjectPageFilePanel";
-import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import {
-  projectChatTarget,
+  useProjectChatActions,
   resolveProjectChatLink,
   beginProjectNavigation,
   startProjectChat,
 } from "../plana/projectChat";
-import {
-  projectFromPage,
-  findPropertyApp,
-  type ProjectCase,
-  type PropertyApp,
-} from "../plana/projectSidebar.logic";
+import { projectFromPage, findPropertyApp, type PropertyApp } from "../plana/projectSidebar.logic";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useEnvironmentQuery } from "../state/query";
+import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { serverEnvironment } from "../state/server";
 import { useEnvironmentScope } from "../state/session";
 import {
@@ -113,6 +104,7 @@ function pageMessagePrompt(text: string, appId: string, context: string | null) 
 
 function PooledPage({
   entry,
+  chatActions,
   actions,
   active,
   managedPropertyAppId,
@@ -121,6 +113,7 @@ function PooledPage({
   hidden,
 }: {
   readonly entry: PooledPageFrame;
+  readonly chatActions: ReturnType<typeof useProjectChatActions>;
   readonly actions: HTMLDivElement | null;
   readonly active: boolean;
   readonly managedPropertyAppId: string | undefined;
@@ -131,9 +124,8 @@ function PooledPage({
   const { environmentId, pageTool, toolCall } = entry;
   const appId = pageAppId(pageTool);
   const found = findPage(state, pageTool);
-  const router = useRouter();
-  const handleNewThread = useNewThreadHandler();
-  const { openScratchProject } = useScratchProject();
+  const loadRows = useAtomQueryRunner(mcpAppPages.pages, { reportFailure: false });
+  const { router, handleNewThread, openScratchProject } = chatActions;
   const [selection, setSelection] = useState<{
     readonly record: McpAppResourceContextRecord | null;
     readonly toolCall: McpAppToolCall;
@@ -163,7 +155,7 @@ function PooledPage({
   const source = toolCall.arguments;
   const project = active && isContext(source) ? pageProject(pageTool, source) : undefined;
   const [upload, setUpload] = useState<{ id: string; folder: string; title: string } | null>(null);
-  const data = toolCall.result?.structuredContent;
+  const data = toolCall.result.structuredContent;
   const property = active && propertyPage && isPropertyPage(data) ? data.property : null;
   if (upload && (property?.id !== upload.id || property.sourceFolder !== upload.folder))
     setUpload(null);
@@ -221,7 +213,7 @@ function PooledPage({
       const modelContext = context.structuredContent;
       const target = hasPageTarget(context._meta) ? context._meta["plana/page"] : undefined;
       const page = target?.tool ?? pageTool;
-      const args = target?.arguments ?? toolCall.arguments ?? {};
+      const args = target?.arguments ?? toolCall.arguments;
       const allowed = page === pageTool || findPage(state, page)?.app.id === appId;
       const record =
         allowed &&
@@ -257,14 +249,12 @@ function PooledPage({
       }
       let target = resolveMcpAppPageLink(state, url, pageTool, hidden);
       if (target && "rowApps" in target) {
-        const nextState = await Effect.runPromise(
-          awaitAtomResult(
-            appAtomRegistry,
-            mcpAppPages.pages({ environmentId, input: target }),
-          ).pipe(Effect.orElseSucceed(() => null)),
-        );
+        const rows = await loadRows({ environmentId, input: target });
         assertActive();
-        target = resolveMcpAppPageLink(nextState, url, pageTool, hidden);
+        target =
+          rows._tag === "Success"
+            ? resolveMcpAppPageLink(rows.value, url, pageTool, hidden)
+            : undefined;
       }
       if (!target || "rowApps" in target) {
         throw new McpAppHostRefusal({ message: "That page is not available." });
@@ -305,12 +295,7 @@ function PooledPage({
         const chat = await resolveProjectChatLink(environmentId, provider, desk, key);
         assertActive();
         if (chat) {
-          const started = await startProjectChat(chat, {
-            router,
-            handleNewThread,
-            openScratchProject,
-            isCurrent,
-          });
+          const started = await startProjectChat(chat, { ...chatActions, isCurrent });
           if (started) return;
           assertActive();
         }
@@ -364,15 +349,7 @@ function PooledPage({
   );
 }
 
-function ChatAboutButton({
-  name,
-  onClick,
-  disabled,
-}: {
-  name: string;
-  onClick: () => void;
-  disabled?: boolean;
-}) {
+function ChatAboutButton({ name, onClick }: { name: string; onClick: () => void }) {
   const gt = useGT();
   return (
     <Button
@@ -380,37 +357,11 @@ function ChatAboutButton({
       className="min-w-0 max-w-64"
       size="xs"
       variant="outline"
-      disabled={disabled}
       onClick={onClick}
     >
       <MessageSquareIcon className="size-3.5" />
       <span className="truncate">{gt`Chat about ${{ name }}`}</span>
     </Button>
-  );
-}
-
-function ProjectChatAction({
-  environmentId,
-  app,
-  project,
-}: {
-  environmentId: EnvironmentId;
-  app: PropertyApp;
-  project: ProjectCase;
-}) {
-  const chat = projectChatTarget(environmentId, app, project);
-  const router = useRouter();
-  const handleNewThread = useNewThreadHandler();
-  const { openScratchProject } = useScratchProject();
-  return (
-    <ChatAboutButton
-      name={project.title}
-      disabled={!chat}
-      onClick={() => {
-        if (!chat) return;
-        void startProjectChat(chat, { router, handleNewThread, openScratchProject });
-      }}
-    />
   );
 }
 
@@ -427,6 +378,7 @@ export function McpAppPageView({
   readonly args?: Readonly<Record<string, unknown>> | null;
   readonly background?: boolean;
 }): ReactNode {
+  const chatActions = useProjectChatActions();
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const gt = useGT();
@@ -514,7 +466,7 @@ export function McpAppPageView({
   const shown = (resolvedActive !== undefined || switchingInPlace) && failureMessage === null;
   const project =
     shown && hosted && canOperate && casePage
-      ? projectFromPage(resolvedActive?.toolCall.result?.structuredContent, sidebarArguments)
+      ? projectFromPage(resolvedActive?.toolCall.result.structuredContent, sidebarArguments)
       : undefined;
   const projectApp =
     hosted && found && state?._tag === "ready" && state.server === EXECUTOR_MCP_SERVER
@@ -604,7 +556,12 @@ export function McpAppPageView({
           {projectApp?.showCaseTool === pageTool ? (
             project &&
             !project.deletedAt && (
-              <ProjectChatAction environmentId={environmentId} app={projectApp} project={project} />
+              <ChatAboutButton
+                name={project.title}
+                onClick={() =>
+                  void startProjectChat({ environmentId, app: projectApp, project }, chatActions)
+                }
+              />
             )
           ) : hosted && !found && pageTool.endsWith(".show_case") ? null : (
             <div className="flex max-w-[60%] min-w-0 empty:hidden" ref={setActions} />
@@ -644,6 +601,7 @@ export function McpAppPageView({
                   visible && canOperate && (activeMatches || openResult.isSuccess) ? actions : null
                 }
                 entry={entry}
+                chatActions={chatActions}
                 active={visible && !switchingInPlace}
                 managedPropertyAppId={managedPropertyAppId}
                 propertyApp={propertyApp}

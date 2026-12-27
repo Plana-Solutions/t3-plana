@@ -7,8 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { RuntimeContext } from "alchemy";
 
-import type { Member } from "better-auth/plugins/organization";
-import { findMembership } from "./invite.ts";
+import { userMemberships } from "./invite.ts";
 import { PlanaAuth } from "./planaAuth.ts";
 import { primaryRole } from "@t3tools/shared/planaRoles";
 
@@ -60,12 +59,7 @@ export const makePolicyAuth = Effect.fn("PlanaToken.makePolicyAuth")(function* (
     listUserOrganizations: Effect.fn("PlanaAuth.listUserOrganizations")(
       function* (userId: string) {
         const { adapter } = yield* auth.context;
-        const members = yield* Effect.promise(() =>
-          adapter.findMany<Member>({
-            model: "member",
-            where: [{ field: "userId", value: userId }],
-          }),
-        );
+        const members = yield* Effect.promise(() => userMemberships(adapter, userId));
         return members.map(({ id, organizationId, createdAt }) => ({
           id,
           organizationId,
@@ -79,7 +73,7 @@ export const makePolicyAuth = Effect.fn("PlanaToken.makePolicyAuth")(function* (
     resolveUserOrgRole: Effect.fn("PlanaAuth.resolveUserOrgRole")(
       function* ({ userId, orgId }: { readonly userId: string; readonly orgId: string }) {
         const { adapter } = yield* auth.context;
-        const member = yield* Effect.promise(() => findMembership(adapter, userId, orgId));
+        const [member] = yield* Effect.promise(() => userMemberships(adapter, userId, orgId));
         return member?.role ?? null;
       },
       withRuntime,

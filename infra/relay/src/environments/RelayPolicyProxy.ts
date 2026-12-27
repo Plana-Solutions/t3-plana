@@ -13,7 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import type * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
@@ -82,24 +82,28 @@ const ORG_CACHE_TTL = "30 seconds";
 const ORG_CACHE_CAPACITY = 10_000;
 const INSPECTION_LOOKUP_TIMEOUT = "2 seconds";
 
-const executeInternalGet = Effect.fn("RelayPolicyProxy.executeInternalGet")(
-  (client: HttpClient.HttpClient, url: string, bearer: string, failLabel: string) =>
-    client
-      .execute(
-        HttpClientRequest.get(url).pipe(
-          HttpClientRequest.setHeader("accept", "application/json"),
-          HttpClientRequest.bearerToken(bearer),
-        ),
-      )
-      .pipe(Effect.mapError((cause) => new RelayPolicyProxyError({ reason: failLabel, cause }))),
-);
-
-export const makeLive = Effect.fn("RelayPolicyProxy.makeLive")(function* (options: {
+interface PolicyConnection {
   readonly policySigningKey: Redacted.Redacted<string>;
   readonly policyBaseUrl: string;
   readonly policyClient: HttpClient.HttpClient;
-  readonly resolveOrgId: (userId: string) => Effect.Effect<string | null, RelayPolicyProxyError>;
-}) {
+}
+
+const executeInternalGet = Effect.fn("RelayPolicyProxy.executeInternalGet")(
+  (connection: PolicyConnection, path: string, reason: string) =>
+    connection.policyClient
+      .execute(
+        HttpClientRequest.get(new URL(path, connection.policyBaseUrl), {
+          acceptJson: true,
+        }).pipe(HttpClientRequest.bearerToken(connection.policySigningKey)),
+      )
+      .pipe(Effect.mapError((cause) => new RelayPolicyProxyError({ reason, cause }))),
+);
+
+export const makeLive = Effect.fn("RelayPolicyProxy.makeLive")(function* (
+  options: PolicyConnection & {
+    readonly resolveOrgId: (userId: string) => Effect.Effect<string | null, RelayPolicyProxyError>;
+  },
+) {
   const orgCache = yield* Cache.makeWith(options.resolveOrgId, {
     capacity: ORG_CACHE_CAPACITY,
     timeToLive: (exit) => (Exit.isFailure(exit) ? Duration.zero : ORG_CACHE_TTL),
@@ -146,9 +150,8 @@ export const makeLive = Effect.fn("RelayPolicyProxy.makeLive")(function* (option
     canInspect: Effect.fn("RelayPolicyProxy.canInspect")(
       function* (userId: string) {
         const response = yield* executeInternalGet(
-          options.policyClient,
-          new URL(userInspectionPath(encodeURIComponent(userId)), options.policyBaseUrl).href,
-          Redacted.value(options.policySigningKey),
+          options,
+          userInspectionPath(encodeURIComponent(userId)),
           "inspection lookup failed",
         );
         if (response.status !== 200) {
@@ -176,23 +179,20 @@ export class PolicyBinding extends Context.Service<
   {
     readonly client: Option.Option<HttpClient.HttpClient>;
     readonly options:
-      | (Omit<Parameters<typeof makeLive>[0], "resolveOrgId"> & {
+      | (PolicyConnection & {
           readonly resolveMemberships: ReturnType<typeof makeOrgMembershipsResolver>;
         })
       | undefined;
   }
 >()("t3code-relay/environments/RelayPolicyProxy/PolicyBinding") {}
 
-export const makeOrgMembershipsResolver = (input: {
-  readonly policyToken: Redacted.Redacted<string>;
-  readonly policyBaseUrl: string;
-  readonly policyClient: HttpClient.HttpClient;
-}): ((userId: string) => Effect.Effect<typeof OrgMemberships.Type, RelayPolicyProxyError>) =>
+export const makeOrgMembershipsResolver = (
+  input: PolicyConnection,
+): ((userId: string) => Effect.Effect<typeof OrgMemberships.Type, RelayPolicyProxyError>) =>
   Effect.fn("RelayPolicyProxy.resolveOrgMemberships")(function* (userId: string) {
     const response = yield* executeInternalGet(
-      input.policyClient,
-      new URL(userOrganizationsPath(encodeURIComponent(userId)), input.policyBaseUrl).href,
-      Redacted.value(input.policyToken),
+      input,
+      userOrganizationsPath(encodeURIComponent(userId)),
       "org membership lookup failed",
     );
     if (response.status === 404) return { organizationIds: [] };

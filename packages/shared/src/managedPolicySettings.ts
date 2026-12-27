@@ -6,7 +6,7 @@ import {
   sameJsonValue,
   ServerSettings,
   type ManagedPolicySetting,
-  type ManagedProviderInstance,
+  ManagedProviderInstance,
   type ManagedProviderLimits,
   ProviderDriverKind,
   type RuntimeMode,
@@ -15,6 +15,7 @@ import * as Arr from "effect/Array";
 import * as Exit from "effect/Exit";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 
 const encodeClientSettingsSync = Schema.encodeSync(ClientSettingsSchema);
 const decodeClientSettingsExit = Schema.decodeUnknownExit(ClientSettingsSchema);
@@ -268,14 +269,9 @@ export function validateManagedClientSettings(
   return { _tag: "Valid" };
 }
 
-const PINNED_CONFIG_FIELDS = [
-  "binaryPath",
-  "launchArgs",
-  "lockedModel",
-  "authMethod",
-  "gcpProject",
-  "gcpLocation",
-] as const;
+const PINNED_CONFIG_FIELDS = Struct.keys(ManagedProviderInstance.fields).filter(
+  (field) => field !== "locked" && field !== "environment",
+);
 export type PinnedConfigField = (typeof PINNED_CONFIG_FIELDS)[number];
 
 export const pinnedFields = (pin: ManagedProviderInstance): ReadonlyArray<PinnedConfigField> =>

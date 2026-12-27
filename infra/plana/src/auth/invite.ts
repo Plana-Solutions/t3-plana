@@ -43,16 +43,16 @@ const REFUSALS = {
 const newToken = (): string =>
   Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
 
-export const findMembership = (
-  adapter: Pick<AuthContext["adapter"], "findOne">,
+export const userMemberships = (
+  adapter: Pick<AuthContext["adapter"], "findMany">,
   userId: string,
-  organizationId: string | null,
+  organizationId?: string,
 ) =>
-  adapter.findOne<Member>({
+  adapter.findMany<Member>({
     model: "member",
     where: [
       { field: "userId", value: userId },
-      ...(organizationId === null ? [] : [{ field: "organizationId", value: organizationId }]),
+      ...(organizationId === undefined ? [] : [{ field: "organizationId", value: organizationId }]),
     ],
   });
 
@@ -122,10 +122,7 @@ export const inviteMember = async (
   const initialOwner = input.ownerAction === "invite";
   const activated = isActivated({ user, accounts });
   const pendingMembership = async () => {
-    const memberships = await context.adapter.findMany<Member>({
-      model: "member",
-      where: [{ field: "userId", value: user.id }],
-    });
+    const memberships = await userMemberships(context.adapter, user.id);
     if (memberships.some((member) => member.organizationId !== organization.id)) {
       throw refusal("in_other_organization");
     }

@@ -13,10 +13,9 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import { hmacSign, hmacVerify } from "./sandboxBackup.ts";
+import { OrgId } from "./provisioning/model.ts";
 
-const FileOrganizations = Schema.fromJsonString(
-  Schema.Array(Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,128}$/))),
-);
+const FileOrganizations = Schema.fromJsonString(Schema.Array(OrgId));
 
 // Binding names are case insensitive. Better Auth ids are case sensitive.
 export const companyFileId = (orgId: string) =>

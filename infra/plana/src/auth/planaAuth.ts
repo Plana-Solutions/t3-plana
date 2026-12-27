@@ -12,7 +12,7 @@ import type * as Redacted from "effect/Redacted";
 import type { SendAccountEvent } from "./accountWebhook.ts";
 import { planaProvisionPlugin, type SetupConfig } from "./customers.ts";
 import type { SendPlanaEmail } from "./email.ts";
-import { findMembership, planaInvitePlugin, type InviteDeps } from "./invite.ts";
+import { userMemberships, planaInvitePlugin, type InviteDeps } from "./invite.ts";
 import { primaryRole } from "@t3tools/shared/planaRoles";
 
 import { PLANA_AUTH_BASE_PATH, PLANA_MIN_PASSWORD_LENGTH } from "@t3tools/contracts";
@@ -145,9 +145,9 @@ export const make = (settings: PlanaAuthSettings) => {
             });
           },
           before: async (session, ctx) => {
-            const membership = ctx
-              ? await findMembership(ctx.context.adapter, session.userId, null)
-              : null;
+            const [membership] = ctx
+              ? await userMemberships(ctx.context.adapter, session.userId)
+              : [];
             return {
               data: {
                 ...session,

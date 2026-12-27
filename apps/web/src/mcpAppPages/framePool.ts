@@ -1,16 +1,8 @@
-import { type EnvironmentId, type McpAppPagesState } from "@t3tools/contracts";
+import type { EnvironmentId, McpAppPageOpened, McpAppPagesState } from "@t3tools/contracts";
 import { pageAppId, type McpAppReference } from "@t3tools/shared/mcpApp";
 import * as Equal from "effect/Equal";
 
-import type { McpAppToolCall } from "../components/chat/McpAppFrame";
-
 const MCP_APP_FRAME_POOL_LIMIT = 6;
-
-export interface PooledPageDocumentAsset {
-  readonly relativeUrl: string;
-  readonly expiresAt: number;
-  readonly mcpAppDocumentProof: string;
-}
 
 export interface PooledPageFrame {
   readonly environmentId: EnvironmentId;
@@ -19,8 +11,8 @@ export interface PooledPageFrame {
   readonly rowId: string | null;
   readonly document: McpAppReference;
   readonly documentId?: string | undefined;
-  readonly documentAsset?: PooledPageDocumentAsset | undefined;
-  readonly toolCall: McpAppToolCall;
+  readonly documentAsset?: McpAppPageOpened["documentAsset"];
+  readonly toolCall: McpAppPageOpened["toolCall"];
   readonly refreshGeneration: number;
   readonly lastUsed: number;
 }
@@ -37,8 +29,7 @@ export function matchesRecord(
   args: Readonly<Record<string, unknown>> | null | undefined,
 ) {
   return (
-    frame.rowId === rowId &&
-    (args === undefined || Equal.equals(frame.toolCall.arguments ?? {}, args))
+    frame.rowId === rowId && (args === undefined || Equal.equals(frame.toolCall.arguments, args))
   );
 }
 

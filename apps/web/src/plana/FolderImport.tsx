@@ -28,12 +28,6 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { authClient, getPlanaToken } from "../auth/planaAuthClient";
 import { resolvePolicyApiUrl } from "./policyApiUrl";
 
-interface ControlPlaneConnection {
-  readonly apiUrl: string;
-  readonly orgId: string;
-  readonly getBearerToken: () => Promise<string | null>;
-}
-
 interface Props {
   readonly environmentId: EnvironmentId;
   readonly app: string;
@@ -73,14 +67,14 @@ interface Progress {
 }
 
 async function uploadFolder(
-  { apiUrl, orgId, getBearerToken }: ControlPlaneConnection,
+  { orgId, apiUrl }: { orgId: string; apiUrl: string },
   files: ReturnType<typeof prepareFolder>["files"],
   { added, skipped }: Progress,
   signal: AbortSignal,
   onProgress: (progress: Progress) => void,
 ) {
   try {
-    let token = await getBearerToken();
+    let token = await getPlanaToken();
     const url = new URL(orgFilesPath(encodeURIComponent(orgId)), apiUrl);
     for (const { file, path } of files.slice(added + skipped)) {
       if (!token) return 401;
@@ -98,7 +92,7 @@ async function uploadFolder(
       signal.throwIfAborted();
       let response = await put(token);
       if (response.status === 401) {
-        token = await getBearerToken();
+        token = await getPlanaToken();
         if (!token) return 401;
         signal.throwIfAborted();
         response = await put(token);
@@ -126,7 +120,7 @@ function MemberImport(props: Props & { readonly apiUrl: string }) {
       key={JSON.stringify([props.environmentId, organization.id, props.app])}
       {...props}
       organizationName={organization.name}
-      connection={{ apiUrl: props.apiUrl, orgId: organization.id, getBearerToken: getPlanaToken }}
+      orgId={organization.id}
     />
   ) : null;
 }
@@ -134,7 +128,8 @@ function MemberImport(props: Props & { readonly apiUrl: string }) {
 function FolderPicker(
   props: Props & {
     readonly organizationName: string;
-    readonly connection: ControlPlaneConnection;
+    readonly apiUrl: string;
+    readonly orgId: string;
   },
 ) {
   const gt = useGT();
@@ -175,13 +170,7 @@ function FolderPicker(
     active.current = controller;
     setBusy(true);
     setFailure(null);
-    const result = await uploadFolder(
-      props.connection,
-      files,
-      progress,
-      controller.signal,
-      setProgress,
-    );
+    const result = await uploadFolder(props, files, progress, controller.signal, setProgress);
     mcpAppPages.applyPagesChanged(appAtomRegistry, props.environmentId, { app: props.app });
     if (controller.signal.aborted) return;
     active.current = null;
@@ -200,7 +189,7 @@ function FolderPicker(
   };
   const choose = (selected: FileList) => {
     if (busy) return;
-    const batch = prepareFolder(props.connection.orgId, selected, destination?.folder);
+    const batch = prepareFolder(props.orgId, selected, destination?.folder);
     if (!batch.files.length && !batch.omitted.length) {
       toastManager.add({
         type: "error",

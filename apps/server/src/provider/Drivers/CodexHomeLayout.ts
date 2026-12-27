@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import * as PlatformError from "effect/PlatformError";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import { quoteCliArg } from "@t3tools/shared/cliArgs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 export interface CodexHomeLayout {
@@ -81,8 +82,6 @@ export const resolveCodexHomeLayout = Effect.fn("resolveCodexHomeLayout")(functi
 // Codex accepts bundled plugins only from this path under CODEX_HOME. The shared
 // config names the original home, so shadow homes must override it through their .tmp link.
 const BUNDLED_MARKETPLACE = "openai-bundled";
-
-const quoteCliArg = (value: string) => `"${value.replace(/["\\$`]/g, "\\$&")}"`;
 
 export function codexHomeLaunchArgs(path: Path.Path, layout: CodexHomeLayout, launchArgs: string) {
   const homePath = layout.effectiveHomePath;

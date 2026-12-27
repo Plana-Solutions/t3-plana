@@ -1,6 +1,7 @@
 // Labs: agents reach the HTTP MCP servers T3 signed in to through T3's own endpoint,
 // /mcp/up/<name>. Provider config holds only that URL and the session's T3 bearer; T3 adds
 // the upstream's token on the last hop (McpGatewayHttp).
+import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 import {
   type McpHttpTransport,
   type ProviderInstanceId,
@@ -30,7 +31,7 @@ export interface McpGatewayUpstream {
 // The workspace proxy owns the OAuth grant. T3 holds only the member credential.
 export const workspaceBearer = ({ name, transport }: McpGatewayUpstream) => {
   if (
-    name !== "executor" ||
+    name !== EXECUTOR_MCP_SERVER ||
     !transport.url.startsWith("https://") ||
     new URL(transport.url).pathname !== workspacePath
   )

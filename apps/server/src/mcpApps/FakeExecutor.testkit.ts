@@ -40,24 +40,10 @@ export interface FakeExecutorRequest {
   readonly params: Readonly<Record<string, unknown>>;
 }
 
-export interface FakeExecutorOptions {
+interface FakeExecutorOptions {
   readonly apps: ReadonlyArray<FakeExecutorApp>;
   /** Tools per `tools/list` page. */
   readonly pageSize?: number;
-  /**
-   * Tools `tools/list` leaves out, reached only through Executor's `call` gateway at
-   * `tools["<slug>"].<tool>`. Setting it lists the `call` tool.
-   */
-  readonly gateway?: Readonly<
-    Record<
-      string,
-      (input: Readonly<Record<string, unknown>>) => {
-        ok: boolean;
-        value?: unknown;
-        error?: unknown;
-      }
-    >
-  >;
   /** Every request gets this status and an empty body, as a server refusing the token. */
   readonly status?: number;
   /** Answer every request as `text/event-stream`: a priming event, a notification, CRLF, split chunks. */
@@ -91,12 +77,6 @@ const declaredTools = (apps: ReadonlyArray<FakeExecutorApp>) =>
       },
     })),
   );
-
-const gatewayTool = {
-  name: "call",
-  description: "Call app tools by path.",
-  inputSchema: { type: "object", properties: { calls: {} }, required: ["calls"] },
-};
 
 /** SSE that a strict parser must reassemble: priming, an unrelated notification, CRLF, multi-line data. */
 const eventStream = (message: unknown) => {
@@ -149,39 +129,12 @@ export const makeFakeExecutor = (options: FakeExecutorOptions) => {
         const next = start + size;
         return {
           result: {
-            tools: [
-              ...tools.slice(start, next).map(({ tool }) => tool),
-              ...(options.gateway !== undefined && next >= tools.length ? [gatewayTool] : []),
-            ],
+            tools: tools.slice(start, next).map(({ tool }) => tool),
             ...(next < tools.length ? { nextCursor: String(next) } : {}),
           },
         };
       }
       case "tools/call": {
-        if (options.gateway !== undefined && params.name === "call") {
-          const call = (
-            params.arguments as { calls: { path: string; input?: Record<string, unknown> } }
-          ).calls;
-          const run = options.gateway[call.path];
-          const structured =
-            run === undefined
-              ? {
-                  status: "completed",
-                  execution: {
-                    value: {
-                      ok: false,
-                      error: { kind: "UnknownTool", message: `No tool at ${call.path}` },
-                    },
-                  },
-                }
-              : { status: "completed", execution: { value: run(call.input ?? {}) } };
-          return {
-            result: {
-              content: [{ type: "text", text: JSON.stringify(structured) }],
-              structuredContent: structured,
-            },
-          };
-        }
         const found = tools.find(({ tool }) => tool.name === params.name);
         if (found === undefined) {
           return { error: { code: -32602, message: `Tool '${String(params.name)}' not found` } };

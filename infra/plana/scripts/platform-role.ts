@@ -2,17 +2,17 @@
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Credentials from "@distilled.cloud/cloudflare/Credentials";
+import * as Retry from "@distilled.cloud/cloudflare/Retry";
+import * as d1 from "@distilled.cloud/cloudflare/d1";
 import { Command, Flag } from "effect/cli";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 export type AuthDbQuery = (
   sql: string,
@@ -67,11 +67,6 @@ export const setPlatformRole = Effect.fn("PlatformRole.set")(function* (
   return { before: user.role, after, applied };
 });
 
-const QueryResponse = Schema.Struct({
-  success: Schema.Boolean,
-  result: Schema.Array(Schema.Struct({ results: Schema.Array(Schema.Unknown) })),
-});
-
 const command = Command.make(
   "platform-role",
   {
@@ -86,19 +81,15 @@ const command = Command.make(
     const account = yield* Config.NonEmptyString("CLOUDFLARE_ACCOUNT_ID");
     const token = yield* Config.Redacted("CLOUDFLARE_API_TOKEN");
     const client = yield* HttpClient.HttpClient;
-    const url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(account)}/d1/database/${encodeURIComponent(database)}/query`;
     const query: AuthDbQuery = (sql, params) =>
-      HttpClientRequest.post(url).pipe(
-        HttpClientRequest.bearerToken(Redacted.value(token)),
-        HttpClientRequest.bodyJsonUnsafe({ sql, params }),
-        client.execute,
-        Effect.flatMap(HttpClientResponse.filterStatusOk),
-        Effect.flatMap(HttpClientResponse.schemaBodyJson(QueryResponse)),
+      d1.queryDatabase({ accountId: account, databaseId: database, sql, params: [...params] }).pipe(
+        // An INSERT is not idempotent; let the operator re-run instead.
+        Retry.none,
+        Effect.provide(Credentials.fromApiToken({ apiToken: token })),
+        Effect.provideService(HttpClient.HttpClient, client),
         Effect.mapError(() => "D1 query failed. Check the account, database ID and token."),
-        Effect.flatMap(({ success, result }) =>
-          success && result[0]
-            ? Effect.succeed(result[0].results)
-            : Effect.fail("D1 rejected the query"),
+        Effect.flatMap(({ result: [first] }) =>
+          first?.results ? Effect.succeed(first.results) : Effect.fail("D1 rejected the query"),
         ),
       );
     const result = yield* setPlatformRole(query, { email, action, apply });

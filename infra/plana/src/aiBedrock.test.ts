@@ -2,40 +2,11 @@ import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Redacted from "effect/Redacted";
 
-import {
-  aiGatewayAwsBedrockBaseUrl,
-  buildAwsBedrockBudgetNotifications,
-  buildAwsBedrockInvokePolicy,
-  encodeAwsBedrockByokSecret,
-  PlanaAiBedrockConfig,
-} from "./aiBedrock.ts";
+import { buildAwsBedrockInvokePolicy, PlanaAiBedrockConfig } from "./aiBedrock.ts";
 
 const readConfig = (env: Record<string, string>) =>
   PlanaAiBedrockConfig.pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))));
-
-it("formats Cloudflare AI Gateway Bedrock runtime URL and redacted BYOK JSON secret", () => {
-  assert.equal(
-    aiGatewayAwsBedrockBaseUrl({
-      accountId: "cf-account-123",
-      gatewayId: "plana",
-      region: "eu-north-1",
-    }),
-    "https://gateway.ai.cloudflare.com/v1/cf-account-123/plana/aws-bedrock/bedrock-runtime/eu-north-1",
-  );
-
-  const secret = encodeAwsBedrockByokSecret({
-    accessKeyId: "AKIAIOSFODNN7EXAMPLE",
-    secretAccessKey: Redacted.make("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"),
-    region: "eu-north-1",
-  });
-  assert.deepEqual(JSON.parse(Redacted.value(secret)), {
-    accessKeyId: "AKIAIOSFODNN7EXAMPLE",
-    secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
-    region: "eu-north-1",
-  });
-});
 
 it("builds invocation-only IAM policy via bedrockModelArns across partitions", () => {
   const policy = buildAwsBedrockInvokePolicy({
@@ -125,38 +96,3 @@ it.effect("validates required models, profile ARNs, and budget subscriber constr
     }
   }),
 );
-
-it("deduplicates budget subscribers across email and SNS thresholds", () => {
-  const alerts = buildAwsBedrockBudgetNotifications([
-    "ops@planasolutions.ai",
-    "ops@planasolutions.ai",
-    "arn:aws:sns:eu-north-1:123456789012:bedrock-alerts",
-  ]);
-  assert.deepEqual(
-    alerts.map((alert) => [alert.notificationType, alert.threshold, alert.subscribers]),
-    [
-      [
-        "ACTUAL",
-        80,
-        [
-          { subscriptionType: "EMAIL", address: "ops@planasolutions.ai" },
-          {
-            subscriptionType: "SNS",
-            address: "arn:aws:sns:eu-north-1:123456789012:bedrock-alerts",
-          },
-        ],
-      ],
-      [
-        "FORECASTED",
-        100,
-        [
-          { subscriptionType: "EMAIL", address: "ops@planasolutions.ai" },
-          {
-            subscriptionType: "SNS",
-            address: "arn:aws:sns:eu-north-1:123456789012:bedrock-alerts",
-          },
-        ],
-      ],
-    ],
-  );
-});

@@ -1,8 +1,5 @@
-import {
-  ManagedPolicyClient,
-  ManagedPolicyDocument,
-  SERVER_EXIT_CODE_MANAGED_POLICY,
-} from "@t3tools/contracts";
+import { decodePolicyExit, decodePolicyJsonExit } from "./managedPolicyDocument.ts";
+import { ManagedPolicyClient, SERVER_EXIT_CODE_MANAGED_POLICY } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -46,19 +43,9 @@ export function managedPolicyPath(platform: NodeJS.Platform): string {
   }
 }
 
-// Unknown keys may be restrictions from a newer release; refusing them keeps a file this
-// build cannot fully enforce from looking enforced.
-const decodeDocumentJsonExit = Schema.decodeUnknownExit(
-  Schema.fromJsonString(ManagedPolicyDocument),
-  { onExcessProperty: "error" },
-);
-const decodeDocumentExit = Schema.decodeUnknownExit(ManagedPolicyDocument, {
-  onExcessProperty: "error",
-});
-
 /** Decode a policy from JSON text, or from a value a profile already parsed. */
 const decodeDocument = (path: string, raw: unknown) => {
-  const decoded = typeof raw === "string" ? decodeDocumentJsonExit(raw) : decodeDocumentExit(raw);
+  const decoded = typeof raw === "string" ? decodePolicyJsonExit(raw) : decodePolicyExit(raw);
   if (Exit.isSuccess(decoded)) return Effect.succeed(decoded.value);
   const error = Cause.squash(decoded.cause);
   // The schema message names the offending key, e.g. `Expected no excess property at ["limits"]`.

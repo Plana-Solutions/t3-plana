@@ -18,7 +18,7 @@ export interface McpAppHostContext {
   readonly theme: "light" | "dark";
   readonly styles: {
     readonly variables: Readonly<Record<string, string>>;
-    readonly css?: { readonly controls: string };
+    readonly css?: { readonly controls: string; readonly fonts?: string };
   };
   readonly displayMode: McpAppDisplayMode;
   readonly availableDisplayModes: ReadonlyArray<McpAppDisplayMode>;

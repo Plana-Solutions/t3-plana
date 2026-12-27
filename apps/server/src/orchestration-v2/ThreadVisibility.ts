@@ -12,36 +12,33 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import {
-  customerReadOnly,
   customerAppThread,
-  customerEvent,
-  customerHistory,
   customerItem,
-  customerThread,
+  customerOwner,
+  customerReadOnly,
 } from "@t3tools/shared/customerProjection";
 
 export { restrictedThreadDetails } from "./RestrictedThreadDetails.ts";
 const unchanged = <T>(value: T) => value;
-const inspectedItem = (item: OrchestrationV2TurnItem) =>
-  item.type === "reasoning" && item.providerSummary !== true ? customerItem(item) : item;
-const inspectedRow = (row: OrchestrationV2ProjectedTurnItem) => {
-  const item = inspectedItem(row.item);
-  return item === row.item ? row : { ...row, item };
-};
-function inspectedThread(projection: OrchestrationV2ThreadProjection) {
-  return {
-    ...projection,
-    turnItems: projection.turnItems.map(inspectedItem),
-    visibleTurnItems: projection.visibleTurnItems.map(inspectedRow),
+export function projectThreadItems(
+  item: (value: OrchestrationV2TurnItem) => OrchestrationV2TurnItem,
+) {
+  const row = (value: OrchestrationV2ProjectedTurnItem) => {
+    const shown = item(value.item);
+    return shown === value.item ? value : { ...value, item: shown };
   };
-}
-function inspectedEvent(event: OrchestrationV2DomainEvent): OrchestrationV2DomainEvent {
-  return event.type === "turn-item.updated"
-    ? { ...event, payload: inspectedItem(event.payload) }
-    : event;
-}
-function inspectedHistory(page: OrchestrationV2ThreadHistoryPage) {
-  return { ...page, items: page.items.map(inspectedRow) };
+  return {
+    item,
+    row,
+    thread: (value: OrchestrationV2ThreadProjection) => ({
+      ...value,
+      turnItems: value.turnItems.map(item),
+      visibleTurnItems: value.visibleTurnItems.map(row),
+    }),
+    event: (value: OrchestrationV2DomainEvent): OrchestrationV2DomainEvent =>
+      value.type === "turn-item.updated" ? { ...value, payload: item(value.payload) } : value,
+    history: (page: OrchestrationV2ThreadHistoryPage) => ({ ...page, items: page.items.map(row) }),
+  };
 }
 
 function safeShellUpdate(update: OrchestrationV2ShellStreamItem): OrchestrationV2ShellStreamItem {
@@ -59,22 +56,14 @@ function safeShellUpdate(update: OrchestrationV2ShellStreamItem): OrchestrationV
 
 const standard = {
   item: unchanged<OrchestrationV2TurnItem>,
+  row: unchanged<OrchestrationV2ProjectedTurnItem>,
   thread: unchanged<OrchestrationV2ThreadProjection>,
   event: unchanged<OrchestrationV2DomainEvent>,
   history: unchanged<OrchestrationV2ThreadHistoryPage>,
 };
-const inspection = {
-  item: inspectedItem,
-  thread: inspectedThread,
-  event: inspectedEvent,
-  history: inspectedHistory,
-};
-const owner = {
-  item: customerItem,
-  thread: customerThread,
-  event: customerEvent,
-  history: customerHistory,
-};
+const inspection = projectThreadItems((item) =>
+  item.type === "reasoning" && item.providerSummary !== true ? customerItem(item) : item,
+);
 
 export function threadVisibility(restricted: boolean, scopes: Iterable<AuthEnvironmentScope> = []) {
   const permissions = new Set(scopes);
@@ -85,7 +74,7 @@ export function threadVisibility(restricted: boolean, scopes: Iterable<AuthEnvir
     : inspect
       ? inspection
       : permissions.has(AuthOrchestrationOperateScope)
-        ? owner
+        ? customerOwner
         : customerReadOnly;
   return {
     inspect,
@@ -93,8 +82,7 @@ export function threadVisibility(restricted: boolean, scopes: Iterable<AuthEnvir
     shellRow: customer ? customerShell : unchanged,
     detail: (result: OrchestrationV2GetTurnItemResult) =>
       result.item === null || !restricted ? result : { item: projection.item(result.item) },
-    row: (row: OrchestrationV2ProjectedTurnItem) =>
-      restricted ? { ...row, item: projection.item(row.item) } : row,
+    row: projection.row,
     thread: projection.thread,
     event: projection.event,
     history: projection.history,

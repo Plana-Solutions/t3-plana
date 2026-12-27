@@ -1324,9 +1324,6 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(AgentSessionImporter.AgentSessionImporter)({}),
         Layer.mock(AgentSessionScanner.AgentSessionScanner)({}),
         Layer.mock(AnalyticsService.AnalyticsService)({
-          feedbackScope: Effect.undefined,
-          feedbackAvailability: Stream.empty,
-          planaBinding: null,
           record: () => Effect.succeed(false),
           recordOwners: () => Effect.void,
         }),

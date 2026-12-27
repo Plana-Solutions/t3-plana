@@ -10,11 +10,6 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as EnvironmentWakeClient from "./EnvironmentWakeClient.ts";
 
-// Compile-time check: an `EnvironmentWakeRpcs` RpcClient fits `layerRpc`.
-const _assertRpcClientCompatible = (client: EnvironmentWakeClient.EnvironmentWakeRpcClient) =>
-  EnvironmentWakeClient.layerRpc(client);
-void _assertRpcClientCompatible;
-
 const rpcDown = () =>
   Effect.fail(
     new RpcClientError.RpcClientError({
@@ -32,9 +27,10 @@ const stalled: EnvironmentWakeClient.EnvironmentWakeRpcClient = {
   stopSandbox: () => Effect.never,
   deleteSandbox: () => Effect.never,
   keepSandboxAwake: () => Effect.never,
+  probeBootPhase: () => Effect.never,
 };
 
-describe("EnvironmentWakeClient.layerRpc", () => {
+describe("EnvironmentWakeClient.makeRpc", () => {
   it.effect("asks the worker about sandbox environments only, and maps ensure errors", () => {
     const retentionAsked: Array<string> = [];
     const keptAwake: Array<string> = [];
@@ -64,10 +60,11 @@ describe("EnvironmentWakeClient.layerRpc", () => {
         keptAwake.push(request.userId);
         return request.userId === "user-rpc-down" ? rpcDown() : Effect.void;
       },
+      probeBootPhase: () => Effect.succeed(null),
     };
 
     return Effect.gen(function* () {
-      const wakeClient = yield* EnvironmentWakeClient.EnvironmentWakeClient;
+      const wakeClient = EnvironmentWakeClient.makeRpc(Effect.succeed(rpcClient));
       const sandbox = sandboxEnvironmentIdForUser("user-1");
       expect(yield* wakeClient.retainIdleTunnel({ userId: "user-1", environmentId: sandbox })).toBe(
         true,
@@ -126,12 +123,12 @@ describe("EnvironmentWakeClient.layerRpc", () => {
         );
         expect(Result.isFailure(failed) && failed.failure.reason).toBe(reason);
       }
-    }).pipe(Effect.provide(EnvironmentWakeClient.layerRpc(rpcClient)));
+    });
   });
 
   it.effect("fails an ensure that outlasts its deadline", () =>
     Effect.gen(function* () {
-      const sandboxes = yield* EnvironmentWakeClient.EnvironmentWakeClient;
+      const sandboxes = EnvironmentWakeClient.makeRpc(Effect.succeed(stalled));
       const ensure = yield* Effect.forkChild(
         Effect.result(
           sandboxes.ensureSandbox({
@@ -145,12 +142,12 @@ describe("EnvironmentWakeClient.layerRpc", () => {
       yield* TestClock.adjust("60 seconds");
       const result = yield* Fiber.join(ensure);
       expect(Result.isFailure(result) && result.failure.reason).toBe("timed_out");
-    }).pipe(Effect.provide(EnvironmentWakeClient.layerRpc(stalled))),
+    }),
   );
 
   it.effect("finishes best-effort keep-awake before the HTTP deadline when the worker stalls", () =>
     Effect.gen(function* () {
-      const client = yield* EnvironmentWakeClient.EnvironmentWakeClient;
+      const client = EnvironmentWakeClient.makeRpc(Effect.succeed(stalled));
       const kept = yield* Effect.forkChild(
         client.keepSandboxAwake({
           userId: "user-1",
@@ -160,12 +157,12 @@ describe("EnvironmentWakeClient.layerRpc", () => {
       yield* TestClock.adjust("6 seconds");
       expect(kept.pollUnsafe()?._tag).toBe("Success");
       expect(yield* Fiber.join(kept)).toBeUndefined();
-    }).pipe(Effect.provide(EnvironmentWakeClient.layerRpc(stalled))),
+    }),
   );
 
   it.effect("retains the tunnel when the retention lookup stalls", () =>
     Effect.gen(function* () {
-      const wakeClient = yield* EnvironmentWakeClient.EnvironmentWakeClient;
+      const wakeClient = EnvironmentWakeClient.makeRpc(Effect.succeed(stalled));
       const retained = yield* Effect.forkChild(
         wakeClient.retainIdleTunnel({
           userId: "user-1",
@@ -174,6 +171,6 @@ describe("EnvironmentWakeClient.layerRpc", () => {
       );
       yield* TestClock.adjust("2 seconds");
       expect(yield* Fiber.join(retained)).toBe(true);
-    }).pipe(Effect.provide(EnvironmentWakeClient.layerRpc(stalled))),
+    }),
   );
 });

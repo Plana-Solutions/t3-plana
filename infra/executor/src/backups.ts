@@ -2,18 +2,9 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Alchemy from "alchemy";
 import { protect } from "alchemy/RemovalPolicy";
 import * as Effect from "effect/Effect";
+import { executorName } from "./origin.ts";
 
 const BACKUP_SECONDS = 30 * 86_400;
-
-export const executorName = (stage: string) => {
-  if (stage === "prod") return "executor";
-  const slug = stage
-    .toLowerCase()
-    .replaceAll(/[^a-z0-9]+/g, "-")
-    .replaceAll(/^-|-$/g, "");
-  if (slug.length === 0) throw new Error("Executor stage must contain a letter or digit");
-  return `executor-${slug}`;
-};
 
 // Nightly encrypted copy of the data disk. Production refuses replacement or deletion.
 export const ExecutorBackups = Effect.gen(function* () {

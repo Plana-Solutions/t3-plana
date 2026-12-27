@@ -26,10 +26,8 @@ import {
   McpAppListPagesInput,
   McpAppOpenPageInput,
   McpAppPageOpened,
-  McpAppPageVisit,
   McpAppPagesChangedEvent,
   McpAppPagesState,
-  McpAppSubscribePagesChangedInput,
 } from "./mcpAppPages.ts";
 import {
   PeerLink,
@@ -561,8 +559,6 @@ export const WS_METHODS = {
   mcpAppsUpdateModelContext: "mcpApps.updateModelContext",
   mcpAppsListPages: "mcpApps.listPages",
   mcpAppsOpenPage: "mcpApps.openPage",
-  planaSubmitFeedback: "plana.submitFeedback",
-  mcpAppsPageVisited: "mcpApps.pageVisited",
   mcpAppsPagesChanged: "mcpApps.pagesChanged",
 
   providerUploadFeedback: "provider.uploadFeedback",
@@ -1657,11 +1653,9 @@ const IssueTrackerRpcError = Schema.Union([
   EnvironmentAuthorizationError,
 ]);
 
-/** Every standalone tracker this server ships, each with its connection probed afresh unless `bindingsOnly` is set. */
+/** Every standalone tracker this server ships, each with its connection probed afresh. */
 const WsIssueTrackersListRpc = Rpc.make(WS_METHODS.issueTrackersList, {
-  payload: Schema.Struct({
-    bindingsOnly: Schema.optionalKey(Schema.Boolean),
-  }),
+  payload: Schema.Struct({}),
   success: IssueTrackerConnectionList,
   error: IssueTrackerRpcError,
 });
@@ -1979,36 +1973,8 @@ const WsMcpAppsOpenPageRpc = Rpc.make(WS_METHODS.mcpAppsOpenPage, {
   error: Schema.Union([McpAppRequestError, EnvironmentAuthorizationError]),
 });
 
-const PlanaFeedbackInput = Schema.Struct({
-  feedbackScope: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u))),
-  answer: Schema.optionalKey(
-    Schema.Struct({
-      threadId: ThreadId,
-      runId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
-      itemId: TurnItemId,
-    }),
-  ),
-  submissionId: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
-  category: Schema.Literals(["problem", "idea", "other"]),
-  message: TrimmedNonEmptyString.check(Schema.isMaxLength(2000)),
-  page: Schema.Literals(["chat", "app", "settings", "dashboard"]),
-  version: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
-});
-export type PlanaFeedbackInput = typeof PlanaFeedbackInput.Type;
-
-const WsPlanaSubmitFeedbackRpc = Rpc.make(WS_METHODS.planaSubmitFeedback, {
-  payload: PlanaFeedbackInput,
-  success: Schema.Boolean,
-  error: EnvironmentAuthorizationError,
-});
-
-const WsMcpAppsPageVisitedRpc = Rpc.make(WS_METHODS.mcpAppsPageVisited, {
-  payload: McpAppPageVisit,
-  error: EnvironmentAuthorizationError,
-});
-
 const WsMcpAppsPagesChangedRpc = Rpc.make(WS_METHODS.mcpAppsPagesChanged, {
-  payload: McpAppSubscribePagesChangedInput,
+  payload: Schema.Struct({}),
   success: McpAppPagesChangedEvent,
   error: EnvironmentAuthorizationError,
   stream: true,
@@ -2943,8 +2909,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsMcpAppsReadResourceRpc,
   WsMcpAppsListPagesRpc,
   WsMcpAppsOpenPageRpc,
-  WsPlanaSubmitFeedbackRpc,
-  WsMcpAppsPageVisitedRpc,
   WsMcpAppsPagesChangedRpc,
   WsMcpAppsUpdateModelContextRpc,
   WsProviderUploadFeedbackRpc,

@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-import { PLANA_AUTH_BASE_PATH } from "./planaAuth.ts";
+import { PLANA_AUTH_BASE_PATH } from "@t3tools/contracts";
 
 export const PLANA_AUTH_RATE_LIMIT = { limit: 120, periodSeconds: 60 } as const;
 const JWKS_PATH = `${PLANA_AUTH_BASE_PATH}/jwks`;
@@ -14,13 +14,8 @@ export const authRateLimitKey = (
   const method = request.method.toUpperCase();
   const isRead = method === "GET" || method === "HEAD";
   if (method === "OPTIONS") return null;
-  if (isRead && (pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname) === JWKS_PATH) {
-    return null;
-  }
-  const ip =
-    request.headers["cf-connecting-ip"]?.trim() ||
-    request.headers["x-forwarded-for"]?.split(",")[0]?.trim() ||
-    "unknown";
+  if (isRead && pathname.replace(/\/+$/, "") === JWKS_PATH) return null;
+  const ip = request.headers["cf-connecting-ip"]?.trim() || "unknown";
   return `${isRead ? "read" : "write"}:${ip}`;
 };
 

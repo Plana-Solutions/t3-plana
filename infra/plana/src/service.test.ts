@@ -361,7 +361,7 @@ const makeProjectFilesClient = Effect.fn(function* (
   resolveUserOrgRole: PolicyHttp.PolicyHttpAuthConfig["resolveUserOrgRole"],
   {
     uploaded,
-    executorFor = () => Effect.succeed(undefined),
+    executorFor = () => Effect.undefined,
     resolve,
   }: {
     uploaded?: string[];

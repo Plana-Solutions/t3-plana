@@ -137,7 +137,6 @@ export const layer = Layer.effect(
               (
                 SELECT ti.payload_json
                 FROM orchestration_v2_projection_turn_items AS ti
-                  INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx
                 WHERE ti.run_id = b.run_id AND ti.thread_id = b.thread_id
                   AND ti.type = 'user_message'
                 ORDER BY ti.ordinal
@@ -146,8 +145,8 @@ export const layer = Layer.effect(
               (
                 SELECT ti.payload_json
                 FROM orchestration_v2_projection_turn_items AS ti
-                  INDEXED BY orchestration_v2_projection_turn_items_message_ordinal_idx
                 WHERE ti.thread_id = b.thread_id
+                  -- Match the partial message index, then restrict fallback to user prompts.
                   AND ti.type IN ('user_message', 'assistant_message') AND json_valid(ti.payload_json)
                   AND ti.type = 'user_message'
                   AND json_extract(ti.payload_json, '$.messageId') = json_extract(b.payload_json, '$.userMessageId')

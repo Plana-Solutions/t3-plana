@@ -99,14 +99,21 @@ layer("McpAppModelContext", (it) => {
       yield* sql`
         INSERT INTO orchestration_v2_projection_runs
           (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
-        VALUES ('restart', ${forkId}, 2, 'codex', 'completed', '2026-01-01',
-          '{"freshContext":true,"userMessageId":"scheduled","restartContinuationOfRunId":"original"}')
+        VALUES
+          ('original', ${forkId}, 1, 'codex', 'completed', '2026-01-01', '{}'),
+          ('restart', ${forkId}, 2, 'codex', 'completed', '2026-01-01',
+            '{"freshContext":true,"userMessageId":"scheduled","restartContinuationOfRunId":"original"}')
       `;
+      assert.deepEqual(yield* texts(forkId), []);
+
       yield* sql`
         INSERT INTO orchestration_v2_projection_turn_items
           (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
-        VALUES ('original-prompt', ${forkId}, 'original', 1, 'user_message', 'completed', '2026-01-01',
-          '{"messageId":"scheduled","scheduledTaskId":"task"}')
+        VALUES
+          ('unassigned', ${forkId}, NULL, 0, 'user_message', 'completed', '2026-01-01',
+            '{"messageId":"scheduled"}'),
+          ('original-prompt', ${forkId}, 'original', 1, 'user_message', 'completed', '2026-01-01',
+            '{"messageId":"scheduled","scheduledTaskId":"task"}')
       `;
       assert.deepEqual(yield* texts(forkId), ["from the fork", "inherited before the rollback"]);
 
@@ -118,9 +125,11 @@ layer("McpAppModelContext", (it) => {
           ('later', ${forkId}, 'restart', 3, 'user_message', 'completed', '2026-01-01',
             '{"messageId":"later","scheduledTaskId":"task"}'),
           ('clear', ${forkId}, 'restart', 2, 'user_message', 'completed', '2026-01-01',
-            '{"messageId":"clear"}')
+            '{"messageId":"clear"}'),
+          ('current', ${forkId}, 'restart', 4, 'dynamic_tool', 'completed', '2026-01-01', '{}')
       `;
-      assert.deepEqual(yield* texts(forkId), []);
+      yield* set(forkId, "current", "after clear");
+      assert.deepEqual(yield* texts(forkId), ["after clear"]);
       assert.deepEqual(yield* texts(threadId), ["kept"]);
 
       yield* set(threadId, "item-kept", "");

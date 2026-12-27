@@ -110,6 +110,43 @@ function collectMentionTokens(text: string): ComposerInlineToken[] {
   return matches;
 }
 
+function maskComposerLinks(text: string, mentions: ReadonlyArray<ComposerInlineToken>) {
+  const links = [
+    ...mentions.filter((mention) => mention.type === "mention" && mention.source.startsWith("[")),
+    ...collectComposerContextReferences(text),
+  ];
+  // Invalid caller-supplied offsets can change the length, so replacement order matters.
+  if (
+    links.length < 2 ||
+    links.some(
+      ({ start, end }) =>
+        !Number.isInteger(start) ||
+        !Number.isInteger(end) ||
+        start < 0 ||
+        end < start ||
+        end > text.length,
+    )
+  ) {
+    let masked = text;
+    for (const { start, end } of links) {
+      masked = masked.slice(0, start) + "x".repeat(end - start) + masked.slice(end);
+    }
+    return masked;
+  }
+
+  links.sort((left, right) => left.start - right.start);
+  const parts: string[] = [];
+  let cursor = 0;
+  for (const { start, end } of links) {
+    if (end <= cursor) continue;
+    if (start > cursor) parts.push(text.slice(cursor, start));
+    parts.push("x".repeat(end - Math.max(start, cursor)));
+    cursor = end;
+  }
+  parts.push(text.slice(cursor));
+  return parts.join("");
+}
+
 /**
  * Formulas in composer text, ignoring `$` and `\[` inside file links such as `posts.$postId.tsx`
  * and `t3-context://` references. Links are masked with letters, not spaces, so a leading link
@@ -121,15 +158,7 @@ export function composerMathRanges(
   findMath: FindMathRanges,
   mentions: ReadonlyArray<ComposerInlineToken> = collectMentionTokens(text),
 ) {
-  const links = [
-    ...mentions.filter((mention) => mention.type === "mention" && mention.source.startsWith("[")),
-    ...collectComposerContextReferences(text),
-  ];
-  let masked = text;
-  for (const { start, end } of links) {
-    masked = masked.slice(0, start) + "x".repeat(end - start) + masked.slice(end);
-  }
-  return findMath(masked).map(({ start, end }) => ({
+  return findMath(maskComposerLinks(text, mentions)).map(({ start, end }) => ({
     start,
     end,
     source: text.slice(start, end),

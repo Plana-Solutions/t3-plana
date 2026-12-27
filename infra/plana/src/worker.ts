@@ -263,8 +263,7 @@ export const layer = PolicyApi.make(
         ),
       );
     const parentToken = Option.getOrUndefined(yield* Provisioning.loadParentReader);
-    const provisioningConfig = yield* Provisioning.loadProvisioningConfig;
-    const provisioningEnabled = provisioningConfig !== null;
+    const provisioningConfig = yield* Provisioning.provisioningConfigForStage(stage);
     const authDb = yield* Cloudflare.D1.QueryDatabase(yield* Provisioning.PlanaAuthDb);
     const runtimeFor = Effect.fn("PolicyWorker.runtimeFor")(function* (orgId: string) {
       const current = yield* orgPolicyObjects
@@ -336,7 +335,7 @@ export const layer = PolicyApi.make(
 
     const provisioning = yield* Provisioning.make(
       stage,
-      provisioningEnabled,
+      provisioningConfig,
       executorConnections,
       projectFilesConfig ? parentToken : undefined,
       new Set(buckets.keys()),
@@ -352,6 +351,9 @@ export const layer = PolicyApi.make(
       baseURL: authBaseUrl,
       setup: {
         stage,
+        ...(stage === "dev" && provisioningConfig && "assignment" in provisioningConfig
+          ? { assignedDevOrgId: provisioningConfig.assignment.orgId }
+          : {}),
         email: deliveryEnabled,
         provisioning: (...args) => runSetup(provisioning.command(...args)),
         files: (orgId) => buckets.has(orgId),

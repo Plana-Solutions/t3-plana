@@ -85,25 +85,26 @@ const settings: PlanaAuth.PlanaAuthSettings = {
   secret: Redacted.make("plana-auth-test-secret-with-enough-entropy"),
 };
 
-const testLayer = Layer.mergeAll(
-  policyTestLayer,
-  Layer.effect(
-    PlanaAuth.PlanaAuth,
-    Effect.gen(function* () {
-      const db = yield* Effect.acquireRelease(
-        Effect.sync(() => new NodeSqlite.DatabaseSync(":memory:")),
-        (db) => Effect.sync(() => db.close()),
-      );
-      const auth = yield* PlanaAuth.make(settings).pipe(
-        Effect.provideService(Database, { provider: "sqlite", runtime: Effect.succeed(db) }),
-      );
-      const { options } = yield* auth.auth;
-      yield* Effect.promise(async () => (await getMigrations(options)).runMigrations());
-      return auth;
-    }),
-  ),
-  Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
-).pipe(Layer.provideMerge(Layer.succeed(RuntimeContext, testRuntime)));
+const testLayer = (config = settings) =>
+  Layer.mergeAll(
+    policyTestLayer,
+    Layer.effect(
+      PlanaAuth.PlanaAuth,
+      Effect.gen(function* () {
+        const db = yield* Effect.acquireRelease(
+          Effect.sync(() => new NodeSqlite.DatabaseSync(":memory:")),
+          (db) => Effect.sync(() => db.close()),
+        );
+        const auth = yield* PlanaAuth.make(config).pipe(
+          Effect.provideService(Database, { provider: "sqlite", runtime: Effect.succeed(db) }),
+        );
+        const { options } = yield* auth.auth;
+        yield* Effect.promise(async () => (await getMigrations(options)).runMigrations());
+        return auth;
+      }),
+    ),
+    Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
+  ).pipe(Layer.provideMerge(Layer.succeed(RuntimeContext, testRuntime)));
 
 const withRequest = (url: string, init: RequestInit) =>
   Effect.provideService(
@@ -331,7 +332,33 @@ const verifyFromJwks = Effect.fn("test.verifyFromJwks")(function* (
   }).pipe(Effect.provideServiceEffect(Jwks.Jwks, Jwks.makeLocal(keySet)));
 });
 
-it.layer(testLayer)("BetterAuth for Plana", (it) => {
+it.effect("rejects unassigned dev setup before reserving a slug", () =>
+  Effect.gen(function* () {
+    const request = (extra: Record<string, unknown>) =>
+      callAuth(
+        "/api/plana-auth/plana/customer-setup",
+        provisionRequest({
+          stage: "dev",
+          slug: "unassigned",
+          name: "Unassigned",
+          apply: true,
+          ...extra,
+        }),
+      );
+    assert.equal((yield* request({ action: "start" })).status, 409);
+    assert.equal((yield* request({})).status, 409);
+    assert.deepInclude(yield* readJson(yield* request({ apply: false })), { organizationId: null });
+  }).pipe(
+    Effect.provide(
+      testLayer({
+        ...settings,
+        setup: { ...settings.setup!, assignedDevOrgId: "internal" },
+      }),
+    ),
+  ),
+);
+
+it.layer(testLayer())("BetterAuth for Plana", (it) => {
   it.effect(
     "invites an admin, who sets a password, signs in and gets a token naming the organization",
     () =>

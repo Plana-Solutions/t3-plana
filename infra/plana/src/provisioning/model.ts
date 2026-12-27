@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import { executorOrigin } from "../../../executor/src/origin.ts";
 import {
@@ -150,19 +151,77 @@ export const Progress = Schema.Struct({
 });
 export type Progress = typeof Progress.Type;
 
-export const loadProvisioningConfig = Config.all({
+const commonConfig = {
   accountId: optionalNonEmptyString("PLANA_PROVISION_CF_ACCOUNT_ID"),
-  cloudflareToken: optionalNonEmptyRedacted("PLANA_PROVISION_CF_TOKEN"),
-  infisicalToken: optionalNonEmptyRedacted("PLANA_PROVISION_INFISICAL_TOKEN"),
   nextOrg: optionalNonEmptyString("PLANA_NEXT_ORG"),
   nextDevelopers: optionalNonEmptyString("PLANA_NEXT_DEVELOPERS"),
-  nextMaintainer: optionalNonEmptyString("PLANA_NEXT_MAINTAINER"),
-  nextPassword: optionalNonEmptyRedacted("PLANA_NEXT_PASSWORD"),
   propertyBase: optionalNonEmptyString("PLANA_PROPERTY_BASE"),
   propertyCommit: optionalNonEmptyString("PLANA_PROPERTY_COMMIT"),
+};
+
+const standardConfig = Config.all({
+  ...commonConfig,
+  cloudflareToken: optionalNonEmptyRedacted("PLANA_PROVISION_CF_TOKEN"),
+  infisicalToken: optionalNonEmptyRedacted("PLANA_PROVISION_INFISICAL_TOKEN"),
+  nextMaintainer: optionalNonEmptyString("PLANA_NEXT_MAINTAINER"),
+  nextPassword: optionalNonEmptyRedacted("PLANA_NEXT_PASSWORD"),
   nextOrigin: optionalNonEmptyString("PLANA_NEXT_ORIGIN").pipe(
     Config.map(Option.orElseSome(() => executorNextOrigin)),
   ),
 }).pipe(Config.map((fields) => Option.getOrNull(Option.all(fields))));
 
-export type ProvisioningConfig = NonNullable<Config.Success<typeof loadProvisioningConfig>>;
+export type ProvisioningConfig = NonNullable<Config.Success<typeof standardConfig>>;
+
+export const DevAssignment = Schema.Struct({
+  orgId: OrgId,
+  storage: Storage,
+  executor: Schema.Struct({ ...Executor.fields, fileKey: FileKey }),
+  assessment: Schema.Struct({ app: Id, deployment: Id, profile: OutcomeProfile }),
+});
+
+export type ExistingDevConfig = Pick<
+  ProvisioningConfig,
+  | "accountId"
+  | "cloudflareToken"
+  | "infisicalToken"
+  | "nextOrg"
+  | "nextDevelopers"
+  | "propertyBase"
+  | "propertyCommit"
+> & {
+  readonly assignment: typeof DevAssignment.Type;
+  readonly nextOrigin: typeof executorNextOrigin;
+};
+
+const decodeAssignment = Schema.decodeOption(Schema.fromJsonString(DevAssignment));
+
+export const provisioningConfigForStage = Effect.fn("Provisioning.config")(function* (
+  stage: string,
+) {
+  if (stage !== "dev") return yield* standardConfig;
+  const raw = yield* Config.option(Config.String("PLANA_DEV_ASSIGNMENT"));
+  if (Option.isNone(raw)) return yield* standardConfig;
+  const assignment = decodeAssignment(raw.value);
+  const fields = Option.all(
+    yield* Config.all({
+      ...commonConfig,
+      internal: optionalNonEmptyString("PLANA_INTERNAL_ORG_ID"),
+      cloudflareToken: optionalNonEmptyRedacted("PLANA_DEV_TOKEN_READER"),
+      infisicalToken: optionalNonEmptyRedacted("PLANA_DEV_FILE_READER"),
+    }),
+  );
+  if (
+    Option.isNone(assignment) ||
+    Option.isNone(fields) ||
+    Option.isNone(yield* optionalNonEmptyRedacted("PLANA_PARENT_READER")) ||
+    assignment.value.orgId !== fields.value.internal ||
+    assignment.value.assessment.app !== assignment.value.executor.app ||
+    assignment.value.assessment.deployment !== assignment.value.executor.deployment
+  )
+    return yield* Effect.die("Invalid development assignment, assessment or readers");
+  return {
+    ...fields.value,
+    assignment: assignment.value,
+    nextOrigin: executorNextOrigin,
+  } satisfies ExistingDevConfig;
+});

@@ -25,7 +25,7 @@ import {
   Storage,
   StorageBlock,
   consentRedirect,
-  loadProvisioningConfig,
+  provisioningConfigForStage,
   type Block,
   type ProvisioningAction,
   type ReportingSelection,
@@ -59,7 +59,7 @@ const decodeProgress = Schema.decodeUnknownEffect(
   }),
 );
 
-export { loadProvisioningConfig };
+export { provisioningConfigForStage };
 
 const legacyConnections = Config.schema(
   Schema.fromJsonString(
@@ -103,7 +103,7 @@ const implementation = Workflows.layer(
   Effect.gen(function* () {
     const db = yield* Cloudflare.D1.QueryDatabase(yield* PlanaAuthDb);
     const objects = OrgPolicyObject.euOrgObjects(yield* OrgPolicyObject.OrgPolicyObject);
-    const config = yield* loadProvisioningConfig;
+    const config = yield* provisioningConfigForStage((yield* Alchemy.Stack).stage);
     const parentToken = Option.getOrUndefined(yield* loadParentReader);
     const { ids: legacyIds } = yield* loadExecutorConnections;
 
@@ -134,7 +134,11 @@ const implementation = Workflows.layer(
           .run()
           .pipe(Effect.as(false));
 
-      if (!config || !parentToken) {
+      if (
+        !config ||
+        !parentToken ||
+        ("assignment" in config && (stage !== "dev" || orgId !== config.assignment.orgId))
+      ) {
         yield* Activity.make({
           name: "reject-unconfigured",
           success: Schema.Boolean,
@@ -156,7 +160,11 @@ const implementation = Workflows.layer(
             );
           }
           const outcome = yield* provideOutboundHttp(
-            provisionStorage(config, { orgId, stage }),
+            "assignment" in config
+              ? verifyAccess(config, config.assignment.storage).pipe(
+                  Effect.as(config.assignment.storage),
+                )
+              : provisionStorage(config, { orgId, stage }),
           ).pipe(Effect.exit);
           if (Exit.isFailure(outcome)) {
             const first = outcome.cause.reasons[0];
@@ -335,7 +343,7 @@ const isValidConsentCallback = (raw: string) => {
 
 export const make = Effect.fn("Provisioning.make")(function* (
   stage: string,
-  enabled: boolean,
+  config: Effect.Success<ReturnType<typeof provisioningConfigForStage>>,
   legacy: Effect.Success<typeof loadExecutorConnections>,
   parentToken: Redacted.Redacted<string> | undefined,
   legacyBuckets: ReadonlySet<string>,
@@ -354,7 +362,13 @@ export const make = Effect.fn("Provisioning.make")(function* (
       const current = yield* read(db, orgId);
       if (action !== "status") {
         const environment = yield* decodeStage(stage).pipe(Effect.orDie);
-        if (!enabled || !parentToken || legacyBuckets.has(orgId) || legacy.byOrg.has(orgId))
+        if (
+          !config ||
+          !parentToken ||
+          legacyBuckets.has(orgId) ||
+          legacy.byOrg.has(orgId) ||
+          ("assignment" in config && (stage !== "dev" || orgId !== config.assignment.orgId))
+        )
           return null;
 
         // A pending run may have been started by an older workflow version.
@@ -378,6 +392,11 @@ export const make = Effect.fn("Provisioning.make")(function* (
             .get(yield* executionId(current))
             .signal(consentSubmitted, consentCallback.trim());
         } else if (action === "start" && !current) {
+          if (
+            "assignment" in config &&
+            (selection.outcomeProfile ?? "standard") !== config.assignment.assessment.profile
+          )
+            return null;
           yield* db
             .prepare(
               "INSERT OR IGNORE INTO plana_provisioning(org_id,reporting_id,outcome_profile) VALUES (?,?,?)",

@@ -59,6 +59,7 @@ export const CustomerResult = Schema.Struct({
 
 export interface SetupConfig {
   readonly stage: string;
+  readonly assignedDevOrgId?: string;
   readonly email: boolean;
   readonly provisioning: (
     orgId: string,
@@ -99,6 +100,15 @@ const provisionCustomer = async (
     });
   }
   const created = !org && input.apply && (!input.action || input.action === "start");
+  if (
+    setup.stage === "dev" &&
+    setup.assignedDevOrgId &&
+    (created || (input.action === "start" && input.organizationId !== setup.assignedDevOrgId))
+  ) {
+    throw new APIError("CONFLICT", {
+      message: "Only the assigned development organization can be provisioned",
+    });
+  }
   if (created) {
     org = await organizations.createOrganization({
       organization: {
@@ -138,7 +148,8 @@ const provisionCustomer = async (
       !input.organizationId ||
       setup.files(organizationId) ||
       setup.executor(organizationId) ||
-      (await organizations.countMembers({ organizationId })) > 0
+      (!(setup.stage === "dev" && setup.assignedDevOrgId === organizationId) &&
+        (await organizations.countMembers({ organizationId })) > 0)
     ) {
       throw new APIError("CONFLICT", {
         message: "Existing organization requires an explicit ID and an empty configuration",

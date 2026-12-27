@@ -143,10 +143,10 @@ export function pdfFindIncludes(text: string, query: string) {
 
 /** Which text runs hold part of a case-insensitive match, when pdf.js splits words across spans. */
 export function pdfFindMatchRuns(runs: readonly string[], query: string) {
-  const { text, owner } = pdfFindText(runs);
   const needle = foldPdfFindCharacters(query).replace(/\s+/g, " ");
   const hits = runs.map(() => false);
   if (!needle.trim()) return hits;
+  const { text, owner } = pdfFindText(runs);
   for (
     let match = text.indexOf(needle);
     match !== -1;

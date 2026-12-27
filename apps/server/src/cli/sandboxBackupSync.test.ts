@@ -6,12 +6,16 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { makeSandboxBackupSync } from "./sandboxBackupSync.ts";
+import { runSandboxBoot, SandboxBootStepError } from "./sandboxBoot.ts";
 
 const TestLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest);
 
@@ -192,5 +196,72 @@ describe("sandboxBackupSync", () => {
         expect(r2.objects.has("env-1/files/secrets/key.json")).toBe(false);
         expect(r2.objects.has("env-1/files/attachments/doc.tmp")).toBe(true);
       }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+  );
+
+  it.effect("flushes the latest edit after interrupting a recovery upload on shutdown", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const stateDir = yield* fs.makeTempDirectoryScoped();
+      const settings = NodePath.join(stateDir, "settings.json");
+      const r2 = makeFakeR2();
+      const uploading = yield* Deferred.make<string>();
+      const shutdown = yield* Deferred.make<void>();
+      const interrupted = yield* Deferred.make<void>();
+      let puts = 0;
+      const httpClient = HttpClient.make((request) => {
+        if (request.method === "PUT" && ++puts === 1) {
+          const body =
+            request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
+          return Deferred.succeed(uploading, body).pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+          );
+        }
+        return r2.httpClient.execute(request);
+      });
+      const backup = yield* makeSandboxBackupSync(stateDir).pipe(
+        Effect.provideService(HttpClient.HttpClient, httpClient),
+      );
+      const offline = new SandboxBootStepError({
+        reason: "backup_credentials_failed",
+        detail: "offline",
+      });
+      let attempts = 0;
+      const fiber = yield* Effect.forkChild(
+        runSandboxBoot(
+          {
+            stateDir,
+            statusPath: NodePath.join(stateDir, "status.json"),
+            serverArgs: ["--port", "3773"],
+            serverPort: 3773,
+            backupToken: "test",
+            backupCredentialsUrl: "https://backup.example.test",
+          },
+          {
+            dbExists: () => Effect.succeed(true),
+            writeStatus: () => Effect.void,
+            fetchBackupTarget: () =>
+              Effect.suspend(() =>
+                ++attempts === 1 ? Effect.fail(offline) : Effect.succeed(TEST_CREDS),
+              ),
+            restoreFiles: () => Effect.die("unexpected restore"),
+            runCommand: () => Effect.die("unexpected restore command"),
+            probeServerReady: () => Effect.succeed(true),
+            startLongLived: () => Effect.succeed({ exited: Effect.never }),
+            syncFiles: (target) => backup.sync(target).pipe(Effect.orDie),
+            awaitShutdownSignal: Deferred.await(shutdown),
+          },
+        ),
+      );
+      yield* fs.writeFileString(settings, '{"v":1}');
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* Deferred.await(uploading)).toBe('{"v":1}');
+      yield* fs.writeFileString(settings, '{"v":2}');
+      yield* Deferred.succeed(shutdown, undefined);
+      yield* Fiber.join(fiber);
+      expect(yield* Deferred.isDone(interrupted)).toBe(true);
+      expect(puts).toBe(2);
+      expect(new TextDecoder().decode(r2.objects.get("env-1/files/settings.json"))).toBe('{"v":2}');
+    }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 });

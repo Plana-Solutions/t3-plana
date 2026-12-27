@@ -130,15 +130,22 @@ function pdfFindText(runs: readonly string[]) {
   return { text, owner };
 }
 
-/** Whether a page's text holds the query, under the same rules as `pdfFindMatchRuns`, without
- * mapping characters back to runs: the page scan checks every page on each query. */
-export function pdfFindIncludes(text: string, query: string) {
-  const needle = foldPdfFindCharacters(query).replace(/\s+/g, " ");
-  if (!needle.trim()) return false;
+export function pdfFindNeedle(query: string) {
+  return query.trim() ? foldPdfFindCharacters(query).replace(/\s+/g, " ") : "";
+}
+
+export function pdfFindPageText(text: string) {
   return foldPdfFindCharacters(text)
     .replace(/(\p{L})-\n(?=\p{L})/gu, "$1")
-    .replace(/\s+/g, " ")
-    .includes(needle);
+    .replace(/\s+/g, " ");
+}
+
+export function pdfFindPages(pages: readonly string[], needle: string) {
+  const found: number[] = [];
+  if (!needle) return found;
+  for (let index = 0; index < pages.length; index++)
+    if (pages[index]!.includes(needle)) found.push(index);
+  return found;
 }
 
 /** Which text runs hold part of a case-insensitive match, when pdf.js splits words across spans. */

@@ -33,8 +33,10 @@ import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
 import { openPdf } from "./pdfDocument";
 import {
   currentPdfPage,
-  pdfFindIncludes,
   pdfFindMatchRuns,
+  pdfFindNeedle,
+  pdfFindPageText,
+  pdfFindPages,
   pdfPageOffsets,
   pdfPageScrollTop,
   pdfPageText,
@@ -299,6 +301,7 @@ export default function PdfViewer(props: {
   const [scrolled, setScrolled] = useState({ top: 0, width: 0, pdf });
   const [findOpen, setFindOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const findCache = useRef<{ pdf: PDFDocumentProxy; pages: readonly string[] } | null>(null);
   const [matches, setMatches] = useState<number[]>([]);
   const [finding, setFinding] = useState(false);
   const [findError, setFindError] = useState<string | null>(null);
@@ -383,6 +386,7 @@ export default function PdfViewer(props: {
       .finally(() => clearTimeout(timeout));
     return () => {
       disposed = true;
+      findCache.current = null;
       submitPassword.current = null;
       controller.abort();
       clearTimeout(timeout);
@@ -502,23 +506,34 @@ export default function PdfViewer(props: {
   }, [firstMatch]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Debounce pdf.js text extraction and cancel obsolete searches when the query or document changes.
   useEffect(() => {
-    if (!pdf || !query.trim()) {
+    const needle = pdfFindNeedle(query);
+    if (!pdf || !needle) {
       // oxlint-disable-next-line react/set-state-in-effect -- A blank query cancels the previous search.
       setFinding(false);
       return;
     }
+    const cache = findCache.current;
+    const pages = cache?.pdf === pdf ? cache.pages : null;
     let cancelled = false;
+    const delay = pages ? 0 : 250;
     const timer = setTimeout(() => {
+      setMatch(0);
+      if (pages) {
+        setMatches(pdfFindPages(pages, needle));
+        setFinding(false);
+        return;
+      }
       setFinding(true);
       setFindError(null);
       setMatches([]);
-      setMatch(0);
       void (async () => {
+        const texts: string[] = [];
         const found: number[] = [];
         const sizes: number[] = [];
         let size = 0;
         for (let index = 0; index < pdf.numPages; index++) {
           const page = await pdf.getPage(index + 1);
+          if (cancelled) return;
           const pageSize = page.getViewport({ scale: 1 });
           sizes.push(pageSize.height / pageSize.width);
           const content = await page.getTextContent();
@@ -529,7 +544,9 @@ export default function PdfViewer(props: {
             throw new Error(
               m(msg("This PDF has too much text to search. Save it to search in another app.")),
             );
-          if (!pdfFindIncludes(text, query)) continue;
+          const normalized = pdfFindPageText(text);
+          texts.push(normalized);
+          if (!normalized.includes(needle)) continue;
           found.push(index);
           if (found.length > 1) continue;
           // Pages up to the first hit are measured, so its jump lands before the scan finishes.
@@ -537,6 +554,7 @@ export default function PdfViewer(props: {
           setMatches([index]);
         }
         if (cancelled) return;
+        findCache.current = { pdf, pages: texts };
         setRatios(sizes);
         setMatches(found);
       })()
@@ -547,7 +565,7 @@ export default function PdfViewer(props: {
         .finally(() => {
           if (!cancelled) setFinding(false);
         });
-    }, 250);
+    }, delay);
     return () => {
       cancelled = true;
       clearTimeout(timer);

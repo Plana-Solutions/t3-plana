@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   currentPdfPage,
-  pdfFindIncludes,
   pdfFindMatchRuns,
+  pdfFindNeedle,
+  pdfFindPageText,
+  pdfFindPages,
   pdfPageOffsets,
   pdfPageScrollTop,
   visiblePdfPages,
@@ -46,13 +48,18 @@ describe("pdfFindMatchRuns", () => {
   });
 
   it("finds the same pages the highlights do", () => {
-    const page = "Q3 quarterly\noutlook ahead, the quar-\nterly report";
-    expect(pdfFindIncludes(page, "Quarterly  OUTLOOK")).toBe(true);
-    expect(pdfFindIncludes(page, "quarterly report")).toBe(true);
-    expect(pdfFindIncludes(page, "bud-get")).toBe(false);
-    expect(pdfFindIncludes(page, " ")).toBe(false);
+    const pages = [
+      "Q3 quarterly\noutlook ahead, the quar-\nterly report",
+      "ΟΣ",
+      "Quarterly report",
+    ].map(pdfFindPageText);
+    const find = (query: string) => pdfFindPages(pages, pdfFindNeedle(query));
+    expect(find("Quarterly  OUTLOOK")).toEqual([0]);
+    expect(find("quarterly report")).toEqual([0, 2]);
+    expect(find("bud-get")).toEqual([]);
+    expect(find(" ")).toEqual([]);
 
-    expect(pdfFindIncludes("ΟΣ", "οσ")).toBe(true);
+    expect(find("οσ")).toEqual([1]);
     expect(pdfFindMatchRuns(["Ο", "Σ"], "ΟΣ")).toEqual([true, true]);
   });
 });

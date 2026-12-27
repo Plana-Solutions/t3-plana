@@ -75,12 +75,30 @@ describe("evaluateBackups", () => {
     expect(evaluateBackups([archive(key, BACKUP_MAX_AGE_MS + 1)], NOW_MS).status).toBe("stale");
   });
 
+  it("a late retry cannot mask a stale backup or outrank a newer capture on another page", () => {
+    const retry = archive("executor-20261206T020000Z.tar.zst.age", 0);
+    const latest = archive("executor-20261207T020000Z.tar.zst.age", HOUR_MS);
+    expect(evaluateBackups([retry], NOW_MS)).toMatchObject({
+      status: "stale",
+      ageMs: 52 * HOUR_MS,
+    });
+    expect(evaluateBackups([retry], NOW_MS, latest)).toMatchObject({
+      status: "stale",
+      newest: latest,
+      ageMs: 28 * HOUR_MS,
+    });
+    expect(evaluateBackups([latest], NOW_MS, retry)).toMatchObject({ newest: latest });
+  });
+
   it("ignores empty objects and other keys", () => {
     const result = evaluateBackups(
       [
         archive("executor-20261208T020000Z.tar.zst.age", HOUR_MS, 0),
         archive("executor-20261208T020000Z.tmp", HOUR_MS),
         archive("notes.txt", HOUR_MS),
+        archive("executor-20261208T060601Z.tar.zst.age", 0),
+        archive("executor-20261131T020000Z.tar.zst.age", 0),
+        archive("executor-unknown.tar.zst.age", 0),
       ],
       NOW_MS,
     );

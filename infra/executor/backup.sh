@@ -9,32 +9,59 @@ if ! command -v age >/dev/null || ! command -v zstd >/dev/null; then
   DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -q age zstd
 fi
 
+umask 077
 stage=/var/lib/executor-backup
-mkdir -p "$stage"
-find "$stage" -mindepth 1 -delete
-name="executor-$(date -u +%Y%m%dT%H%M%SZ).tar.zst.age"
-ARCHIVE="$stage/$name"
+mkdir -p "$stage/pending"
+exec 9>"$stage/backup.lock"
+flock -n 9 || { echo "Another Executor backup is running" >&2; exit 1; }
 
-# An unmounted disk would archive an empty directory that still looks like a fresh backup.
-mountpoint -q "$DATA_DIR" || { echo "$DATA_DIR is not mounted" >&2; exit 1; }
-trap 'rm -f "$ARCHIVE"; systemctl start "$EXECUTOR_UNIT"' EXIT
+# Only completed encrypted archives enter pending. An interrupted write stays out of retries.
+name="executor-$(date -u +%Y%m%dT%H%M%SZ).tar.zst.age"
+archive="$stage/pending/$name"
+[[ ! -e "$archive" ]] || { echo "Backup $name already pending" >&2; exit 1; }
+scratch="$stage/incomplete"
+has_data() {
+  mountpoint -q "$DATA_DIR" &&
+    find "${DATA_DIR%/}" -path "${DATA_DIR%/}/lost+found" -prune -o -type f -size +0c -print -quit | grep -q .
+}
+has_data || { echo "Executor volume is missing or empty" >&2; exit 1; }
+
+trap 'systemctl start "$EXECUTOR_UNIT"; rm -f "$scratch"' EXIT
 trap 'exit 1' INT TERM
 stopped=$(date +%s.%N)
 systemctl stop "$EXECUTOR_UNIT"
-tar -C "$DATA_DIR" --exclude=./lost+found -cf - . | zstd -q -T0 | age -r "$AGE_RECIPIENT" >"$ARCHIVE"
+has_data || { echo "Executor volume became empty after shutdown" >&2; exit 1; }
+tar -C "$DATA_DIR" --exclude=./lost+found -cf - . | zstd -q -T0 | age -r "$AGE_RECIPIENT" >"$scratch"
+test -s "$scratch"
+mv "$scratch" "$archive"
 systemctl start "$EXECUTOR_UNIT"
+trap - EXIT
 echo "Executor was stopped $(awk -v a="$stopped" -v b="$(date +%s.%N)" 'BEGIN { printf "%.1f", b - a }') s"
 
-if [ ! -s "$ARCHIVE" ]; then
-  echo "Refusing to upload an empty Executor backup" >&2
-  exit 1
-fi
+# A lost PUT response can leave the key locked in R2. Never replace it or discard the
+# local ciphertext on a conflict unless the remote object matches byte for byte.
+r2() {
+  printf 'user = "%s:%s"\n' "$R2_ACCESS_KEY_ID" "$R2_SECRET_ACCESS_KEY" |
+    curl -fsS --max-time 900 --aws-sigv4 "aws:amz:auto:s3" -K - "$@"
+}
+upload() {
+  local file=$1 url="$R2_URL/${1##*/}"
+  if r2 --retry 3 -H 'If-None-Match: *' --upload-file "$file" -o /dev/null -w '%{http_code}' "$url" | grep -qx 200 ||
+      r2 "$url" | cmp -s "$file" -; then
+    echo "Verified upload of ${file##*/}"
+    rm -f "$file"
+  else
+    echo "Unconfirmed upload, retained $file" >&2
+    return 1
+  fi
+}
 
-# Upload before the health check, so a restart that broke Executor still leaves this copy.
-# Pass credentials via curl config on stdin so they never appear in process argv.
-printf 'user = "%s:%s"\n' "$R2_ACCESS_KEY_ID" "$R2_SECRET_ACCESS_KEY" | \
-  curl -sS --fail-with-body --retry 3 --max-time 900 --aws-sigv4 "aws:amz:auto:s3" \
-    -K - --upload-file "$ARCHIVE" "$R2_URL/$name"
-echo "Uploaded $name ($(stat -c %s "$ARCHIVE") bytes)"
+# A stale retry must not block today's copy. Retry one older archive per run to bound network time.
+upload "$archive"
+shopt -s nullglob
+for pending in "$stage"/pending/executor-*.tar.zst.age; do
+  upload "$pending"
+  break
+done
 curl -sf -o /dev/null --max-time 2 --retry 120 --retry-delay 1 --retry-max-time 120 --retry-all-errors "$HEALTH_URL" ||
   { echo "Executor is not healthy after the backup" >&2; exit 1; }

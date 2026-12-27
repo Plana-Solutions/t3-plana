@@ -89,6 +89,8 @@ export interface SandboxBootDeps {
 }
 
 const CREDENTIALS_REFRESH_MARGIN_MS = 5 * 60_000;
+const CREDENTIAL_RETRIES = 4;
+const CREDENTIAL_RETRY_DELAY = "2 seconds";
 const SERVER_READY_TIMEOUT = Duration.seconds(30);
 
 const r2Env = (config: SandboxBootConfig): Readonly<Record<string, string>> => ({
@@ -148,12 +150,15 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
     fetchTarget &&
     (yield* fetchTarget.pipe(
       Effect.tapError(() => (needsRestore ? restoring : Effect.void)),
-      Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 4 }),
+      Effect.retry({
+        schedule: Schedule.spaced(CREDENTIAL_RETRY_DELAY),
+        times: needsRestore ? CREDENTIAL_RETRIES : 0,
+      }),
       Effect.catch((error) =>
         needsRestore
           ? Effect.fail(error)
           : Effect.logWarning(
-              "Backup credentials unavailable on boot; continuing with existing database without backups.",
+              "Backup credentials unavailable on boot. Retrying in the background.",
               { detail: error.detail },
             ).pipe(Effect.as(undefined)),
       ),
@@ -285,13 +290,18 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
     if (backupTarget) {
       yield* begin(backupTarget);
     } else {
-      yield* Effect.sleep("30 seconds").pipe(
-        Effect.andThen(fetchTarget),
-        Effect.retry(Schedule.forever),
+      // The first request already failed. Finish the boot retry budget before slowing down.
+      yield* fetchTarget.pipe(
+        Effect.delay(CREDENTIAL_RETRY_DELAY),
+        Effect.retry({ times: CREDENTIAL_RETRIES - 1 }),
+        Effect.catch(() =>
+          fetchTarget.pipe(Effect.delay("30 seconds"), Effect.retry(Schedule.forever)),
+        ),
         Effect.tap(() =>
           Effect.logInfo("Backup credentials recovered; starting Litestream and file sync."),
         ),
-        Effect.flatMap(begin),
+        // Shutdown must not interrupt between starting replication and registering the final sync.
+        Effect.flatMap((target) => Effect.uninterruptible(begin(target))),
         Effect.forkScoped,
       );
     }

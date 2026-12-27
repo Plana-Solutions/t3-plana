@@ -32,7 +32,14 @@ vp install --frozen-lockfile
 # check:changed diffs against the merge base with the base branch: origin/main,
 # or the branch in CRABBOX_GATE_BASE (e.g. origin/merge/upstream-2026-12-07) for
 # work stacked on another branch, so only the caller's own changes are checked.
+# Choose the comparison before fetching. On a raw sync this also defines HEAD.
+positional=""
 base="${CRABBOX_GATE_BASE:-main}"
+if [ "$#" -gt 0 ] && [[ "$1" != -* ]]; then
+  positional="$1"
+  base="$positional"
+  shift
+fi
 base="${base#refs/remotes/}"; base="${base#refs/heads/}"; base="${base#origin/}"
 base_ref="refs/remotes/origin/$base"
 # An unpushed HEAD arrives as files without .git; then put the base branch's tip
@@ -55,6 +62,9 @@ if ! git rev-parse -q --verify HEAD >/dev/null; then
     git checkout-index --stdin -z
   # Older git skips the index refresh on reset -q; without it every file looks modified.
   git update-index -q --refresh >/dev/null || true
+elif [ -n "$positional" ] && git rev-parse -q --verify --end-of-options "$positional^{commit}" >/dev/null; then
+  # A seeded checkout can also compare against an existing local ref or commit.
+  base_ref="$positional"
 elif ! git rev-parse -q --verify "$base_ref" >/dev/null; then
   phase "fetch origin/$base"
   git fetch --no-tags --filter=blob:none origin "refs/heads/$base:$base_ref"
@@ -82,7 +92,7 @@ $untracked"
   return 1
 }
 
-if needs_chromium "$@"; then
+if [ -n "$positional" ] || needs_chromium "$@"; then
   phase "Playwright Chromium"
   node apps/web/node_modules/playwright/cli.js install --only-shell chromium
   browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
@@ -95,8 +105,6 @@ else
   phase "skip Chromium (no browser tests)"
 fi
 
-phase "check:changed against origin/$base ($(nproc) cores)"
-# A base ref passed as an argument still wins over CRABBOX_GATE_BASE.
-if [ $# -eq 0 ] || [[ "$1" == -* ]]; then set -- "$base_ref" "$@"; fi
-CI=1 vp run check:changed "$@"
+phase "check:changed against $base_ref ($(nproc) cores)"
+CI=1 vp run check:changed "$base_ref" "$@"
 phase "done"

@@ -37,6 +37,17 @@ const ADAPTED_UPSTREAM_SOURCES = [
   },
 ];
 
+const EXACT_MIRRORED_ACTIONS = [
+  {
+    upstream: ".github/actions/ci-changes/action.yml",
+    depot: ".depot/actions/ci-changes/action.yml",
+  },
+  {
+    upstream: ".github/actions/setup-apt-mirrors/action.yml",
+    depot: ".depot/actions/setup-apt-mirrors/action.yml",
+  },
+];
+
 const decodeWorkflow = Schema.decodeUnknownSync(
   fromYaml(Schema.Struct({ jobs: Schema.Record(Schema.String, Schema.Unknown) })),
 );
@@ -46,6 +57,16 @@ const workflowJobNames = (relPath: string) =>
 const DOCUMENTED_DEPOT_CI_OMITTED_JOBS = new Set<string>(["mobile_native_static_analysis"]);
 
 describe("Depot CI parity with upstream .github/", () => {
+  it.each(EXACT_MIRRORED_ACTIONS)(
+    "keeps $depot byte-identical to $upstream",
+    ({ upstream, depot }) => {
+      expect(
+        readRepoFile(depot),
+        `${depot} drifted from ${upstream}. Fix: copy ${upstream} to ${depot}.`,
+      ).toBe(readRepoFile(upstream));
+    },
+  );
+
   it.each(ADAPTED_UPSTREAM_SOURCES)(
     "tracks upstream changes to $upstream in $depot",
     ({ upstream, depot, sha256: expectedHash }) => {
@@ -69,9 +90,7 @@ describe("Depot CI parity with upstream .github/", () => {
   it("preserves required Depot adjustments in .depot/workflows/ci.yml", () => {
     const ci = readRepoFile(".depot/workflows/ci.yml");
     expect(ci).not.toMatch(/runs-on:\s*(?:blacksmith-|macos-)/);
-    expect(ci).toContain("uses: ./.github/actions/ci-changes");
-    expect(ci).toContain("uses: ./.github/actions/setup-apt-mirrors");
-    expect(ci).toContain("uses: ./.depot/actions/setup-ci-deps");
+    expect(ci).not.toContain("./.github/actions/");
     expect(ci).not.toMatch(/^\s*id-token:\s*write\b/m);
     expect(ci).toContain("task-cache-write-token:");
     expect(ci).toContain("vp run graft:check");

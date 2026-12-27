@@ -351,7 +351,8 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   copy of the workspace, so it copies `packages/sandbox-core/deps` next to upstream's own tarball
   folders. `node scripts/release-smoke.ts` from the repo root.
 - **Depot CI mirrors upstream `.github/` CI without drift.** Upstream `.github/workflows/{ci,agent-context-budget}.yml`
-  and `.github/actions/setup-ci-deps/action.yml` stay mirrored into `.depot/` with Depot runner/cache/graft deltas intact. Reuse the upstream change detection and apt mirror actions directly. `scripts/depot-ci-parity.test.ts`.
+  and `.github/actions/{ci-changes,setup-apt-mirrors,setup-ci-deps}/action.yml` stay mirrored into
+  `.depot/` with Depot runner/cache/graft deltas intact. `scripts/depot-ci-parity.test.ts`.
 - **Executor backups are object-locked and freshness-monitored.** The `executor-backups` R2 bucket
   carries a 30-day `Age` object lock rule so a compromised upload token cannot delete or overwrite
   recent backups, and a scheduled Cloudflare Worker (`ExecutorBackupMonitor`) alerts via

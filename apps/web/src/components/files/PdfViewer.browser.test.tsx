@@ -13,8 +13,7 @@ vi.mock(import("pdfjs-dist/build/pdf.worker.min.mjs?url"), async () => {
   };
 });
 
-// Holds one page's Find text until the test opens it, so a scan can be observed mid-flight.
-const findGate = vi.hoisted(() => ({ page: 0, open: () => {}, opened: Promise.resolve() }));
+const findReads = vi.hoisted(() => vi.fn<(page: number) => void>());
 vi.mock(import("./pdfDocument"), async (importOriginal) => {
   const actual = await importOriginal();
   return {
@@ -25,11 +24,13 @@ vi.mock(import("./pdfDocument"), async (importOriginal) => {
         const getPage = document.getPage.bind(document);
         document.getPage = async (number) => {
           const page = await getPage(number);
-          const getTextContent = page.getTextContent.bind(page);
-          page.getTextContent = async (params) => {
-            if (number === findGate.page) await findGate.opened;
-            return getTextContent(params);
-          };
+          if (!vi.isMockFunction(page.getTextContent)) {
+            const getTextContent = page.getTextContent.bind(page);
+            page.getTextContent = vi.fn((params) => {
+              findReads(number);
+              return getTextContent(params);
+            });
+          }
           return page;
         };
         return document;
@@ -78,6 +79,7 @@ function testPdf(
 }
 
 it("fits the width, then finds split and rotated text and jumps to its page", async () => {
+  findReads.mockClear();
   const url = URL.createObjectURL(testPdf());
   try {
     const container = document.createElement("div");
@@ -108,6 +110,8 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
       ).toEqual(["Quarter", "ly outlook"]),
     );
 
+    expect(findReads.mock.calls).toEqual([[1], [2]]);
+    findReads.mockClear();
     await find.fill("budget");
     await expect.element(screen.getByText("2 / 2 pages")).toBeVisible();
     await expect.element(screen.getByRole("status")).toHaveTextContent("1/1");
@@ -142,6 +146,20 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
     await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
     await expect.element(find).toHaveFocus();
     await expect.element(find).toHaveValue("");
+    await find.fill("outlook");
+    await expect.element(screen.getByText("1 / 2 pages")).toBeVisible();
+    await expect.element(screen.getByRole("status")).toHaveTextContent("1/1");
+    expect(findReads).not.toHaveBeenCalled();
+
+    // A new revision can reuse the same URL and title.
+    await screen.rerender(<PdfViewer key="revision" src={url} title="Planning PDF" />);
+    await expect.element(screen.getByText("1 / 2 pages")).toBeVisible();
+    (screen.getByRole("region", { name: "Planning PDF" }).element() as HTMLElement).focus();
+    await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+    await screen.getByRole("searchbox", { name: "Find in PDF" }).fill("budget");
+    await expect.element(screen.getByText("2 / 2 pages")).toBeVisible();
+    await expect.element(screen.getByRole("status")).toHaveTextContent("1/1");
+    expect(findReads.mock.calls).toEqual([[1], [2]]);
   } finally {
     URL.revokeObjectURL(url);
   }

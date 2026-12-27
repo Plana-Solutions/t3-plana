@@ -507,14 +507,16 @@ export default function PdfViewer(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Debounce pdf.js text extraction and cancel obsolete searches when the query or document changes.
   useEffect(() => {
     const needle = pdfFindNeedle(query);
-    if (!pdf || !needle) {
+    if (!ready) findCache.current = null;
+    if (!ready || !needle) {
       // oxlint-disable-next-line react/set-state-in-effect -- A blank query cancels the previous search.
       setFinding(false);
       return;
     }
     const cache = findCache.current;
     const pages = cache?.pdf === pdf ? cache.pages : null;
-    let cancelled = false;
+    // A pending pdf.js read can outlive the search. Drop the partial text on cancellation.
+    let pendingPages: string[] | null = null;
     const delay = pages ? 0 : 250;
     const timer = setTimeout(() => {
       setMatch(0);
@@ -527,17 +529,17 @@ export default function PdfViewer(props: {
       setFindError(null);
       setMatches([]);
       void (async () => {
-        const texts: string[] = [];
+        pendingPages = [];
         const found: number[] = [];
         const sizes: number[] = [];
         let size = 0;
         for (let index = 0; index < pdf.numPages; index++) {
           const page = await pdf.getPage(index + 1);
-          if (cancelled) return;
+          if (!pendingPages) return;
           const pageSize = page.getViewport({ scale: 1 });
           sizes.push(pageSize.height / pageSize.width);
           const content = await page.getTextContent();
-          if (cancelled) return;
+          if (!pendingPages) return;
           const text = pdfPageText(content.items);
           size += text.length;
           if (size > MAX_FIND_TEXT)
@@ -545,7 +547,7 @@ export default function PdfViewer(props: {
               m(msg("This PDF has too much text to search. Save it to search in another app.")),
             );
           const normalized = pdfFindPageText(text);
-          texts.push(normalized);
+          pendingPages.push(normalized);
           if (!normalized.includes(needle)) continue;
           found.push(index);
           if (found.length > 1) continue;
@@ -553,24 +555,25 @@ export default function PdfViewer(props: {
           setRatios((old) => [...sizes, ...old.slice(sizes.length)]);
           setMatches([index]);
         }
-        if (cancelled) return;
-        findCache.current = { pdf, pages: texts };
+        if (!pendingPages) return;
+        findCache.current = { pdf, pages: pendingPages };
         setRatios(sizes);
         setMatches(found);
       })()
         .catch((cause: unknown) => {
-          if (!cancelled)
+          if (pendingPages)
             setFindError(thrownErrorMessage(cause, m) ?? m(msg("Could not search this PDF.")));
         })
         .finally(() => {
-          if (!cancelled) setFinding(false);
+          if (pendingPages) setFinding(false);
+          pendingPages = null;
         });
     }, delay);
     return () => {
-      cancelled = true;
+      pendingPages = null;
       clearTimeout(timer);
     };
-  }, [pdf, query]);
+  }, [pdf, query, ready]);
   const nextMatch = () => {
     if (!matches.length) return;
     const next = (match + 1) % matches.length;

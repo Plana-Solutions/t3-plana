@@ -2739,7 +2739,15 @@ const messageOrdinalsReadThroughTheirIndex = Effect.gen(function* () {
         nodeId,
         role,
         text: `${name} ${role}`,
-        attachments: [],
+        attachments: [
+          {
+            type: "file",
+            id: `file_${name}`,
+            name: "notes.txt",
+            mimeType: "text/plain",
+            sizeBytes: 1,
+          },
+        ],
         streaming: false,
         createdAt: recordsAt(second),
         updatedAt: recordsAt(second),
@@ -2798,13 +2806,14 @@ const messageOrdinalsReadThroughTheirIndex = Effect.gen(function* () {
     indexed.messages.map((message) => message.id),
     [first.user, first.assistant, second.user, second.assistant],
   );
-  // A narrow read (ids, runs or one role) seeks only its own messages in the same index.
+  // A narrow read seeks only its own messages in the same index.
   const narrowReads = [
     {
       filter: { messageIds: [second.assistant, first.user] },
       loaded: [first.user, second.assistant],
     },
     { filter: { messageRunIds: [RunId.make("run:first")] }, loaded: [first.user, first.assistant] },
+    { filter: { messageAttachmentId: "file_first" }, loaded: [first.user, first.assistant] },
     { filter: { messageRoles: ["user" as const] }, loaded: [first.user, second.user] },
   ];
   for (const { filter, loaded } of narrowReads) {

@@ -1164,6 +1164,10 @@ it.effect("serves the shared thread's files to its guest, never another thread's
       (yield* guestShares.attachment(session, ownerImage.id)).attachment.id,
       ownerImage.id,
     );
+    assert.equal(
+      (yield* Effect.flip(guestShares.attachment(otherGuest.token, ownerImage.id))).reason,
+      "unavailable",
+    );
     for (const id of [othersFile, "pending-missing"]) {
       const error = yield* Effect.flip(guestShares.attachment(session, id));
       assert.equal(error.reason, "unavailable");

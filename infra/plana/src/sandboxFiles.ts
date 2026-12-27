@@ -6,19 +6,14 @@ import {
 } from "@t3tools/contracts/sandbox";
 import { SANDBOX_FILES_ROOT, SANDBOX_OUTPUTS_PATH } from "@t3tools/shared/sandboxOutputs";
 import * as Clock from "effect/Clock";
-import * as Config from "effect/Config";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import type { PlatformError } from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import type * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-
-import { optionalNonEmptyString } from "@t3tools/shared/planaOptionalConfig";
 
 export interface SandboxFilesMount {
   readonly path: string;
@@ -59,23 +54,6 @@ export class SandboxFilesCredentialsError extends Schema.TaggedError<SandboxFile
   { detail: Schema.String, denied: Schema.Boolean },
 ) {}
 
-export interface SandboxFilesConfig {
-  readonly url: string;
-  readonly token: Redacted.Redacted<string>;
-}
-
-export const sandboxFilesConfig = Config.all({
-  url: optionalNonEmptyString("PLANA_PROJECT_FILES_URL"),
-  token: optionalNonEmptyString("PLANA_PROJECT_FILES_TOKEN"),
-}).pipe(
-  Config.map((fields): Option.Option<SandboxFilesConfig> =>
-    Option.map(Option.all(fields), ({ url, token }) => ({
-      url: url.replace(/\/+$/, ""),
-      token: Redacted.make(token),
-    })),
-  ),
-);
-
 const toMountOptions = (
   mount: SandboxFilesMount,
   credentials: SandboxBackupCredentials,
@@ -96,19 +74,14 @@ const toMountOptions = (
 });
 
 export const fetchSandboxFilesCredentials = Effect.fn("SandboxFiles.fetchCredentials")(function* (
-  config: SandboxFilesConfig,
+  httpClient: HttpClient.HttpClient,
   mount: SandboxFilesMount,
 ) {
-  const httpClient = yield* HttpClient.HttpClient;
   const fail = (detail: string, denied = false) =>
     new SandboxFilesCredentialsError({ detail: `${mount.credentialsPath}: ${detail}`, denied });
   return yield* Effect.gen(function* () {
     const response = yield* httpClient
-      .execute(
-        HttpClientRequest.get(`${config.url}${mount.credentialsPath}`).pipe(
-          HttpClientRequest.bearerToken(config.token),
-        ),
-      )
+      .get(mount.credentialsPath)
       .pipe(Effect.mapError(() => fail("credentials request failed")));
     if (response.status === 401 || response.status === 403) {
       return yield* fail(`HTTP ${response.status}`, true);
@@ -125,17 +98,17 @@ export const fetchSandboxFilesCredentials = Effect.fn("SandboxFiles.fetchCredent
   );
 });
 
-export interface SandboxFilesDeps {
+export interface SandboxFilesDeps<R = never> {
   readonly mount: (
     options: Cloudflare.R2.MountAnyBucketOptions,
-  ) => Effect.Effect<string, Cloudflare.R2.MountError | PlatformError, Scope.Scope>;
+  ) => Effect.Effect<string, Cloudflare.R2.MountError | PlatformError, Scope.Scope | R>;
   readonly fetchCredentials: (
     mount: SandboxFilesMount,
   ) => Effect.Effect<SandboxBackupCredentials, SandboxFilesCredentialsError>;
 }
 
-export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount")(function* (
-  deps: SandboxFilesDeps,
+export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount")(function* <R>(
+  deps: SandboxFilesDeps<R>,
   mount: SandboxFilesMount,
 ) {
   const fetch = deps.fetchCredentials(mount).pipe(
@@ -173,15 +146,4 @@ export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount
     if (credentials) credentials = yield* mounted(credentials);
     if (!credentials) yield* Effect.sleep(TICK);
   }
-});
-
-export const runSandboxFiles = Effect.fn("SandboxFiles.run")(function* (
-  deps: SandboxFilesDeps,
-  project?: ProjectSlug,
-) {
-  yield* Effect.forEach(
-    project === undefined ? SANDBOX_FILES_MOUNTS : [projectOutputsMount(project)],
-    (mount) => superviseSandboxFilesMount(deps, mount),
-    { concurrency: "unbounded", discard: true },
-  );
 });

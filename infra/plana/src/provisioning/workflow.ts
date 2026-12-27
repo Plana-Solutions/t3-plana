@@ -12,16 +12,8 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { Activity, DurableDeferred, Workflow } from "effect/workflow";
 
-import {
-  optionalNonEmptyRedacted,
-  optionalNonEmptyString,
-} from "@t3tools/shared/planaOptionalConfig";
-import {
-  companyExecutorKey,
-  companyFileBucketName,
-  companyFileId,
-  companyFileSecretName,
-} from "../projectFiles.ts";
+import { optionalNonEmptyRedacted } from "@t3tools/shared/planaOptionalConfig";
+import { companyExecutorKey, companyFileId } from "../projectFiles.ts";
 import * as OrgPolicyObject from "../orgPolicyObject.ts";
 import { reconcileExecutor } from "./executor.ts";
 import {
@@ -33,13 +25,12 @@ import {
   Storage,
   StorageBlock,
   consentRedirect,
-  executorNextOrigin,
+  loadProvisioningConfig,
   type Block,
-  type ProvisioningConfig,
   type ReportingSelection,
 } from "./model.ts";
 import { checkParent, provideOutboundHttp } from "./parent.ts";
-import { provisionStorage, verifyAccess } from "./storage.ts";
+import { matchesStorage, provisionStorage, verifyAccess } from "./storage.ts";
 import { completeVerification, prepareConsent } from "./verify.ts";
 
 export const PlanaAuthDb = Cloudflare.D1.Database("PlanaAuthDb", {
@@ -67,26 +58,7 @@ const decodeProgress = Schema.decodeUnknownEffect(
   }),
 );
 
-export const loadProvisioningConfig = Effect.gen(function* () {
-  const fields = {
-    accountId: yield* optionalNonEmptyString("PLANA_PROVISION_CF_ACCOUNT_ID"),
-    cloudflareToken: yield* optionalNonEmptyRedacted("PLANA_PROVISION_CF_TOKEN"),
-    infisicalToken: yield* optionalNonEmptyRedacted("PLANA_PROVISION_INFISICAL_TOKEN"),
-    nextOrg: yield* optionalNonEmptyString("PLANA_NEXT_ORG"),
-    nextDevelopers: yield* optionalNonEmptyString("PLANA_NEXT_DEVELOPERS"),
-    nextMaintainer: yield* optionalNonEmptyString("PLANA_NEXT_MAINTAINER"),
-    nextPassword: yield* optionalNonEmptyRedacted("PLANA_NEXT_PASSWORD"),
-    propertyBase: yield* optionalNonEmptyString("PLANA_PROPERTY_BASE"),
-    propertyCommit: yield* optionalNonEmptyString("PLANA_PROPERTY_COMMIT"),
-  };
-  const nextOrigin = Option.getOrElse(
-    yield* optionalNonEmptyString("PLANA_NEXT_ORIGIN"),
-    () => executorNextOrigin,
-  );
-  return Option.getOrNull(
-    Option.map(Option.all(fields), (config): ProvisioningConfig => ({ ...config, nextOrigin })),
-  );
-});
+export { loadProvisioningConfig };
 
 const legacyConnections = Config.schema(
   Schema.fromJsonString(
@@ -182,7 +154,6 @@ const implementation = Workflows.layer(
               Effect.catchCause(() => setBlocked("storage")),
             );
           }
-          const id = yield* companyFileId(orgId);
           const outcome = yield* provideOutboundHttp(
             provisionStorage(config, { orgId, stage }),
           ).pipe(Effect.exit);
@@ -193,11 +164,7 @@ const implementation = Workflows.layer(
             );
           }
           const storage = outcome.value;
-          if (
-            storage.bucket !== companyFileBucketName(stage, id) ||
-            storage.secret !== companyFileSecretName(id) ||
-            storage.reader === storage.parent
-          ) {
+          if (!(yield* matchesStorage({ orgId, stage, storage }))) {
             return yield* setBlocked("conflict");
           }
           const updated = yield* db
@@ -460,8 +427,7 @@ export const make = Effect.fn("Provisioning.make")(function* (
 
       const row = action === "status" ? current : yield* read(db, orgId);
       if (!row) return null;
-      const { execution: _, ...fields } = row;
-      const progress = Progress.make(fields);
+      const { execution: _, ...progress } = row;
       const { storage, executor } = progress;
       if (
         row.step === "ready" &&

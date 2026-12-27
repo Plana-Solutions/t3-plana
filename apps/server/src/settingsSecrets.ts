@@ -3,23 +3,19 @@ import {
   type ServerSettings,
   type UsageLimitSourceId,
   isSecretReference,
-  secretSettingsFields,
 } from "@t3tools/contracts";
 import * as Predicate from "effect/Predicate";
 import { openCodeClient } from "@t3tools/provider-opencode/client";
 import { providerClients } from "./provider/providerClients.ts";
-import { SOURCE_CONTROL_HOST_SECRET_FIELDS } from "./sourceControl/sourceControlHostSecrets.ts";
+import { builtInSourceControlDefinitions } from "@t3tools/source-control-definitions/registry";
 import { makeSettingsSecretMapper, SECRET_REDACTED } from "@t3tools/shared/settingsSecrets";
 export { SECRET_REDACTED, type SettingsSecret } from "@t3tools/shared/settingsSecrets";
 
-const providerSecretFields = new Map(
-  providerClients.definitions.map(
-    ({ driverKind, settingsSchema }) => [driverKind, secretSettingsFields(settingsSchema)] as const,
-  ),
-);
-
 export const { mapSettingsSecrets, mapSettingsSecretValues, settingsHoldCredential } =
-  makeSettingsSecretMapper(providerSecretFields, SOURCE_CONTROL_HOST_SECRET_FIELDS);
+  makeSettingsSecretMapper(
+    providerClients.definitions,
+    builtInSourceControlDefinitions.definitions,
+  );
 
 /**
  * `next` with every secret reference to a secret provider that `current` has and `next` dropped

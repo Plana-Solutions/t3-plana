@@ -1,5 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { EnvironmentId, orgFilesKey } from "@t3tools/contracts";
+import { EnvironmentId, NonBlankString, orgFilesKey } from "@t3tools/contracts";
 import type { ProjectSlug } from "@t3tools/contracts/sandbox";
 import * as Alchemy from "alchemy";
 import { sha256 } from "alchemy/Util/sha256";
@@ -10,7 +10,6 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import { hmacSign, hmacVerify } from "./sandboxBackup.ts";
@@ -88,7 +87,15 @@ export interface ProjectFilesIdentity {
 }
 
 const TOKEN_DOMAIN = "project-files-v1:";
-const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
+const encodedId = Schema.StringFromBase64Url.pipe(Schema.decodeTo(NonBlankString));
+const decodeToken = Schema.decodeUnknownOption(
+  Schema.Tuple([
+    Schema.StringFromBase64Url.pipe(Schema.decodeTo(EnvironmentId)),
+    encodedId,
+    encodedId,
+    Schema.Uint8ArrayFromHex,
+  ]),
+);
 
 const tokenBody = (id: ProjectFilesIdentity) =>
   [id.environmentId, id.orgId, id.userId].map(Base64Url.encode).join(".");
@@ -105,27 +112,13 @@ export const verifyProjectFilesToken = Effect.fn("ProjectFiles.verifyToken")(fun
   key: Redacted.Redacted<string>,
   token: string,
 ): Effect.fn.Return<ProjectFilesIdentity | undefined> {
-  const parts = token.split(".");
-  if (parts.length !== 4) return undefined;
-  const [envPart, orgPart, userPart, tagPart] = parts as [string, string, string, string];
-  const tag = Hex.decode(tagPart);
-  const env = Base64Url.decodeString(envPart);
-  const org = Base64Url.decodeString(orgPart);
-  const user = Base64Url.decodeString(userPart);
-  if (
-    Result.isFailure(tag) ||
-    Result.isFailure(env) ||
-    Result.isFailure(org) ||
-    Result.isFailure(user)
-  ) {
-    return undefined;
-  }
-  const envId = decodeEnvironmentId(env.success);
-  if (Option.isNone(envId) || !org.success.trim() || !user.success.trim()) return undefined;
-  const identity = { environmentId: envId.value, orgId: org.success, userId: user.success };
-  const body = `${envPart}.${orgPart}.${userPart}`;
+  const decoded = decodeToken(token.split("."));
+  if (Option.isNone(decoded)) return undefined;
+  const [environmentId, orgId, userId, tag] = decoded.value;
+  const identity = { environmentId, orgId, userId };
+  const body = token.slice(0, token.lastIndexOf("."));
   if (tokenBody(identity) !== body) return undefined;
-  return (yield* hmacVerify(Redacted.value(key), tag.success, `${TOKEN_DOMAIN}${body}`))
+  return (yield* hmacVerify(Redacted.value(key), tag, `${TOKEN_DOMAIN}${body}`))
     ? identity
     : undefined;
 });

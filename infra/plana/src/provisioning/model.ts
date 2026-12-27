@@ -1,6 +1,11 @@
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import { executorOrigin } from "../../../executor/src/origin.ts";
-import * as Redacted from "effect/Redacted";
+import {
+  optionalNonEmptyRedacted,
+  optionalNonEmptyString,
+} from "@t3tools/shared/planaOptionalConfig";
+import * as Config from "effect/Config";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 export const executorNextOrigin = executorOrigin("prod");
@@ -138,15 +143,19 @@ export const Progress = Schema.Struct({
 });
 export type Progress = typeof Progress.Type;
 
-export interface ProvisioningConfig {
-  readonly accountId: string;
-  readonly cloudflareToken: Redacted.Redacted<string>;
-  readonly infisicalToken: Redacted.Redacted<string>;
-  readonly nextOrigin: string;
-  readonly nextOrg: string;
-  readonly nextDevelopers: string;
-  readonly nextMaintainer: string;
-  readonly nextPassword: Redacted.Redacted<string>;
-  readonly propertyBase: string;
-  readonly propertyCommit: string;
-}
+export const loadProvisioningConfig = Config.all({
+  accountId: optionalNonEmptyString("PLANA_PROVISION_CF_ACCOUNT_ID"),
+  cloudflareToken: optionalNonEmptyRedacted("PLANA_PROVISION_CF_TOKEN"),
+  infisicalToken: optionalNonEmptyRedacted("PLANA_PROVISION_INFISICAL_TOKEN"),
+  nextOrg: optionalNonEmptyString("PLANA_NEXT_ORG"),
+  nextDevelopers: optionalNonEmptyString("PLANA_NEXT_DEVELOPERS"),
+  nextMaintainer: optionalNonEmptyString("PLANA_NEXT_MAINTAINER"),
+  nextPassword: optionalNonEmptyRedacted("PLANA_NEXT_PASSWORD"),
+  propertyBase: optionalNonEmptyString("PLANA_PROPERTY_BASE"),
+  propertyCommit: optionalNonEmptyString("PLANA_PROPERTY_COMMIT"),
+  nextOrigin: optionalNonEmptyString("PLANA_NEXT_ORIGIN").pipe(
+    Config.map(Option.orElseSome(() => executorNextOrigin)),
+  ),
+}).pipe(Config.map((fields) => Option.getOrNull(Option.all(fields))));
+
+export type ProvisioningConfig = NonNullable<Config.Success<typeof loadProvisioningConfig>>;

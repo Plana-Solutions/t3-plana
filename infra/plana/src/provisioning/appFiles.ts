@@ -12,15 +12,10 @@ import * as Schema from "effect/Schema";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-import {
-  companyFileBucketName,
-  companyFileId,
-  companyFileSecretName,
-  orgPrefix,
-} from "../projectFiles.ts";
+import { orgPrefix } from "../projectFiles.ts";
 import { Executor, OrgId, Stage, Storage, type Runtime } from "./model.ts";
 import { provideOutboundHttp } from "./parent.ts";
-import { readFileCredential } from "./storage.ts";
+import { matchesStorage, readFileCredential } from "./storage.ts";
 
 const common = { app: Executor.fields.app, timestamp: Schema.Int };
 const command = Schema.Union([
@@ -139,11 +134,7 @@ export const fileApi = Effect.fn("AppFiles.fetch")(
       yield* Clock.currentTimeMillis,
     );
     const environment = yield* stageOf(stage);
-    const id = yield* companyFileId(row.orgId);
-    if (
-      row.storage.bucket !== companyFileBucketName(stage, id) ||
-      row.storage.secret !== companyFileSecretName(id)
-    )
+    if (!(yield* matchesStorage({ orgId: row.orgId, stage: environment, storage: row.storage })))
       return denied;
     const active = yield* runtimeFor(row.orgId);
     const ready =

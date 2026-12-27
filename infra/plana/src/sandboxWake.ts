@@ -23,12 +23,10 @@ const SANDBOX_ENV_NAMES = ["T3CODE_HOSTED_APP_URL", "IS_SANDBOX"] as const;
 
 const readProvisioningConfig = Effect.fn("SandboxWake.readProvisioningConfig")(function* () {
   const { stage } = yield* Alchemy.Stack;
-  const mode = Option.getOrElse(
-    yield* Config.option(
-      Config.schema(Schema.Literals(["on", "off"]), "PLANA_SANDBOX_PROVISIONING"),
-    ),
-    () => "off" as const,
-  );
+  const mode = yield* Config.schema(
+    Schema.Literals(["on", "off"]),
+    "PLANA_SANDBOX_PROVISIONING",
+  ).pipe(Config.withDefault("off"));
   if (mode !== "on") return undefined;
 
   const relayUrl = yield* Config.option(Config.NonEmptyString("T3CODE_RELAY_URL"));

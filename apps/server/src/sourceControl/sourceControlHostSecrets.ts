@@ -1,7 +1,6 @@
 import {
   isSecretReference,
   secretReferencesInSettings,
-  secretSettingsFields,
   type SecretReference,
   type ServerSettings,
 } from "@t3tools/contracts";
@@ -11,16 +10,6 @@ import * as Effect from "effect/Effect";
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
-
-export const SOURCE_CONTROL_HOST_SECRET_FIELDS: ReadonlyMap<
-  string,
-  ReadonlyArray<string>
-> = new Map(
-  sourceControlDefinitions.definitions.flatMap((definition) => {
-    const fields = definition.settings ? secretSettingsFields(definition.settings) : [];
-    return fields.length > 0 ? [[definition.kind, fields] as const] : [];
-  }),
-);
 
 type SourceControlHostsSettings = Readonly<Record<string, Readonly<Record<string, unknown>>>>;
 

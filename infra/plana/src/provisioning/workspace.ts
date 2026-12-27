@@ -26,28 +26,35 @@ export const WorkspaceGrant = Schema.Struct({
 });
 export type WorkspaceGrant = typeof WorkspaceGrant.Type;
 
+type ClientGrant = Pick<WorkspaceGrant, "clientId" | "clientSecret" | "resource">;
+
+export const oauthOptions = (origin: string) => ({
+  [OAuth.allowInsecureRequests]: origin.startsWith("http://127.0.0.1:"),
+});
+
+export const tokenRequest = (
+  origin: string,
+  { clientId, clientSecret, resource }: ClientGrant,
+) => ({
+  server: oauthServer(origin),
+  client: { client_id: clientId },
+  auth: clientSecret === null ? OAuth.None() : OAuth.ClientSecretPost(clientSecret),
+  params: { ...oauthOptions(origin), additionalParameters: { resource } },
+});
+
 export const renewGrant = Effect.fn("Workspace.renew")(function* (
-  {
-    clientId,
-    clientSecret,
-    resource,
-    refresh,
-  }: Pick<WorkspaceGrant, "clientId" | "clientSecret" | "resource" | "refresh">,
+  grant: ClientGrant & Pick<WorkspaceGrant, "refresh">,
   now: number,
   origin = executorNextOrigin,
 ) {
-  const server = oauthServer(origin);
-  const client = { client_id: clientId };
-  const auth = clientSecret === null ? OAuth.None() : OAuth.ClientSecretPost(clientSecret);
+  const { clientId, clientSecret, resource, refresh } = grant;
+  const { server, client, auth, params } = tokenRequest(origin, grant);
   const fresh = yield* Effect.tryPromise({
     try: async () =>
       OAuth.processRefreshTokenResponse(
         server,
         client,
-        await OAuth.refreshTokenGrantRequest(server, client, auth, refresh, {
-          [OAuth.allowInsecureRequests]: origin.startsWith("http://127.0.0.1:"),
-          additionalParameters: { resource },
-        }),
+        await OAuth.refreshTokenGrantRequest(server, client, auth, refresh, params),
       ),
     catch: () => "refresh" as const,
   });

@@ -1,4 +1,4 @@
-import { secretSettingsFields, type ManagedPolicyDocument } from "@t3tools/contracts";
+import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import { makeSettingsSecretMapper } from "@t3tools/shared/settingsSecrets";
 import {
   validateProviderPins,
@@ -9,19 +9,9 @@ import { builtInSourceControlDefinitions } from "@t3tools/source-control-definit
 
 import { providerClients } from "./providerClients.ts";
 
-const providerSecretFields = new Map(
-  providerClients.definitions.map(
-    (d) => [d.driverKind, secretSettingsFields(d.settingsSchema)] as const,
-  ),
-);
-const sourceControlSecretFields = new Map(
-  builtInSourceControlDefinitions.definitions.map(
-    (d) => [d.kind as string, d.settings ? secretSettingsFields(d.settings) : []] as const,
-  ),
-);
 const { settingsHoldCredential } = makeSettingsSecretMapper(
-  providerSecretFields,
-  sourceControlSecretFields,
+  providerClients.definitions,
+  builtInSourceControlDefinitions.definitions,
 );
 
 export function orgPolicyProblem(document: ManagedPolicyDocument): string | undefined {

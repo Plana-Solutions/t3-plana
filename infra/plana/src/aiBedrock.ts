@@ -2,37 +2,33 @@ import { bedrockModelArns } from "@alchemy.run/aws/Bedrock";
 import type { BudgetNotification } from "@alchemy.run/aws/Budgets";
 import type { PolicyDocument } from "@alchemy.run/aws/IAM";
 import { TrimmedNonEmptyString } from "@t3tools/contracts";
+import { optionalNonEmptyString } from "@t3tools/shared/planaOptionalConfig";
+import { isArrayNonEmpty } from "effect/Array";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { aiGatewayBaseUrl } from "./aiGateway.ts";
 
 const AWS_BUDGETS_MAX_SNS_SUBSCRIBERS = 1;
 const AWS_BUDGETS_MAX_EMAIL_SUBSCRIBERS = 10;
 
-const OptionalPositiveUsd = Schema.Union([
-  Schema.Trim.pipe(
-    Schema.check(Schema.isMaxLength(0)),
-    Schema.decodeTo(
-      Schema.Undefined,
-      SchemaTransformation.transform({ decode: () => undefined, encode: () => "" }),
+const optionalList = (name: string) =>
+  optionalNonEmptyString(name).pipe(
+    Config.flatMap((raw) =>
+      raw._tag === "None"
+        ? Config.succeed<ReadonlyArray<string>>([])
+        : Config.Array(TrimmedNonEmptyString, name),
     ),
-  ),
-  Schema.Trim.pipe(Schema.decodeTo(Schema.FiniteFromString), Schema.check(Schema.isGreaterThan(0))),
-]);
-
-const OptionalNonEmptyList = (name: string) =>
-  Config.option(Config.String(name)).pipe(
-    Config.flatMap((raw) => {
-      if (raw._tag === "None" || raw.value.trim().length === 0) {
-        return Config.succeed<ReadonlyArray<string>>([]);
-      }
-      return Config.Array(TrimmedNonEmptyString, name);
-    }),
+    Config.map((values) => [...new Set(values)]),
   );
+
+const budgetAmount = Schema.Trim.pipe(
+  Schema.decodeTo(
+    Schema.Union([Schema.Literal(""), Schema.FiniteFromString.check(Schema.isGreaterThan(0))]),
+  ),
+);
 
 const configError = (message: string) => Config.fail(new ConfigProvider.SourceError({ message }));
 
@@ -41,43 +37,38 @@ const isInferenceProfileArn = (value: string) =>
   (value.includes(":inference-profile/") || value.includes(":application-inference-profile/"));
 
 export const PlanaAiBedrockConfig = Config.all({
-  models: OptionalNonEmptyList("AWS_BEDROCK_MODELS"),
-  monthlyBudgetUsd: Config.schema(OptionalPositiveUsd, "AWS_BEDROCK_MONTHLY_BUDGET_USD").pipe(
+  models: optionalList("AWS_BEDROCK_MODELS"),
+  monthlyBudgetUsd: Config.schema(budgetAmount, "AWS_BEDROCK_MONTHLY_BUDGET_USD").pipe(
+    Config.map((value) => (value === "" ? undefined : value)),
     Config.withDefault(undefined),
   ),
-  budgetAlerts: OptionalNonEmptyList("AWS_BEDROCK_BUDGET_ALERTS"),
+  budgetAlerts: optionalList("AWS_BEDROCK_BUDGET_ALERTS"),
 }).pipe(
   Config.flatMap(({ models, monthlyBudgetUsd, budgetAlerts }) => {
-    const uniqueModels = [...new Set(models)];
-    if (uniqueModels.length === 0) {
+    if (!isArrayNonEmpty(models)) {
       return configError(
         "AWS_BEDROCK_MODELS is required (comma-separated Bedrock model IDs or geographic inference profiles such as eu.anthropic.claude-sonnet-4-6).",
       );
     }
-    const [firstModel, ...restModels] = uniqueModels;
-    const pinnedModels: readonly [string, ...string[]] = [firstModel!, ...restModels];
     if (
-      pinnedModels.some(isInferenceProfileArn) &&
-      !pinnedModels.some(
-        (entry) => !entry.startsWith("arn:") || entry.includes(":foundation-model/"),
-      )
+      models.some(isInferenceProfileArn) &&
+      !models.some((entry) => !entry.startsWith("arn:") || entry.includes(":foundation-model/"))
     ) {
       return configError(
         "Bare inference-profile ARNs require an accompanying foundation-model ARN; pass a geographic profile ID (e.g. eu.anthropic.claude-sonnet-4-6) instead.",
       );
     }
 
-    const uniqueAlerts = [...new Set(budgetAlerts)];
-    if (monthlyBudgetUsd !== undefined && uniqueAlerts.length === 0) {
+    if (monthlyBudgetUsd !== undefined && budgetAlerts.length === 0) {
       return configError(
         "AWS_BEDROCK_MONTHLY_BUDGET_USD requires AWS_BEDROCK_BUDGET_ALERTS (at least one email or SNS topic ARN).",
       );
     }
-    if (monthlyBudgetUsd === undefined && uniqueAlerts.length > 0) {
+    if (monthlyBudgetUsd === undefined && budgetAlerts.length > 0) {
       return configError("AWS_BEDROCK_BUDGET_ALERTS requires AWS_BEDROCK_MONTHLY_BUDGET_USD.");
     }
-    const snsCount = uniqueAlerts.filter((address) => address.startsWith("arn:")).length;
-    const emailCount = uniqueAlerts.length - snsCount;
+    const snsCount = budgetAlerts.filter((address) => address.startsWith("arn:")).length;
+    const emailCount = budgetAlerts.length - snsCount;
     if (snsCount > AWS_BUDGETS_MAX_SNS_SUBSCRIBERS) {
       return configError(
         `AWS_BEDROCK_BUDGET_ALERTS allows at most ${AWS_BUDGETS_MAX_SNS_SUBSCRIBERS} SNS subscriber per AWS Budgets notification (got ${snsCount}).`,
@@ -90,11 +81,11 @@ export const PlanaAiBedrockConfig = Config.all({
     }
 
     return Config.succeed({
-      models: pinnedModels,
+      models,
       budget:
         monthlyBudgetUsd === undefined
           ? undefined
-          : { amountUsd: monthlyBudgetUsd, alerts: uniqueAlerts },
+          : { amountUsd: monthlyBudgetUsd, alerts: budgetAlerts },
     });
   }),
 );

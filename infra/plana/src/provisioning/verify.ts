@@ -16,7 +16,7 @@ import {
   type Executor,
   type Storage,
 } from "./model.ts";
-import { renewGrant } from "./workspace.ts";
+import { oauthOptions, renewGrant, tokenRequest } from "./workspace.ts";
 
 const response = Schema.decodeUnknownEffect(
   Schema.Struct({
@@ -150,7 +150,6 @@ export const prepareConsent = Effect.fn("Provisioning.prepareConsent")(function*
 ) {
   const resource = executorMcpResource(origin, copy.connection);
   const server = oauthServer(origin);
-  const options = { [OAuth.allowInsecureRequests]: origin.startsWith("http://127.0.0.1:") };
   const client = yield* oauthRequest(async () =>
     OAuth.processDynamicClientRegistrationResponse(
       await OAuth.dynamicClientRegistrationRequest(
@@ -162,7 +161,7 @@ export const prepareConsent = Effect.fn("Provisioning.prepareConsent")(function*
           response_types: ["code"],
           token_endpoint_auth_method: "none",
         },
-        options,
+        oauthOptions(origin),
       ),
     ),
   );
@@ -200,17 +199,7 @@ export const completeVerification = Effect.fn("Provisioning.completeVerification
   if (!callback || callback.origin + callback.pathname !== challenge.redirect) {
     return yield* Effect.fail("consent" as const);
   }
-  const server = oauthServer(challenge.origin);
-  const client: OAuth.Client = {
-    client_id: challenge.clientId,
-    ...(challenge.clientSecret !== null ? { client_secret: challenge.clientSecret } : {}),
-  };
-  const auth =
-    challenge.clientSecret !== null ? OAuth.ClientSecretPost(challenge.clientSecret) : OAuth.None();
-  const options = {
-    [OAuth.allowInsecureRequests]: challenge.origin.startsWith("http://127.0.0.1:"),
-  };
-  const params = { ...options, additionalParameters: { resource: challenge.resource } };
+  const { server, client, auth, params } = tokenRequest(challenge.origin, challenge);
   const grant = yield* oauthRequest(async () =>
     OAuth.processAuthorizationCodeResponse(
       server,
@@ -229,7 +218,7 @@ export const completeVerification = Effect.fn("Provisioning.completeVerification
   const revoke = (token: string) =>
     oauthRequest(async () =>
       OAuth.processRevocationResponse(
-        await OAuth.revocationRequest(server, client, auth, token, options),
+        await OAuth.revocationRequest(server, client, auth, token, oauthOptions(challenge.origin)),
       ),
     );
   const refresh = grant.refresh_token;

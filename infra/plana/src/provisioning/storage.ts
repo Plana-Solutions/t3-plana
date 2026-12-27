@@ -25,8 +25,22 @@ import {
   Storage,
   StorageBlock,
   type ProvisioningConfig,
+  type Runtime,
   type Stage,
 } from "./model.ts";
+
+export const matchesStorage = Effect.fn("Storage.matchesStorage")(function* ({
+  orgId,
+  stage,
+  storage,
+}: Pick<Runtime, "orgId" | "stage" | "storage">) {
+  const id = yield* companyFileId(orgId);
+  return (
+    storage.bucket === companyFileBucketName(stage, id) &&
+    storage.secret === companyFileSecretName(id) &&
+    storage.reader !== storage.parent
+  );
+});
 
 const rolePermissions = (role: "reader" | "parent"): ReadonlyArray<PermissionGroupName> =>
   role === "reader"
@@ -65,8 +79,14 @@ const storageFailure = (operation: typeof StorageBlock.Type) =>
     }).pipe(Effect.andThen(Effect.fail(operation))),
   );
 
-const cloudflare = (config: Pick<StorageConfig, "cloudflareToken">) =>
-  Credentials.fromApiToken({ apiToken: config.cloudflareToken });
+const withCloudflare = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  config: Pick<StorageConfig, "cloudflareToken">,
+) =>
+  effect.pipe(
+    Retry.none,
+    Effect.provide(Credentials.fromApiToken({ apiToken: config.cloudflareToken })),
+  );
 
 export const infisicalSecret = Effect.fn("Provisioning.infisicalSecret")(function* (
   token: Redacted.Redacted<string>,
@@ -89,26 +109,22 @@ export const infisicalSecret = Effect.fn("Provisioning.infisicalSecret")(functio
 });
 
 const ensureEuBucket = Effect.fn("Storage.ensureEuBucket")(function* (
-  config: StorageConfig,
+  accountId: string,
   bucketName: string,
 ) {
-  const request = { accountId: config.accountId, bucketName, jurisdiction: "eu" } as const;
+  const request = { accountId, bucketName, jurisdiction: "eu" } as const;
   const observed = yield* r2
     .getBucket(request)
     .pipe(
       Effect.catchTags({ NoSuchBucket: () => Effect.succeed(null) }),
-      Retry.none,
-      Effect.provide(cloudflare(config)),
       storageFailure("R2 bucket lookup"),
     );
   const bucket =
     observed ??
     (yield* r2
-      .createBucket({ accountId: config.accountId, name: bucketName, jurisdiction: "eu" })
+      .createBucket({ accountId, name: bucketName, jurisdiction: "eu" })
       .pipe(
         Effect.catchTags({ BucketAlreadyExists: () => r2.getBucket(request) }),
-        Retry.none,
-        Effect.provide(cloudflare(config)),
         storageFailure("R2 bucket creation"),
       ));
   if (bucket.name !== bucketName || bucket.jurisdiction !== "eu") {
@@ -116,19 +132,14 @@ const ensureEuBucket = Effect.fn("Storage.ensureEuBucket")(function* (
   }
 });
 
-export const verifyAccess = Effect.fn("Storage.verifyAccess")(function* (
-  config: Pick<StorageConfig, "accountId" | "cloudflareToken">,
+const checkAccess = Effect.fn("Storage.verifyAccess")(function* (
+  account: string,
   storage: Storage,
 ) {
-  const account = config.accountId;
   for (const role of ["reader", "parent"] as const) {
     const token = yield* accounts
       .getToken({ accountId: account, tokenId: storage[role] })
-      .pipe(
-        Retry.none,
-        Effect.provide(cloudflare(config)),
-        storageFailure("Cloudflare token lookup"),
-      );
+      .pipe(storageFailure("Cloudflare token lookup"));
     const policy = token.policies?.[0];
     const expected = rolePermissions(role);
     const resource = bucketResource(account, storage.bucket);
@@ -147,6 +158,11 @@ export const verifyAccess = Effect.fn("Storage.verifyAccess")(function* (
     }
   }
 });
+
+export const verifyAccess = (
+  config: Pick<StorageConfig, "accountId" | "cloudflareToken">,
+  storage: Storage,
+) => withCloudflare(checkAccess(config.accountId, storage), config);
 
 const readerCredentialFor = (
   raw: unknown,
@@ -180,8 +196,6 @@ export const provisionStorage = Effect.fn("Storage.provision")(function* (
         ({ name, id }) => !id || !name || name === names.reader || name === names.parent,
       ),
       Stream.runCollect,
-      Retry.none,
-      Effect.provide(cloudflare(config)),
       storageFailure("Cloudflare token listing"),
     );
   if (tokens.some((token) => !token.id || !token.name))
@@ -225,11 +239,7 @@ export const provisionStorage = Effect.fn("Storage.provision")(function* (
           },
         ],
       })
-      .pipe(
-        Retry.none,
-        Effect.provide(cloudflare(config)),
-        storageFailure("Cloudflare token creation"),
-      );
+      .pipe(storageFailure("Cloudflare token creation"));
     if (!created.id || !created.value) return yield* Effect.fail("Ambiguous one-time token");
     const secretAccessKey = yield* sha256(
       Redacted.isRedacted(created.value) ? Redacted.value(created.value) : created.value,
@@ -258,7 +268,7 @@ export const provisionStorage = Effect.fn("Storage.provision")(function* (
 
   const reader = yield* planRole("reader");
   const parent = yield* planRole("parent");
-  yield* ensureEuBucket(config, bucket);
+  yield* ensureEuBucket(config.accountId, bucket);
   const result = yield* decodeStorage({
     bucket,
     account: config.accountId,
@@ -266,9 +276,9 @@ export const provisionStorage = Effect.fn("Storage.provision")(function* (
     parent: yield* parent,
     secret,
   });
-  yield* verifyAccess(config, result);
+  yield* checkAccess(config.accountId, result);
   return result;
-});
+}, withCloudflare);
 
 export const readFileCredential = Effect.fn("Storage.readFileCredential")(function* (
   token: Redacted.Redacted<string>,

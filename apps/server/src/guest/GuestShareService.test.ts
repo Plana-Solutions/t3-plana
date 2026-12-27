@@ -11,6 +11,7 @@ import {
   CommandId,
   EventId,
   GUEST_SHARE_TTL_MS,
+  type GuestShareId,
   type GuestStreamEvent,
   MessageId,
   type OrchestrationV2ThreadHistoryPage,
@@ -202,19 +203,28 @@ it.effect(
     return Effect.gen(function* () {
       const { orchestrator, guestShares } = yield* createThread(threadId);
       assert.equal((yield* Effect.flip(guestShares.create({ threadId }))).reason, "membership");
-      const { share } = yield* guestShares.create({ threadId, colleagues: [viewer] });
-      const now = yield* Clock.currentTimeMillis;
+      const other = "other@example.invalid";
+      const { share: previous } = yield* guestShares.create({
+        threadId,
+        colleagues: [viewer, other],
+      });
       const encoder = new TextEncoder();
       const key = yield* Mac.key(Mac.hmacSha256, encoder.encode(secret));
       const mac = yield* Mac.Mac;
-      const proof = Effect.fnUntraced(function* (author: string, time = now) {
-        const claims = `org-chat-v1:${share.id}:${time}:${author}`;
+      const proof = Effect.fnUntraced(function* (shareId: GuestShareId, author = viewer) {
+        const time = yield* Clock.currentTimeMillis;
+        const claims = `org-chat-v1:${shareId}:${time}:${author}`;
         return claims + ":" + Hex.encode(yield* mac.sign(key, encoder.encode(claims)));
       });
-      const session = yield* proof(viewer);
+      const oldSession = yield* proof(previous.id);
+      yield* guestShares.check(oldSession);
+      yield* guestShares.check(yield* proof(previous.id, other));
+      const { share } = yield* guestShares.create({ threadId, colleagues: [viewer] });
+      assert.equal((yield* Effect.flip(guestShares.check(oldSession))).reason, "invalid");
+      const session = yield* proof(share.id);
       yield* guestShares.check(session);
       assert.equal(
-        (yield* Effect.flip(guestShares.check(yield* proof("other@example.invalid")))).reason,
+        (yield* Effect.flip(guestShares.check(yield* proof(share.id, other)))).reason,
         "inactive",
       );
       for (const invalid of ["", session.replace(viewer, "stranger@example.invalid")]) {
@@ -256,10 +266,10 @@ it.effect(
         (yield* Effect.flip(interrupted({ shareId: share.id, text: "Too late" }, []))).reason,
         "inactive",
       );
-      const fresh = yield* proof(viewer, yield* Clock.currentTimeMillis);
+      const fresh = yield* proof(share.id);
       assert.equal((yield* Effect.flip(guestShares.prepareSubmission(fresh))).reason, "invalid");
       yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
-      assert.deepEqual(directory, ["POST", "DELETE " + share.id]);
+      assert.deepEqual(directory, ["POST", "POST", "DELETE " + previous.id, "DELETE " + share.id]);
     }).pipe(
       Effect.provide(layerTest),
       Effect.provideService(

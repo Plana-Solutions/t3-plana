@@ -460,31 +460,36 @@ export function readAloudPosition(
   };
   const cue = (start: number, end: number) => {
     const text = shown(start, end);
-    return text
-      ? { text, occurrence: occurrences(shown(block.spokenStart, start), text) }
-      : undefined;
+    return text ? { text, occurrence: occurrences(shown(block.spokenStart, start), text) } : null;
   };
-  // The block's outermost words with shown text, past any formula at either end.
-  const cues = [...speech.text.slice(block.spokenStart, block.spokenEnd).matchAll(/\S+/g)]
-    .map((word) =>
-      cue(block.spokenStart + word.index, block.spokenStart + word.index + word[0].length),
-    )
-    .filter((entry) => entry !== undefined);
+  // Only the outermost shown words need a count of earlier occurrences in the block.
+  const outerCue = (step: 1 | -1) => {
+    let index = step === 1 ? block.spokenStart : block.spokenEnd - 1;
+    while (index >= block.spokenStart && index < block.spokenEnd) {
+      if (!SPACE.test(speech.text.charAt(index)) && shownAt(index)) {
+        const { start, end } = spokenWordAt(speech.text, index);
+        return cue(Math.max(start, block.spokenStart), Math.min(end, block.spokenEnd));
+      }
+      index += step;
+    }
+    return null;
+  };
   const wordSources = speech.sources
     .slice(spokenStart, spokenEnd)
     .filter((source) => source !== ADDED);
   if (wordSources.length === 0) return null;
+  const first = outerCue(1);
   return {
     block: {
       start: block.sourceStart,
       end: block.sourceEnd,
-      first: cues[0] ?? null,
-      last: cues.at(-1) ?? null,
+      first,
+      last: first && outerCue(-1),
     },
     word: {
       start: Math.min(...wordSources),
       end: Math.max(...wordSources) + 1,
-      cue: cue(spokenStart, spokenEnd) ?? null,
+      cue: cue(spokenStart, spokenEnd),
     },
   };
 }

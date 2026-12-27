@@ -163,13 +163,21 @@ export const caseIssueKey = (appId: string, project: ProjectCase): ThreadIssueKe
 export const caseDisplayKey = (project: ProjectCase): string =>
   project.displayKey ?? `#${project.key}`;
 
+const executorAppPrefix = (appId: string) => `${appId}/`;
+
+export const executorAppIssueFilter = (appId: string | null) => ({
+  tracker: EXECUTOR_TRACKER,
+  host: EXECUTOR_HOST,
+  ...(appId === null ? {} : { scopePrefix: executorAppPrefix(appId) }),
+});
+
 export const isExecutorAppLink = (
   link: Pick<ThreadIssueKey, "tracker" | "host" | "scope">,
   appId: string | null,
 ) =>
   link.tracker === EXECUTOR_TRACKER &&
   link.host === EXECUTOR_HOST &&
-  link.scope.startsWith(appId === null ? "" : `${appId}/`);
+  (appId === null || link.scope.startsWith(executorAppPrefix(appId)));
 
 export function linkedCase(links: EnvironmentThreadShell["issues"], appId: string | null) {
   if (!links || links.length <= 1) return links?.[0];

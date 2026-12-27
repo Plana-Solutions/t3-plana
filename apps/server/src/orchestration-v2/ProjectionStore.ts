@@ -43,6 +43,7 @@ import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2ContextTransfer,
   OrchestrationV2DomainEvent,
+  OrchestrationV2GetOlderSettledThreadsInput,
   OrchestrationV2OlderSettledCount,
   OrchestrationV2OlderSettledCursor,
   OrchestrationV2ProjectedTurnItem,
@@ -643,6 +644,7 @@ export type ActiveThreadListEntry = Pick<
 export interface OlderSettledThreadsQuery {
   readonly before: OrchestrationV2OlderSettledCursor;
   readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
+  readonly excludeIssue?: OrchestrationV2GetOlderSettledThreadsInput["excludeIssue"];
   readonly limit: number;
 }
 
@@ -12000,7 +12002,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const listOlderSettledThreads: ProjectionStoreV2Shape["listOlderSettledThreads"] = Effect.fn(
       "ProjectionStore.listOlderSettledThreads",
-    )(function* ({ before, projectIds, limit }) {
+    )(function* ({ before, projectIds, excludeIssue, limit }) {
+      const issueFilter =
+        limit === 0 || excludeIssue === undefined
+          ? sql``
+          : sql`AND NOT EXISTS (
+              SELECT 1 FROM json_each(json_extract(t.payload_json, '$.issues')) AS link
+              WHERE json_extract(link.value, '$.tracker') = ${excludeIssue.tracker}
+                AND json_extract(link.value, '$.host') = ${excludeIssue.host}
+                AND instr(json_extract(link.value, '$.scope'), ${excludeIssue.scopePrefix ?? ""}) = 1
+            )`;
       // ISO strings in one format, so string order is time order.
       const older = sql`
         SELECT t.thread_id, t.project_id,
@@ -12015,6 +12026,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND json_extract(t.payload_json, '$.settledAt') IS NOT NULL${
             projectIds === undefined ? sql`` : sql` AND t.project_id IN ${sql.in(projectIds)}`
           }
+          ${issueFilter}
       `;
       const belowCursor =
         before.threadId === undefined

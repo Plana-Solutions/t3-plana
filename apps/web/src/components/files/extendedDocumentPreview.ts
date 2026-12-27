@@ -761,22 +761,31 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   const fonts = new Map<number, TextDecoder>();
   let defaultFont = 0;
   const stack: (typeof state)[] = [];
-  let html = "";
+  // Keep the current line separate so checking a break or trimming a row never copies earlier lines.
+  const emptyText = () => ({ completed: "", line: "" });
+  let html = emptyText();
+  const htmlLength = () => html.completed.length + html.line.length;
+  const paragraph = () => `<p data-rtf-whitespace>${html.completed}${html.line}</p>`;
+  const breakLine = () => {
+    html.completed += html.line + "<br>";
+    html.line = "";
+  };
   const pages: { title: undefined; html: string }[] = [];
   let completedLength = 0;
   // Footnotes follow the page text, as in ODT previews; noteDepth marks the open footnote group.
   let notes = "";
   let noteCount = 0;
   let noteDepth: number | undefined;
-  let noteParent = "";
+  let noteParent = html;
   const finishPage = () => {
     if (pages.length >= 500) throw new PreviewError({ code: "rtf-too-many-pages" });
     pages.push({
       title: undefined,
-      html: `<p data-rtf-whitespace>${html}</p>${notes && `<hr>${notes}`}`,
+      html: `${paragraph()}${notes && `<hr>${notes}`}`,
     });
-    completedLength += html.length;
-    html = notes = "";
+    completedLength += htmlLength();
+    html = emptyText();
+    notes = "";
     nestedRowEnd = -1;
   };
   let nestedRowEnd = -1;
@@ -788,14 +797,17 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   const startParagraph = () => {
     if (paragraphStarted || noteDepth !== undefined) return;
     paragraphStarted = true;
-    if (html && state.pageBreakBefore) finishPage();
+    if (state.pageBreakBefore && htmlLength()) finishPage();
   };
   const endParagraph = () => {
     if (noteDepth === undefined) paragraphStarted = false;
   };
   const hidden = () => state.skip || state.deleted || state.hiddenText;
   // A table cell's lines share its column, so the row stays on one line.
-  const lineBreak = () => (state.inTable ? " " : "<br>");
+  const paragraphBreak = () => {
+    if (state.inTable) html.line += " ";
+    else breakLine();
+  };
   const encoded = new Uint8Array(bytes.byteLength);
   let encodedLength = 0;
   const decodeBytes = () => {
@@ -807,7 +819,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   };
   const flush = () => {
     decodeBytes();
-    if (completedLength + html.length + run.length > 8 * 1024 * 1024)
+    if (completedLength + htmlLength() + run.length > 8 * 1024 * 1024)
       throw new PreviewError({ code: "rtf-too-much-content" });
     if (!run) return;
     let span = run;
@@ -816,7 +828,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     if (state.underline) span = `<u>${span}</u>`;
     if (state.strike) span = `<s>${span}</s>`;
     if (state.script) span = `<${state.script}>${span}</${state.script}>`;
-    html += span;
+    html.line += span;
     run = "";
   };
   const emit = (value: string, skip = hidden()) => {
@@ -828,7 +840,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     startParagraph();
     decodeBytes();
     run += escape(value);
-    if (completedLength + html.length + run.length > 8 * 1024 * 1024)
+    if (completedLength + htmlLength() + run.length > 8 * 1024 * 1024)
       throw new PreviewError({ code: "rtf-too-much-content" });
   };
   const emitByte = (value: number) => {
@@ -872,8 +884,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       flush();
       fallback = 0;
       if (noteDepth === stack.length) {
-        notes += `<p data-rtf-whitespace>${html}</p>`;
-        completedLength += html.length;
+        notes += paragraph();
+        completedLength += htmlLength();
         html = noteParent;
         noteDepth = undefined;
       }
@@ -913,7 +925,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           if (fallback > 0) fallback--;
           else if (!hidden()) {
             startParagraph();
-            html += lineBreak();
+            paragraphBreak();
             endParagraph();
           }
         }
@@ -1044,18 +1056,18 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         else if (!hidden()) {
           flush();
           startParagraph();
-          html += lineBreak();
+          paragraphBreak();
         }
         fallback = state.uc;
       } else if (word === "footnote") {
         if (hidden() || noteDepth !== undefined) state.skip = true;
         else {
-          [noteDepth, noteParent, html] = [stack.length, html, ""];
+          [noteDepth, noteParent, html] = [stack.length, html, emptyText()];
           state.inTable = false;
         }
       } else if (word === "chftn" && !hidden()) {
         startParagraph();
-        html += `<sup>${noteDepth === undefined ? ++noteCount : noteCount}</sup>`;
+        html.line += `<sup>${noteDepth === undefined ? ++noteCount : noteCount}</sup>`;
       } else if (!hidden() && word === "page" && noteDepth === undefined) finishPage();
       // \pagebb starts the paragraph on a new page when its first output arrives, so a group that
       // closes first leaves the page alone; inside a footnote html holds the note, not the page.
@@ -1063,24 +1075,26 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         state.pageBreakBefore = arg !== 0;
       } else if (word === "cell" || word === "nestcell") emit("\t", state.skip);
       else if (word === "nestrow" && (!state.skip || state.nestedTableProperties)) {
-        html += "<br>";
-        nestedRowEnd = html.length;
+        breakLine();
+        nestedRowEnd = html.completed.length;
       } else if (!state.skip && word === "row") {
         // A cell holding only a nested table ends after the nested row's break; skip its empty line.
-        if (nestedRowEnd >= 0 && /^\t*$/.test(html.slice(nestedRowEnd)))
-          html = html.slice(0, nestedRowEnd);
-        else html += "<br>";
+        // The marker is absolute because a footnote can switch the active text between rows.
+        const offset = nestedRowEnd - html.completed.length;
+        if (offset >= 0 && /^\t*$/.test(html.line.slice(offset)))
+          html.line = html.line.slice(0, offset);
+        else breakLine();
         nestedRowEnd = -1;
         endParagraph();
       } else if (!hidden() && (word === "par" || word === "line")) {
         startParagraph();
-        html += lineBreak();
+        paragraphBreak();
         if (word === "par") endParagraph();
       }
       // Writers usually end the paragraph before these breaks; a second break would add a blank line.
       // A footnote has no page of its own, so its \page is one of these breaks.
       else if (!hidden() && (word === "sect" || word === "column" || word === "page")) {
-        if (html && !html.endsWith("<br>")) html += "<br>";
+        if (html.line) breakLine();
         endParagraph();
       } else {
         const character = RTF_CHARACTERS.get(word!);
@@ -1090,6 +1104,6 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   }
   if (stack.length) throw new PreviewError({ code: "rtf-damaged" });
   flush();
-  if (html || notes || !pages.length) finishPage();
+  if (htmlLength() || notes || !pages.length) finishPage();
   return { type: "document", navigation: "page", pages };
 }

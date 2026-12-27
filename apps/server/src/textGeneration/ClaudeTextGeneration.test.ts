@@ -23,6 +23,7 @@ import {
 } from "../provider/ClaudeModelCatalog.testFixtures.ts";
 import * as TextGeneration from "./TextGeneration.ts";
 import { sanitizeThreadTitle } from "@t3tools/provider-core/server/textGenerationUtils";
+import { makeClaudeEnvironment, lockedClaudeEnvironment } from "../provider/Drivers/ClaudeHome.ts";
 import { makeClaudeTextGeneration } from "./ClaudeTextGeneration.ts";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
@@ -115,12 +116,13 @@ function withFakeClaudeEnv<A, E, R>(
     };
 
     const config = decodeClaudeSettings(input.claudeConfig ?? {});
+    const resolved = yield* makeClaudeEnvironment(config, environment);
     const textGeneration = yield* makeClaudeTextGeneration(
       config,
-      environment,
+      resolved,
       Effect.succeed(SYNTHETIC_CLAUDE_MODEL_CATALOG),
       undefined,
-      input.instanceEnvironment,
+      yield* lockedClaudeEnvironment(input.instanceEnvironment, resolved),
     );
     return yield* effectFn(textGeneration);
   }).pipe(Effect.scoped);

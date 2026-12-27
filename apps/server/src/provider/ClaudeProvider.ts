@@ -477,6 +477,8 @@ class ClaudeCapabilitiesProbeSdkError extends Schema.TaggedError<ClaudeCapabilit
   }
 }
 
+const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
 /** A never-yielding prompt allows local initialization IPC without sending an Anthropic request. */
 const probeClaudeCapabilities = (
   claudeSettings: ClaudeSettings,
@@ -501,13 +503,8 @@ const probeClaudeCapabilities = (
     const settingsPath =
       lockedEnvironment === undefined
         ? undefined
-        : yield* writeScopedClaudeSettingsFile(
-            {
-              disableAllHooks: true,
-              env: lockedEnvironment,
-            },
-            "t3code-claude-probe-settings-",
-          ).pipe(
+        : yield* encodeJsonString({ disableAllHooks: true, env: lockedEnvironment }).pipe(
+            Effect.flatMap(writeScopedClaudeSettingsFile),
             Effect.mapError(
               (cause) => new ClaudeCapabilitiesProbeSdkError({ operation: "initialize", cause }),
             ),

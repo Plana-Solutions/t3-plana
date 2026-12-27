@@ -18,6 +18,7 @@ import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { planaChatEnvironment } from "../plana/projectSidebarState";
+import { captureProjectNavigation } from "../plana/projectChat";
 import { useEnvironmentScope, useEnvironmentScopeDenied } from "../state/session";
 import {
   readProject,
@@ -43,7 +44,7 @@ function IndexDraftLanding() {
   const plana = useAtomValue(planaChatEnvironment);
   const canStart = useEnvironmentScope(plana, AuthOrchestrationOperateScope);
   const denied = useEnvironmentScopeDenied(plana, AuthOrchestrationOperateScope);
-  const { openScratchProject, startUnlinkedThread } = useScratchProject();
+  const { openScratchProject } = useScratchProject();
   const projects = useProjects();
   const threads = useVisibleThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
@@ -69,13 +70,14 @@ function IndexDraftLanding() {
     if (plana) {
       if (!canStart || !bootstrapped) return;
       startedAttemptRef.current = attempt;
-      const location = router.state.location;
-      void openScratchProject(plana)
+      const isCurrent = captureProjectNavigation(router);
+      void openScratchProject(plana, undefined, isCurrent)
         .then(async (project) => {
-          if (router.state.location !== location) return;
+          if (!isStillOnIndex()) return;
           const opened =
+            isCurrent() &&
             project &&
-            (await startUnlinkedThread(scopeProjectRef(plana, project.id), { replace: true }));
+            (await handleNewThread(scopeProjectRef(plana, project.id), { replace: true }));
           if (!opened) setStartState((state) => ({ ...state, failed: true }));
         })
         .catch(() => setStartState((state) => ({ ...state, failed: true })));
@@ -104,7 +106,6 @@ function IndexDraftLanding() {
     canStart,
     bootstrapped,
     openScratchProject,
-    startUnlinkedThread,
     router,
   ]);
 

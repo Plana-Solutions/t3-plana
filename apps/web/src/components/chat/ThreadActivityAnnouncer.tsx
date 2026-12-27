@@ -1,3 +1,4 @@
+import { useAppName } from "../../hooks/useAppName";
 import type { ScreenReaderAnnouncements } from "@t3tools/contracts";
 import { memo, useEffect, useRef } from "react";
 
@@ -62,6 +63,7 @@ export const ThreadActivityAnnouncer = memo(function ThreadActivityAnnouncer({
   readonly entries: ReadonlyArray<TimelineEntry>;
   readonly workspaceRoot: string | undefined;
 }) {
+  const appName = useAppName();
   const { regionRef, announce, clear } = useLiveRegion();
   const {
     regionRef: detailRegionRef,
@@ -118,13 +120,17 @@ export const ThreadActivityAnnouncer = memo(function ThreadActivityAnnouncer({
     );
     // A new level starts from what the turn already holds, so raising it mid-turn replays nothing.
     const previousDetail = previous?.level === level ? previous.detail : null;
-    const detail = nextTurnDetailAnnouncement(previousDetail, {
-      ...(level === "status"
-        ? NO_TURN_DETAIL
-        : turnDetail(entries, workspaceRoot, previousDetail?.tailId ?? null)),
-      level,
-      status,
-    });
+    const detail = nextTurnDetailAnnouncement(
+      previousDetail,
+      {
+        ...(level === "status"
+          ? NO_TURN_DETAIL
+          : turnDetail(entries, workspaceRoot, previousDetail?.tailId ?? null)),
+        level,
+        status,
+      },
+      appName,
+    );
     memoryRef.current = { threadKey, level, memory: turn.memory, detail: detail.memory };
     if (previous === null) {
       step.quietUntil = 0;
@@ -163,6 +169,7 @@ export const ThreadActivityAnnouncer = memo(function ThreadActivityAnnouncer({
     // The next run takes the label over; after an unmount nothing is left to speak it.
     return () => clearTimeout(timer);
   }, [
+    appName,
     threadKey,
     status,
     requestId,

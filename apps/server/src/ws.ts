@@ -12,6 +12,7 @@ import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   extractKeybindingOverrides,
 } from "@t3tools/shared/keybindings";
+import { mcpAppFileName, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -91,6 +92,7 @@ import {
   type OrchestrationV2GetArchivedShellSnapshotInput,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
+  type OrchestrationV2SubscribeThreadInput,
   type OrchestrationV2ThreadStreamItem,
   type ApplicationStoredEvent,
   type ProjectEntriesFailure,
@@ -302,7 +304,6 @@ import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
-import * as PlanaAnalytics from "./telemetry/PlanaAnalytics.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
 import * as UsageService from "./usage/UsageService.ts";
@@ -1387,20 +1388,7 @@ const enrichProjectShells = Effect.fn("ws.orchestrationV2.enrichProjectShells")(
 
 export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subscribeThread")(
   function* (
-    input: {
-      readonly threadId: ThreadId;
-      readonly afterSequence?: number;
-      readonly requestCompletionMarker?: boolean;
-      readonly acceptBoundedSnapshot?: boolean;
-      readonly acceptDeferredWork?: boolean;
-      readonly acceptDeferredTurns?: boolean;
-      readonly acceptCompactTurnItems?: boolean;
-      readonly acceptDedupedBodies?: boolean;
-      readonly acceptCompactIds?: boolean;
-      readonly acceptTextDeltas?: boolean;
-      readonly acceptCompactItemBodies?: boolean;
-      readonly acceptPrunedOffWindowMessages?: boolean;
-    },
+    input: OrchestrationV2SubscribeThreadInput,
     visibility?: ReturnType<typeof threadVisibility>,
   ) {
     const viewer = visibility ?? threadVisibility(yield* restrictedThreadDetails);
@@ -2014,7 +2002,6 @@ export const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: ServerSettings.SettingsClient,
-  workspaceReady: Effect.Effect<void> = Effect.void,
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -2050,21 +2037,7 @@ export const layerWsRpc = (
         return Effect.all(
           [
             command.type === "message.dispatch"
-              ? Effect.gen(function* () {
-                  const binding = analytics.planaBinding ?? null;
-                  const records = binding
-                    ? yield* threadManagement
-                        .getThreadRecords(command.threadId, [])
-                        .pipe(Effect.orElseSucceed(() => null))
-                    : null;
-                  return yield* analytics.record("client.turn.requested", originProps, {
-                    plana: {
-                      binding,
-                      project: PlanaAnalytics.linkedProject(records?.thread.issues),
-                      question: { threadId: command.threadId, messageId: command.messageId },
-                    },
-                  });
-                })
+              ? analytics.record("client.turn.requested", originProps)
               : Effect.void,
             usage === undefined
               ? Effect.void
@@ -3047,39 +3020,26 @@ export const layerWsRpc = (
                 )
                 .pipe(
                   // A resumed launch is a retry of one already counted.
-                  Effect.tap((result) => {
-                    if (result.resumed) return Effect.void;
-                    const project = PlanaAnalytics.linkedProject(result.projection.thread.issues);
-                    const message = input.initialMessage;
-                    return analytics
-                      .record(
-                        "client.thread.started",
-                        {
-                          ...originProps,
-                          workspaceStrategy: input.workspaceStrategy.type,
-                        },
-                        { plana: { project } },
-                      )
-                      .pipe(
-                        Effect.andThen(
-                          message === undefined
-                            ? Effect.void
-                            : analytics.record("client.turn.requested", originProps, {
-                                plana: {
-                                  project,
-                                  question: PlanaAnalytics.initialQuestion(
-                                    result,
-                                    message.messageId,
-                                  ),
-                                },
-                              }),
-                        ),
-                        Effect.ignore,
-                      );
-                  }),
+                  Effect.tap((result) =>
+                    result.resumed
+                      ? Effect.void
+                      : analytics
+                          .record("client.thread.started", {
+                            ...originProps,
+                            workspaceStrategy: input.workspaceStrategy.type,
+                          })
+                          .pipe(
+                            Effect.andThen(
+                              input.initialMessage === undefined
+                                ? Effect.void
+                                : analytics.record("client.turn.requested", originProps),
+                            ),
+                            Effect.ignore,
+                          ),
+                  ),
                   Effect.map((result) => ({
                     ...result,
-                    projection: projectThreadProjectionForWire(result.projection),
+                    projection: projectThreadProjectionForWire(viewer.thread(result.projection)),
                   })),
                   Effect.catchTags({
                     AttachmentClaimError: (cause) =>
@@ -3486,30 +3446,39 @@ export const layerWsRpc = (
             }),
           };
         }),
-        [WS_METHODS.mcpAppsCallTool]: (input) => {
-          const binding = analytics.planaBinding ?? null;
-          return mcpAppRequests
-            .callTool(input)
-            .pipe(
-              Effect.tap((result) =>
-                PlanaAnalytics.toolCompleted(analytics, input, result, binding),
-              ),
-            );
-        },
+        [WS_METHODS.mcpAppsCallTool]: (input) => mcpAppRequests.callTool(input),
         [WS_METHODS.mcpAppsToolInfo]: (input) => mcpAppRequests.toolInfo(input),
         [WS_METHODS.mcpAppsUpdateModelContext]: (input) => mcpAppRequests.updateModelContext(input),
         [WS_METHODS.mcpAppsReadResource]: (input) => mcpAppRequests.readResource(input),
-        [WS_METHODS.mcpAppsListPages]: (input) =>
-          mcpAppPages
-            .list(input)
-            .pipe(
-              Effect.tap((catalog) => (catalog._tag === "ready" ? workspaceReady : Effect.void)),
-            ),
-        [WS_METHODS.mcpAppsOpenPage]: (input) => mcpAppPages.open(input),
-        [WS_METHODS.planaSubmitFeedback]: (input) =>
-          analytics.submitFeedback?.(input) ?? Effect.succeed(false),
-        [WS_METHODS.mcpAppsPageVisited]: (visit) =>
-          PlanaAnalytics.pageVisited(analytics, visit).pipe(Effect.asVoid),
+        [WS_METHODS.mcpAppsListPages]: (input) => mcpAppPages.list(input),
+        [WS_METHODS.mcpAppsOpenPage]:
+          /* Request instrumentation already owns the span; keep this helper in that context. */
+          Effect.fnUntraced(function* (input) {
+            const opened = yield* mcpAppPages.open(input);
+            if (input.documentId === undefined) return opened;
+            const doc = readMcpAppReference(opened.document);
+            if (doc === undefined) return opened;
+            const asset = yield* issueAssetUrl({
+              resource: {
+                _tag: "attachment",
+                attachmentId: doc.attachmentId,
+                fileName: mcpAppFileName(doc),
+                mimeType: "text/html",
+                disposition: "inline",
+                renderIntent: "mcp-app",
+                mcpAppDocumentId: input.documentId,
+              },
+            }).pipe(Effect.orElseSucceed(() => undefined));
+            if (asset?.mcpAppDocumentProof === undefined) return opened;
+            return {
+              ...opened,
+              documentAsset: {
+                relativeUrl: asset.relativeUrl,
+                expiresAt: asset.expiresAt,
+                mcpAppDocumentProof: asset.mcpAppDocumentProof,
+              },
+            };
+          }),
         [WS_METHODS.mcpAppsPagesChanged]: () => mcpAppPages.subscribeChanges,
         [WS_METHODS.providerMcpSignInStart]: (input) => mcpSignIn.start(input),
         [WS_METHODS.providerMcpSignInComplete]: (input) => mcpSignIn.complete(input),
@@ -4856,11 +4825,6 @@ export const layer = Layer.unwrap(
         }
         const clientAnalyticsProps = readClientAnalyticsProps(request);
         yield* analytics.recordOwners(readClientOwners(request), "client");
-        // The RPC layer is released after setup. Pending binding work belongs to the socket.
-        const workspaceReady =
-          session.subject === EnvironmentAuth.CLOUD_CONNECT_SUBJECT
-            ? yield* PlanaAnalytics.trackWorkspace(analytics)
-            : Effect.void;
         const reportProfiles = yield* serverBrowser.profileReporter;
         const ackWindow = parseSocketAckWindow(
           url.value.searchParams.get(SOCKET_ACK_WINDOW_QUERY_PARAM),
@@ -4905,7 +4869,6 @@ export const layer = Layer.unwrap(
               serverBrowser,
               reportProfiles,
               readSettingsClient(url.value),
-              workspaceReady,
             ).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.

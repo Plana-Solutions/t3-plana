@@ -1005,12 +1005,15 @@ export class Launcher {
   readonly #lockPath: string | undefined;
   #servingLock: { readonly close: () => void } | undefined;
   readonly #stopChildOverIpc: boolean;
+  readonly #setDatabaseReplication: ((enabled: boolean) => Promise<void>) | undefined;
 
   constructor(
     baseDir: string,
     state: ServiceState,
     options: {
       readonly backupSpaceProbe?: Partial<BackupSpaceProbe>;
+      /** Quiesce external SQLite readers before snapshot, trial migrations and possible restore. */
+      readonly setDatabaseReplication?: (enabled: boolean) => Promise<void>;
       readonly serviceUnit?: ServiceUnit;
       readonly environment?: Readonly<NodeJS.ProcessEnv>;
       readonly stateDirOwnerPollMs?: number;
@@ -1025,6 +1028,7 @@ export class Launcher {
     this.#baseDir = baseDir;
     this.#stateDirOwnerPollMs = options.stateDirOwnerPollMs ?? STATE_DIR_OWNER_POLL_MS;
     this.#backupSpaceProbe = options.backupSpaceProbe;
+    this.#setDatabaseReplication = options.setDatabaseReplication;
     this.#serviceUnit = options.serviceUnit;
     this.#environment = { ...(options.environment ?? process.env) };
     this.#output = options.output;
@@ -1305,6 +1309,7 @@ export class Launcher {
       throw new Error(`Selected t3@${version} runtime is missing or incomplete.`);
     }
     if (this.#stopping) return;
+    if (role === "active") await this.#setDatabaseReplication?.(true);
     const paths = runtimePaths(this.#baseDir, version);
     const context: ServiceLauncherContext = {
       protocol: SERVICE_LAUNCHER_PROTOCOL,
@@ -1431,6 +1436,7 @@ export class Launcher {
       await reject(error instanceof Error ? error.message : String(error));
       return;
     }
+    await this.#setDatabaseReplication?.(false);
     await sendMessage(child.process, { type: "update-accepted", updateId: pending.id });
     this.#timer = setTimeout(() => this.#enqueue(() => this.#beginTrial(child)), HANDOFF_DELAY_MS);
   }
@@ -1480,6 +1486,7 @@ export class Launcher {
     // 30 seconds for this reply, and dropping the backup can take longer than that.
     try {
       await sendMessage(child.process, { type: "committed", updateId: committed.id });
+      await this.#setDatabaseReplication?.(true);
     } finally {
       await discardDatabaseBackup(this.#baseDir, committed.id).catch(() => undefined);
       await this.#repointServiceUnit(committed.targetVersion);

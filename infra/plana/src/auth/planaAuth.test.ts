@@ -1,8 +1,9 @@
-import { Memory } from "@alchemy.run/better-auth";
+// @effect-diagnostics nodeBuiltinImport:off - Run Better Auth migrations on in-memory Node SQLite.
+import * as NodeSqlite from "node:sqlite";
+import { Database } from "@alchemy.run/better-auth";
 import { assert, it } from "@effect/vitest";
-import type { StoredOrgPolicy } from "@t3tools/contracts";
 import { RuntimeContext } from "alchemy";
-import { getSchema } from "better-auth/db";
+import { getMigrations } from "better-auth/db/migration";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
 import * as DateTime from "effect/DateTime";
@@ -19,12 +20,13 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import * as PolicyHttp from "../http.ts";
-import { PolicyStorage, layer as policyLayer } from "../service.ts";
-import { AccountEventNotDelivered, type AccountEvent } from "./accountWebhook.ts";
+import { PolicyControlPlane } from "../service.ts";
+import { policyTestLayer, testRuntime } from "../policyTestLayer.ts";
+import type { RelayAccountEvent } from "@t3tools/contracts/relay";
+import { AccountEventNotDelivered } from "./accountWebhook.ts";
 import type { PlanaEmail } from "./email.ts";
-import { inviteMember, isInviteError, type InviteContext } from "./invite.ts";
 import * as PlanaAuth from "./planaAuth.ts";
-import { makePlanaTokenVerifier } from "./planaToken.ts";
+import { makePolicyAuth } from "./planaToken.ts";
 
 const AUTH_URL = "https://dashboard.plana.test";
 const AUDIENCE = "https://relay.plana.test";
@@ -33,8 +35,13 @@ const PASSWORD = "a-long-enough-passphrase";
 const SETUP_TOKEN = "plana-setup-token";
 
 const sentEmails: PlanaEmail[] = [];
-const accountEvents: AccountEvent[] = [];
+const accountEvents: RelayAccountEvent[] = [];
 let relayDown = false;
+const whileRelayDown = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.suspend(() => {
+    relayDown = true;
+    return effect;
+  }).pipe(Effect.ensuring(Effect.sync(() => void (relayDown = false))));
 
 const settings: PlanaAuth.PlanaAuthSettings = {
   baseURL: AUTH_URL,
@@ -56,65 +63,47 @@ const settings: PlanaAuth.PlanaAuthSettings = {
     }),
   },
   sendEmail: (email) => Effect.sync(() => void sentEmails.push(email)),
-  sendAccountEvent: (event) =>
-    relayDown
+  sendAccountEvent: (event) => {
+    if (
+      event.type === "member.check" &&
+      accountEvents.some(
+        (past) =>
+          past.type === "member.removed" &&
+          past.data.id === event.data.id &&
+          past.data.orgId !== event.data.orgId,
+      )
+    ) {
+      return Effect.fail(
+        new AccountEventNotDelivered({ type: event.type, status: 409, cause: "company mismatch" }),
+      );
+    }
+    return relayDown
       ? Effect.fail(new AccountEventNotDelivered({ type: event.type, cause: "relay down" }))
-      : Effect.sync(() => void accountEvents.push(event)),
+      : Effect.sync(() => void accountEvents.push(event));
+  },
   setupToken: Redacted.make(SETUP_TOKEN),
   secret: Redacted.make("plana-auth-test-secret-with-enough-entropy"),
 };
 
-const policies = new Map<string, StoredOrgPolicy>();
-const policyStorage = Layer.succeed(
-  PolicyStorage,
-  PolicyStorage.of({
-    getPolicy: (orgId) => Effect.succeed(policies.get(orgId) ?? null),
-    writePolicyAndAudit: ({
-      orgId,
-      expectedEtag,
-      startingEtag,
-      etag,
-      document,
-      actor,
-      timestamp,
-    }) =>
-      Effect.sync(() => {
-        const existing = policies.get(orgId) ?? null;
-        if (expectedEtag === "*") {
-          if (existing === null) return { _tag: "conflict" as const };
-        } else if (expectedEtag === null) {
-          if (existing !== null) return { _tag: "conflict" as const };
-        } else if (typeof expectedEtag === "string") {
-          const currentEtag = existing === null ? startingEtag : existing.etag;
-          if (currentEtag !== expectedEtag) return { _tag: "conflict" as const };
-        }
-        const nextPolicy: StoredOrgPolicy = {
-          orgId,
-          version: (existing?.version ?? 0) + 1,
-          etag,
-          document,
-          updatedBy: actor,
-          updatedAt: timestamp,
-        };
-        policies.set(orgId, nextPolicy);
-        return { _tag: "ok" as const, policy: nextPolicy };
-      }),
-    listAuditLog: () => Effect.succeed([]),
-  }),
-);
-
-const requestRuntime = RuntimeContext.of({
-  Type: "worker",
-  id: "plana-auth-test",
-  env: {},
-  get: () => Effect.undefined,
-  set: (id) => Effect.succeed(id),
-});
-
 const testLayer = Layer.mergeAll(
-  PlanaAuth.layer(settings).pipe(Layer.provide(Memory())),
+  policyTestLayer,
+  Layer.effect(
+    PlanaAuth.PlanaAuth,
+    Effect.gen(function* () {
+      const db = yield* Effect.acquireRelease(
+        Effect.sync(() => new NodeSqlite.DatabaseSync(":memory:")),
+        (db) => Effect.sync(() => db.close()),
+      );
+      const auth = yield* PlanaAuth.make(settings).pipe(
+        Effect.provideService(Database, { provider: "sqlite", runtime: Effect.succeed(db) }),
+      );
+      const { options } = yield* auth.auth;
+      yield* Effect.promise(async () => (await getMigrations(options)).runMigrations());
+      return auth;
+    }),
+  ),
   Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
-).pipe(Layer.provideMerge(Layer.succeed(RuntimeContext, requestRuntime)));
+).pipe(Layer.provideMerge(Layer.succeed(RuntimeContext, testRuntime)));
 
 const withRequest = (url: string, init: RequestInit) =>
   Effect.provideService(
@@ -136,7 +125,6 @@ const authHeaders = (clientIp: string, cookie?: string) => ({
   "content-type": "application/json",
   origin: AUTH_URL,
   "cf-connecting-ip": clientIp,
-  "x-forwarded-for": clientIp,
   ...(cookie === undefined ? {} : { cookie }),
 });
 
@@ -192,9 +180,8 @@ const acceptInvitation = Effect.fn("test.acceptInvitation")(function* (email: st
 });
 
 const tokenFor = Effect.fn("test.tokenFor")(function* (cookie: string) {
-  const clientIp = newClient();
   const response = yield* callAuth("/api/plana-auth/token", {
-    headers: { cookie, "cf-connecting-ip": clientIp, "x-forwarded-for": clientIp },
+    headers: authHeaders(newClient(), cookie),
   });
   assert.equal(response.status, 200);
   return ((yield* readJson(response)) as { token: string }).token;
@@ -243,67 +230,48 @@ const provision = Effect.fn("test.provision")(function* (
 });
 
 const userIdOf = Effect.fn("test.userIdOf")(function* (email: string) {
-  const raw = yield* (yield* PlanaAuth.PlanaAuth).auth;
-  const context = yield* Effect.promise(() => raw.$context);
+  const context = yield* (yield* PlanaAuth.PlanaAuth).context;
   const found = yield* Effect.promise(() => context.internalAdapter.findUserByEmail(email));
   assert.isNotNull(found);
   return found!.user.id;
 });
 
-const liveOrgRole = Effect.gen(function* () {
-  const auth = yield* PlanaAuth.PlanaAuth;
-  return ({ userId, orgId }: { readonly userId: string; readonly orgId: string }) =>
-    Effect.gen(function* () {
-      const raw = yield* auth.auth;
-      const context = yield* Effect.promise(() => raw.$context);
-      const member = yield* Effect.promise(() =>
-        context.adapter.findOne<{ role: string }>({
-          model: "member",
-          where: [
-            { field: "userId", value: userId },
-            { field: "organizationId", value: orgId },
-          ],
-        }),
-      );
-      return member?.role ?? null;
-    }).pipe(Effect.provideService(RuntimeContext, requestRuntime), Effect.scoped);
-});
-
 const RELAY_KEY = "relay-internal-key";
 
-const inspection = Effect.fn("test.inspection")(function* (
-  internalOrgId: string | undefined,
-  userId: string,
-  token: string | undefined = RELAY_KEY,
+const fetchPolicy = Effect.fn("test.fetchPolicy")(function* <A>(
+  request: Request,
+  read: (response: Response) => Effect.Effect<A>,
 ) {
-  const verifyPlanaToken = yield* makePlanaTokenVerifier({ issuer: AUTH_URL, audience: AUDIENCE });
   const { handler, dispose } = HttpRouter.toWebHandler(
     PolicyHttp.layer({
-      verifyPlanaToken,
-      resolveUserOrgRole: yield* liveOrgRole,
+      ...(yield* makePolicyAuth({ issuer: AUTH_URL, audience: AUDIENCE })),
       policySigningKey: Redacted.make(RELAY_KEY),
-      internalOrgId,
     }).pipe(
-      Layer.provide([policyLayer.pipe(Layer.provide(policyStorage)), HttpServer.layerServices]),
+      Layer.provide([
+        Layer.succeed(PolicyControlPlane, yield* PolicyControlPlane),
+        HttpServer.layerServices,
+      ]),
     ),
     { disableLogger: true },
   );
-  const response = yield* Effect.promise(() =>
-    handler(
-      new Request(`https://policy.plana.test/v1/internal/users/${userId}/inspection`, {
-        headers: token ? { authorization: `Bearer ${token}` } : {},
-      }),
-    ),
+  return yield* Effect.promise(() => handler(request)).pipe(
+    Effect.flatMap(read),
+    Effect.ensuring(Effect.promise(dispose)),
   );
-  const result = { status: response.status, body: yield* readJson(response) };
-  yield* Effect.promise(dispose);
-  return result;
 });
+
+const inspection = (userId: string, token: string | undefined = RELAY_KEY) =>
+  fetchPolicy(
+    new Request(`https://policy.plana.test/v1/internal/users/${userId}/inspection`, {
+      headers: token ? { authorization: `Bearer ${token}` } : {},
+    }),
+    (response) =>
+      readJson(response).pipe(Effect.map((body) => ({ status: response.status, body }))),
+  );
 
 const memberOf = Effect.fn("test.memberOf")(function* (email: string) {
   const userId = yield* userIdOf(email);
-  const raw = yield* (yield* PlanaAuth.PlanaAuth).auth;
-  const context = yield* Effect.promise(() => raw.$context);
+  const context = yield* (yield* PlanaAuth.PlanaAuth).context;
   const member = yield* Effect.promise(() =>
     context.adapter.findOne<{ id: string; role: string }>({
       model: "member",
@@ -314,50 +282,35 @@ const memberOf = Effect.fn("test.memberOf")(function* (email: string) {
   return { ...member!, userId, context };
 });
 
-const grantDeveloper = Effect.fn("test.grantDeveloper")(function* (email: string) {
-  const { id, role, context } = yield* memberOf(email);
+const setPlatform = Effect.fn("test.setPlatform")(function* (email: string, role: string) {
+  const { userId, context } = yield* memberOf(email);
   yield* Effect.promise(() =>
     context.adapter.update({
-      model: "member",
-      where: [{ field: "id", value: id }],
-      update: { role: `${role},developer` },
+      model: "user",
+      where: [{ field: "id", value: userId }],
+      update: { role },
     }),
   );
 });
 
-const callPolicy = Effect.fn("test.callPolicy")(function* (
-  method: "GET" | "PUT",
-  orgId: string,
-  token?: string,
-) {
-  const verifyPlanaToken = yield* makePlanaTokenVerifier({ issuer: AUTH_URL, audience: AUDIENCE });
-  const resolveUserOrgRole = yield* liveOrgRole;
-  const { handler, dispose } = HttpRouter.toWebHandler(
-    PolicyHttp.layer({ verifyPlanaToken, resolveUserOrgRole }).pipe(
-      Layer.provide([policyLayer.pipe(Layer.provide(policyStorage)), HttpServer.layerServices]),
-    ),
-    { disableLogger: true },
+const callPolicy = (method: "GET" | "PUT", orgId: string, token?: string) =>
+  fetchPolicy(
+    new Request(`https://policy.plana.test/v1/orgs/${orgId}/policy`, {
+      method,
+      headers: {
+        "content-type": "application/json",
+        ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
+      },
+      ...(method === "PUT"
+        ? { body: JSON.stringify({ schemaVersion: 1, organization: "Genova" }) }
+        : {}),
+    }),
+    Effect.succeed,
   );
-  const response = yield* Effect.promise(() =>
-    handler(
-      new Request(`https://policy.plana.test/v1/orgs/${orgId}/policy`, {
-        method,
-        headers: {
-          "content-type": "application/json",
-          ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
-        },
-        ...(method === "PUT"
-          ? { body: JSON.stringify({ schemaVersion: 1, organization: "Genova" }) }
-          : {}),
-      }),
-    ),
-  );
-  yield* Effect.promise(dispose);
-  return response;
-});
 
 const decodeKeySet = Schema.decodeUnknownEffect(Jwks.KeySet);
 const Claims = Schema.Struct({
+  act: Schema.optionalKey(Schema.Struct({ sub: Schema.String })),
   sub: Schema.String,
   email: Schema.String,
   org_id: Schema.NullOr(Schema.String),
@@ -391,6 +344,10 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
         assert.notEqual(beforePassword.status, 200);
 
         const session = yield* acceptInvitation("anna@genova.test");
+        const current = yield* callAuth("/api/plana-auth/get-session", {
+          headers: authHeaders(newClient(), session.cookie),
+        });
+        assert.isString(current.headers.get("set-auth-jwt"));
         const verified = yield* verifyFromJwks(yield* tokenFor(session.cookie), AUDIENCE);
         assert.equal(verified.claims.email, "anna@genova.test");
         assert.equal(verified.claims.org_id, orgId);
@@ -488,45 +445,53 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
     }),
   );
 
-  it.effect("does not let a signed-in person sign up, create or rename an organization", () =>
-    Effect.gen(function* () {
-      yield* provision("initech", "owner@initech.test");
-      const owner = yield* acceptInvitation("owner@initech.test");
+  it.effect(
+    "does not let a signed-in person sign up, create, rename, delete or leave an organization",
+    () =>
+      Effect.gen(function* () {
+        const orgId = yield* provision("initech", "owner@initech.test");
+        const owner = yield* acceptInvitation("owner@initech.test");
 
-      const signUp = yield* callAuth(
-        "/api/plana-auth/sign-up/email",
-        postJson(
-          { email: "walk-in@elsewhere.test", password: PASSWORD, name: "Walk In" },
-          newClient(),
-        ),
-      );
-      assert.isAtLeast(signUp.status, 400);
-      assert.equal((yield* signIn("walk-in@elsewhere.test", PASSWORD)).status, 401);
+        const signUp = yield* callAuth(
+          "/api/plana-auth/sign-up/email",
+          postJson(
+            { email: "walk-in@elsewhere.test", password: PASSWORD, name: "Walk In" },
+            newClient(),
+          ),
+        );
+        assert.isAtLeast(signUp.status, 400);
+        assert.equal((yield* signIn("walk-in@elsewhere.test", PASSWORD)).status, 401);
 
-      const created = yield* callAuth(
-        "/api/plana-auth/organization/create",
-        postJson({ name: "Globex", slug: "globex" }, newClient(), owner.cookie),
-      );
-      assert.equal(created.status, 403);
+        const created = yield* callAuth(
+          "/api/plana-auth/organization/create",
+          postJson({ name: "Globex", slug: "globex" }, newClient(), owner.cookie),
+        );
+        assert.equal(created.status, 403);
 
-      const renamed = yield* callAuth(
-        "/api/plana-auth/organization/update",
-        postJson({ data: { slug: "globex" } }, newClient(), owner.cookie),
-      );
-      assert.equal(renamed.status, 400);
+        const renamed = yield* callAuth(
+          "/api/plana-auth/organization/update",
+          postJson({ data: { slug: "globex" } }, newClient(), owner.cookie),
+        );
+        assert.equal(renamed.status, 400);
 
-      const deleted = yield* callAuth(
-        "/api/plana-auth/organization/delete",
-        postJson({ organizationId: "anything" }, newClient(), owner.cookie),
-      );
-      assert.equal(deleted.status, 404);
+        const deleted = yield* callAuth(
+          "/api/plana-auth/organization/delete",
+          postJson({ organizationId: "anything" }, newClient(), owner.cookie),
+        );
+        assert.equal(deleted.status, 404);
 
-      const invitedByStandardRoute = yield* callAuth(
-        "/api/plana-auth/organization/invite-member",
-        postJson({ email: "x@y.test", role: "member" }, newClient(), owner.cookie),
-      );
-      assert.equal(invitedByStandardRoute.status, 404);
-    }),
+        const invitedByStandardRoute = yield* callAuth(
+          "/api/plana-auth/organization/invite-member",
+          postJson({ email: "x@y.test", role: "member" }, newClient(), owner.cookie),
+        );
+        assert.equal(invitedByStandardRoute.status, 404);
+
+        const left = yield* callAuth(
+          "/api/plana-auth/organization/leave",
+          postJson({ organizationId: orgId }, newClient(), owner.cookie),
+        );
+        assert.equal(left.status, 404);
+      }),
   );
 
   it.effect("rejects a token for another audience, and ends a removed member's access", () =>
@@ -543,13 +508,8 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       assert.equal(wrongAudience._tag, "Failure");
       assert.equal((yield* callPolicy("PUT", orgId, token)).status, 200);
 
-      const membersClientIp = newClient();
       const members = yield* callAuth("/api/plana-auth/organization/get-full-organization", {
-        headers: {
-          cookie: owner.cookie,
-          "cf-connecting-ip": membersClientIp,
-          "x-forwarded-for": membersClientIp,
-        },
+        headers: authHeaders(newClient(), owner.cookie),
       });
       const full = (yield* readJson(members)) as {
         members: ReadonlyArray<{ id: string; user: { email: string } }>;
@@ -561,14 +521,7 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
           "/api/plana-auth/organization/remove-member",
           postJson({ memberIdOrEmail: tempMember!.id }, newClient(), owner.cookie),
         );
-      relayDown = true;
-      const refused = yield* remove().pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            relayDown = false;
-          }),
-        ),
-      );
+      const refused = yield* whileRelayDown(remove());
       assert.equal(refused.status, 503);
       const removed = yield* remove();
       assert.deepInclude(accountEvents, {
@@ -577,11 +530,19 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       });
       assert.equal(removed.status, 200);
 
-      const clientIp = newClient();
       const afterRemoval = yield* callAuth("/api/plana-auth/token", {
-        headers: { cookie: temp.cookie, "cf-connecting-ip": clientIp, "x-forwarded-for": clientIp },
+        headers: authHeaders(newClient(), temp.cookie),
       });
       assert.equal(afterRemoval.status, 401);
+      yield* provision("otherumbrella", "owner@otherumbrella.test");
+      const other = yield* acceptInvitation("owner@otherumbrella.test");
+      const invite = { email: "temp@umbrella.test", role: "member" } as const;
+      const before = sentEmails.length;
+      assert.equal((yield* inviteMemberAs(other.cookie, invite)).status, 409);
+      const unavailable = yield* whileRelayDown(inviteMemberAs(owner.cookie, invite));
+      assert.equal(unavailable.status, 503);
+      assert.equal(sentEmails.length, before);
+      assert.equal((yield* inviteMemberAs(owner.cookie, invite)).status, 200);
     }),
   );
 
@@ -640,18 +601,6 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       );
       assert.equal(removed.status, 200);
       assert.equal((yield* callPolicy("PUT", orgId, preRemovalJwt)).status, 403);
-    }),
-  );
-
-  it.effect("disables self-service /organization/leave", () =>
-    Effect.gen(function* () {
-      const orgId = yield* provision("noleave", "owner@noleave.test");
-      const owner = yield* acceptInvitation("owner@noleave.test");
-      const left = yield* callAuth(
-        "/api/plana-auth/organization/leave",
-        postJson({ organizationId: orgId }, newClient(), owner.cookie),
-      );
-      assert.equal(left.status, 404);
     }),
   );
 
@@ -714,122 +663,56 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
   it.effect("keeps a pending owner as owner when an admin invites them again", () =>
     Effect.gen(function* () {
       const organizationId = yield* provision("keepowner", "owner@keepowner.test");
-      const raw = yield* (yield* PlanaAuth.PlanaAuth).auth;
-      const context = yield* Effect.promise(() => raw.$context);
-      yield* Effect.promise(() =>
-        inviteMember(
-          context,
-          {
-            sendEmail: settings.sendEmail,
-            setPasswordLink: (token) => PlanaAuth.setPasswordLink(AUTH_URL, token),
-          },
-          {
-            organizationId,
-            email: "admin@keepowner.test",
-            role: "admin",
-            inviter: { name: "Plana", email: "noreply@plana.test" },
-          },
-        ),
-      );
-      const admin = yield* acceptInvitation("admin@keepowner.test");
+      const auth = yield* PlanaAuth.PlanaAuth;
+      const email = "admin@keepowner.test";
+      const { user } = yield* auth.api.createUser({
+        body: { email, name: "Admin", password: PASSWORD },
+      });
+      yield* auth.api.addMember({ body: { organizationId, userId: user.id, role: "admin" } });
+      const admin = yield* signIn(email, PASSWORD);
       const resent = yield* inviteMemberAs(admin.cookie, {
         email: "owner@keepowner.test",
         role: "member",
       });
       assert.equal(resent.status, 200);
-      const ownerId = yield* userIdOf("owner@keepowner.test");
-      const membership = yield* Effect.promise(() =>
-        context.adapter.findOne<{ role: string }>({
-          model: "member",
-          where: [{ field: "userId", value: ownerId }],
-        }),
-      );
-      assert.equal(membership?.role, "owner");
+      assert.equal((yield* memberOf("owner@keepowner.test")).role, "owner");
     }),
   );
 
-  it.effect(
-    "enforces a unique member.userId index and recovers from concurrent invite conflicts",
-    () =>
-      Effect.gen(function* () {
-        const orgA = yield* provision("racea", "owner@racea.test");
-        const orgB = yield* provision("raceb", "owner@raceb.test");
-        const raw = yield* (yield* PlanaAuth.PlanaAuth).auth;
-        const context = yield* Effect.promise(() => raw.$context);
-
-        // Verify the BetterAuth migration schema declares a unique index on member(userId).
-        const schema = getSchema(context.options);
-        const uniqueIndex = schema.member?.indexes?.find(
-          (index) =>
-            index.unique === true && index.columns.length === 1 && index.columns[0] === "userId",
-        );
-        assert.isDefined(uniqueIndex);
-
-        // Simulate a unique-constraint collision where orgB inserted the membership first.
-        const racedEmail = "contested@race.test";
-        const createdUser = yield* Effect.promise(() =>
-          context.internalAdapter.createUser(
-            { email: racedEmail, name: "contested", emailVerified: false },
-            { method: "plana-invite" },
-          ),
-        );
-        let firstRead = true;
-        const racingContext: InviteContext = {
-          baseURL: context.baseURL,
-          internalAdapter: context.internalAdapter,
-          adapter: {
-            findOne: context.adapter.findOne.bind(context.adapter),
-            update: context.adapter.update.bind(context.adapter),
-            findMany: async <T>(query: Parameters<InviteContext["adapter"]["findMany"]>[0]) => {
-              if (query.model === "member" && firstRead) {
-                firstRead = false;
-                return [] as T[];
-              }
-              return context.adapter.findMany<T>(query);
-            },
-            create: async <T extends Record<string, unknown>, R = T>(
-              input: Parameters<InviteContext["adapter"]["create"]>[0],
-            ): Promise<R> => {
-              if (input.model === "member") {
-                await context.adapter.create({
-                  model: "member",
-                  data: {
-                    organizationId: orgB,
-                    userId: createdUser.id,
-                    role: "member",
-                    createdAt: DateTime.toDate(DateTime.nowUnsafe()),
-                  },
-                });
-                throw new Error("UNIQUE constraint failed: member.userId");
-              }
-              return context.adapter.create(input) as Promise<R>;
-            },
-          },
-        };
-
-        const conflictResult = yield* Effect.promise(() =>
-          inviteMember(
-            racingContext,
-            {
-              sendEmail: settings.sendEmail,
-              setPasswordLink: (token) => PlanaAuth.setPasswordLink(AUTH_URL, token),
-            },
-            {
-              organizationId: orgA,
-              email: racedEmail,
-              role: "admin",
-              inviter: { name: "Owner", email: "owner@racea.test" },
-            },
-          ).then(
-            () => null,
-            (error: unknown) => error,
-          ),
-        );
-        if (!isInviteError(conflictResult)) {
-          assert.fail(`Expected InviteError, received ${String(conflictResult)}`);
-        }
-        assert.equal(conflictResult.reason, "in_other_organization");
-      }),
+  it.effect("allows only one company to invite the same person concurrently", () =>
+    Effect.gen(function* () {
+      const orgA = yield* provision("racea", "owner@racea.test");
+      const orgB = yield* provision("raceb", "owner@raceb.test");
+      const a = yield* acceptInvitation("owner@racea.test");
+      const b = yield* acceptInvitation("owner@raceb.test");
+      const email = "contested@race.test";
+      const [left, right] = yield* Effect.all(
+        [
+          inviteMemberAs(a.cookie, { email, role: "admin" }),
+          inviteMemberAs(b.cookie, { email, role: "admin" }),
+        ],
+        { concurrency: "unbounded" },
+      );
+      assert.deepEqual([left.status, right.status].toSorted(), [200, 409]);
+      const loser = left.status === 409 ? left : right;
+      assert.deepInclude(yield* readJson(loser), { message: "This person cannot be invited." });
+      // Exercise the migrated unique index independently of the pre-insert membership check.
+      const userId = yield* userIdOf(email);
+      const { api } = yield* PlanaAuth.PlanaAuth;
+      const duplicate = yield* Effect.exit(
+        api.addMember({
+          body: { organizationId: left.status === 409 ? orgA : orgB, userId, role: "member" },
+        }),
+      );
+      assert.isTrue(Exit.isFailure(duplicate));
+      assert.lengthOf(
+        sentEmails.filter((mail) => mail.to === email),
+        1,
+      );
+      const session = yield* acceptInvitation(email);
+      const token = yield* verifyFromJwks(yield* tokenFor(session.cookie), AUDIENCE);
+      assert.equal(token.claims.org_id, left.status === 200 ? orgA : orgB);
+    }),
   );
 
   it.effect(
@@ -840,12 +723,9 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
         yield* acceptInvitation("owner@deleteme.test");
         const userId = yield* userIdOf("owner@deleteme.test");
         const auth = yield* PlanaAuth.PlanaAuth;
-        const raw = yield* auth.auth;
-        const context = yield* Effect.promise(() => raw.$context);
+        const context = yield* auth.context;
 
-        relayDown = true;
-        const failedExit = yield* Effect.exit(auth.deleteUser(userId));
-        relayDown = false;
+        const failedExit = yield* Effect.exit(whileRelayDown(auth.deleteUser(userId)));
         assert.isTrue(Exit.isFailure(failedExit));
         assert.isNotNull(yield* Effect.promise(() => context.internalAdapter.findUserById(userId)));
         // Because the relay was notified before BetterAuth removed sessions or credential accounts,
@@ -861,7 +741,7 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       }),
   );
 
-  it.effect("lets only developers of the internal organization inspect, from live roles", () =>
+  it.effect("checks the live platform permission independently of company roles", () =>
     Effect.gen(function* () {
       const internal = yield* provision("internal", "owner@internal.test");
       yield* provision("outside", "owner@outside.test");
@@ -869,34 +749,196 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       yield* inviteMemberAs(owner.cookie, { email: "dev@internal.test", role: "member" });
       yield* acceptInvitation("dev@internal.test");
       const dev = yield* memberOf("dev@internal.test");
-      const inspect = (userId: string, orgId: string | undefined = internal) =>
-        inspection(orgId, userId).pipe(Effect.map((response) => response.body));
+      const inspect = (userId: string) =>
+        inspection(userId).pipe(Effect.map((response) => response.body));
 
       assert.deepEqual(yield* inspect(dev.userId), { inspect: false });
       assert.deepEqual(yield* inspect(yield* userIdOf("owner@internal.test")), { inspect: false });
       assert.deepEqual(yield* inspect("nobody"), { inspect: false });
 
-      yield* grantDeveloper("dev@internal.test");
-      yield* grantDeveloper("owner@outside.test");
+      yield* setPlatform("dev@internal.test", "developer");
+      yield* setPlatform("owner@outside.test", "support");
       assert.deepEqual(yield* inspect(dev.userId), { inspect: true });
       assert.deepEqual(yield* inspect(yield* userIdOf("owner@outside.test")), { inspect: false });
-      assert.deepEqual(yield* inspection(undefined, dev.userId), {
-        status: 200,
-        body: { inspect: false },
-      });
-
       const devSession = yield* signIn("dev@internal.test", PASSWORD);
       const devToken = yield* tokenFor(devSession.cookie);
-      assert.equal((yield* inspection(internal, dev.userId, "")).status, 401);
-      assert.equal((yield* inspection(internal, dev.userId, devToken)).status, 401);
+      assert.equal((yield* inspection(dev.userId, "")).status, 401);
+      assert.equal((yield* inspection(dev.userId, devToken)).status, 401);
       assert.equal((yield* callPolicy("PUT", internal, devToken)).status, 403);
 
-      const removed = yield* callAuth(
-        "/api/plana-auth/organization/remove-member",
-        postJson({ memberIdOrEmail: dev.id }, newClient(), owner.cookie),
-      );
-      assert.equal(removed.status, 200);
+      yield* setPlatform("dev@internal.test", "user");
       assert.deepEqual(yield* inspect(dev.userId), { inspect: false });
+    }),
+  );
+
+  it.effect("grants the customer workspace only while the original admin login is valid", () =>
+    Effect.gen(function* () {
+      const organizationId = yield* provision("preview", "customer@preview.test");
+      const customer = yield* acceptInvitation("customer@preview.test");
+      const { context, userId: targetId } = yield* memberOf("customer@preview.test");
+      const email = "staff@preview.test";
+      const { id: actorId } = yield* Effect.promise(() =>
+        context.internalAdapter.createUser(
+          { email, name: "Staff", emailVerified: false },
+          { method: "staff-bootstrap" },
+        ),
+      );
+      const role = (role: string) =>
+        Effect.promise(() =>
+          context.adapter.update({
+            model: "user",
+            where: [{ field: "id", value: actorId }],
+            update: { role },
+          }),
+        );
+      yield* role("pending");
+      assert.equal((yield* inviteMemberAs(customer.cookie, { email, role: "member" })).status, 409);
+      const requested = yield* callAuth(
+        "/api/plana-auth/request-password-reset",
+        postJson({ email, redirectTo: `${AUTH_URL}/set-password` }, newClient()),
+      );
+      assert.equal(requested.status, 200);
+      const reset = yield* callAuth(
+        "/api/plana-auth/reset-password",
+        postJson(
+          {
+            newPassword: PASSWORD,
+            token: tokenFromEmailedLink(lastEmailTo(email, "reset-password")),
+          },
+          newClient(),
+        ),
+      );
+      assert.equal(reset.status, 200);
+      assert.isTrue(
+        (yield* Effect.promise(() => context.internalAdapter.findUserById(actorId)))?.emailVerified,
+      );
+      const get = (path: string, cookie: string) =>
+        callAuth("/api/plana-auth/" + path, { headers: authHeaders(newClient(), cookie) });
+      const post = (path: string, cookie: string, body: unknown) =>
+        callAuth("/api/plana-auth/" + path, postJson(body, newClient(), cookie));
+      yield* role("support");
+      assert.equal((yield* inviteMemberAs(customer.cookie, { email, role: "member" })).status, 409);
+      const staff = yield* signIn("staff@preview.test", PASSWORD);
+      assert.equal(staff.status, 200);
+      assert.equal((yield* get("get-session", staff.cookie)).headers.get("set-auth-jwt"), null);
+      assert.equal((yield* get("token", staff.cookie)).status, 403);
+      assert.equal((yield* get("admin/list-users", staff.cookie)).status, 403);
+      assert.equal(
+        (yield* get(
+          "admin/list-users?filterField=email&filterOperator=eq&filterValue=customer%40preview.test",
+          "",
+        )).status,
+        401,
+      );
+      const lookup = yield* get(
+        "admin/list-users?filterField=email&filterOperator=eq&filterValue=customer%40preview.test",
+        staff.cookie,
+      );
+      assert.equal(lookup.status, 200);
+      assert.deepInclude(yield* readJson(lookup), { total: 1 });
+      const impersonate = () => post("admin/impersonate-user", staff.cookie, { userId: targetId });
+      assert.equal((yield* impersonate()).status, 403);
+      assert.equal(
+        (yield* post("admin/set-role", staff.cookie, { userId: actorId, role: "admin" })).status,
+        403,
+      );
+      yield* role("admin");
+      assert.equal((yield* get("admin/list-users", staff.cookie)).status, 200);
+      assert.equal((yield* post("admin/ban-user", staff.cookie, { userId: targetId })).status, 200);
+      assert.equal((yield* signIn("customer@preview.test", PASSWORD)).status, 403);
+      assert.equal(
+        (yield* post("admin/unban-user", staff.cookie, { userId: targetId })).status,
+        200,
+      );
+      const signedIn = yield* signIn("customer@preview.test", PASSWORD);
+      assert.equal(signedIn.status, 200);
+      assert.equal(
+        (yield* post("admin/revoke-user-sessions", staff.cookie, { userId: targetId })).status,
+        200,
+      );
+      assert.equal(yield* readJson(yield* get("get-session", signedIn.cookie)), null);
+      const switched = yield* impersonate();
+      assert.equal(switched.status, 200);
+      const cookies = (response: Response) =>
+        response.headers
+          .getSetCookie()
+          .map((header) => header.split(";")[0])
+          .filter((pair) => pair && !pair.endsWith("="))
+          .join("; ");
+      const acting = cookies(switched);
+      const active = yield* get("get-session", acting);
+      assert.isNull(active.headers.get("set-auth-jwt"));
+      const data = (yield* readJson(active)) as {
+        session: {
+          impersonatedBy: string;
+          activeOrganizationId: string;
+          expiresAt: string;
+          createdAt: string;
+        };
+      };
+      assert.equal(data.session.impersonatedBy, actorId);
+      assert.equal(data.session.activeOrganizationId, organizationId);
+      assert.isAtMost(
+        Date.parse(data.session.expiresAt) - Date.parse(data.session.createdAt),
+        601000,
+      );
+      const renewed = yield* verifyFromJwks(yield* tokenFor(acting), AUDIENCE);
+      assert.equal(renewed.claims.sub, targetId);
+      assert.equal(renewed.claims.act?.sub, actorId);
+      assert.equal(renewed.claims.org_id, organizationId);
+      assert.equal(renewed.claims.org_role, "owner");
+      assert.isAtMost(renewed.registeredClaims.exp! - renewed.registeredClaims.iat!, 60);
+      assert.isAtMost(renewed.registeredClaims.exp! * 1000, Date.parse(data.session.expiresAt));
+      const detached = acting
+        .split("; ")
+        .filter((cookie) => !cookie.includes("admin_session"))
+        .join("; ");
+      assert.equal((yield* get("token", detached)).status, 403);
+      const detachedSession = yield* get("get-session", detached);
+      assert.equal(detachedSession.status, 403);
+      assert.isNull(detachedSession.headers.get("set-auth-jwt"));
+      const auth = yield* PlanaAuth.PlanaAuth;
+      const viewer = auth.getSession(new Headers({ cookie: acting }));
+      assert.equal((yield* viewer)?.user.id, targetId);
+      assert.equal((yield* get("admin/list-users", acting)).status, 403);
+      assert.equal((yield* post("update-user", acting, { name: "Changed" })).status, 403);
+      assert.equal((yield* get("organization/get-full-organization", acting)).status, 200);
+      yield* role("support");
+      assert.equal((yield* get("token", acting)).status, 403);
+      assert.equal((yield* get("get-session", acting)).status, 403);
+      assert.isTrue(yield* Effect.isFailure(viewer));
+      assert.equal((yield* get("organization/get-full-organization", acting)).status, 403);
+      const stopped = yield* post("admin/stop-impersonating", acting, {});
+      assert.equal(stopped.status, 200);
+      const restored = yield* get("get-session", cookies(stopped));
+      assert.equal(((yield* readJson(restored)) as { user: { id: string } }).user.id, actorId);
+      assert.equal((yield* get("organization/get-full-organization", acting)).status, 401);
+      yield* role("admin");
+      const secondSwitch = yield* impersonate();
+      assert.equal(secondSwitch.status, 200);
+      const second = cookies(secondSwitch);
+      assert.equal((yield* get("token", second)).status, 200);
+      yield* Effect.promise(() =>
+        context.adapter.updateMany({
+          model: "session",
+          where: [{ field: "userId", value: actorId }],
+          update: { expiresAt: DateTime.toDate(DateTime.makeUnsafe(0)) },
+        }),
+      );
+      assert.equal((yield* get("token", second)).status, 403);
+      const audit = yield* Effect.promise(() =>
+        context.adapter.findMany<{ action: string }>({
+          model: "platformAudit",
+          where: [
+            { field: "actorId", value: actorId },
+            { field: "targetId", value: targetId },
+          ],
+        }),
+      );
+      assert.sameMembers(
+        audit.map((row) => row.action),
+        ["impersonate", "impersonate"],
+      );
     }),
   );
 
@@ -914,9 +956,9 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
           postJson({ memberId, role }, newClient(), cookie),
         ).pipe(Effect.map((response) => response.status));
 
-      assert.equal(yield* setRole(admin.cookie, adminRow.id, "admin,developer"), 403);
-      assert.equal(yield* setRole(owner.cookie, ownerRow.id, ["owner", "developer"]), 403);
-      assert.equal(yield* setRole(owner.cookie, adminRow.id, " developer "), 403);
+      assert.equal(yield* setRole(admin.cookie, adminRow.id, "admin,developer"), 400);
+      assert.equal(yield* setRole(owner.cookie, ownerRow.id, ["owner", "developer"]), 400);
+      assert.equal(yield* setRole(owner.cookie, adminRow.id, ["admin", "member"]), 403);
       const invited = yield* inviteMemberAs(owner.cookie, {
         email: "new@grants.test",
         role: "developer" as "member",
@@ -924,34 +966,9 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
       assert.equal(invited.status, 400);
       assert.equal((yield* memberOf("admin@grants.test")).role, "admin");
 
-      yield* grantDeveloper("admin@grants.test");
+      yield* setPlatform("admin@grants.test", "developer");
       assert.equal(yield* setRole(owner.cookie, adminRow.id, "member"), 200);
-      assert.equal((yield* memberOf("admin@grants.test")).role, "member,developer");
-    }),
-  );
-
-  it.effect("keeps a pending owner who is a developer pending, resendable and an owner", () =>
-    Effect.gen(function* () {
-      const organizationId = yield* provision("devowner", "owner@devowner.test");
-      yield* grantDeveloper("owner@devowner.test");
-      const resend = yield* callAuth(
-        "/api/plana-auth/plana/customer-setup",
-        provisionRequest({
-          stage: "dev",
-          slug: "devowner",
-          name: "devowner",
-          organizationId,
-          apply: true,
-          invitation: {
-            action: "resend",
-            adminEmail: "owner@devowner.test",
-            inviterEmail: "noreply@plana.test",
-          },
-        }),
-      );
-      assert.equal(resend.status, 200);
-      assert.deepInclude(yield* readJson(resend), { owner: "pending", invited: true });
-      assert.equal((yield* memberOf("owner@devowner.test")).role, "owner,developer");
+      assert.equal((yield* memberOf("admin@grants.test")).role, "member");
     }),
   );
 

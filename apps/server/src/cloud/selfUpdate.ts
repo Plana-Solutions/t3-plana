@@ -7,6 +7,7 @@ import {
   type ServerSelfUpdateProgressStage,
   type ServerSelfUpdateResult,
 } from "@t3tools/contracts";
+import { sandboxReleasePath } from "@t3tools/contracts/sandbox";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -18,7 +19,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import { HttpClient } from "effect/http";
+import { HttpClient, HttpClientRequest, FetchHttpClient } from "effect/http";
 
 import {
   CLI_RELEASE_BASE_URL_ENV,
@@ -43,7 +44,14 @@ import {
 import { bootServiceProgramOf, bootServiceUnitPath } from "./bootService.ts";
 import { runStagedServicePreflight } from "./servicePreflight.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
-import { decodeServiceUnit, isExactServiceVersion } from "./serviceProtocol.ts";
+import { resolveMirrorVersion } from "./releaseMirror.ts";
+import {
+  compareExactServiceVersions,
+  decodeServiceUnit,
+  isExactServiceVersion,
+  parseServiceState,
+  SERVICE_STATE_FILE,
+} from "./serviceProtocol.ts";
 
 export function resolveServerSelfUpdateCapability(input: {
   readonly desktopManaged: boolean;
@@ -56,6 +64,9 @@ export function resolveServerSelfUpdateCapability(input: {
 export class ServerSelfUpdate extends Context.Service<
   ServerSelfUpdate,
   {
+    readonly checkSandbox: (
+      reserve: Effect.Effect<void, ServerSelfUpdateError>,
+    ) => Effect.Effect<boolean, ServerSelfUpdateError>;
     readonly update: (
       input: ServerSelfUpdateInput,
       reportProgress?: (
@@ -143,11 +154,27 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const arch = yield* HostProcess.Architecture;
-  const httpClient = yield* HttpClient.HttpClient;
-  const mirror = managedUpdateMirror(policy.document);
-  const releaseBaseUrl =
-    mirror?.feedUrl ??
-    Option.getOrUndefined(yield* Config.String(CLI_RELEASE_BASE_URL_ENV).pipe(Config.option));
+  const client = yield* HttpClient.HttpClient;
+  const env = yield* HostProcess.Environment;
+  const sandbox = launcher.managed && env.T3CODE_SANDBOX_UPDATES === "1";
+  const endpoint = URL.parse(sandboxReleasePath, env.PLANA_PROJECT_FILES_URL);
+  const token = env.PLANA_PROJECT_FILES_TOKEN;
+  const httpClient =
+    sandbox && token && endpoint?.protocol === "https:"
+      ? client.pipe(
+          HttpClient.mapRequest((request) =>
+            request.url.startsWith(endpoint.href + "/")
+              ? HttpClientRequest.bearerToken(request, token)
+              : request,
+          ),
+          HttpClient.transform((send) =>
+            Effect.provideService(send, FetchHttpClient.RequestInit, { redirect: "error" }),
+          ),
+        )
+      : client;
+  const configuredUrl = Option.getOrUndefined(
+    yield* Config.String(CLI_RELEASE_BASE_URL_ENV).pipe(Config.option),
+  );
   const inFlight = yield* Ref.make(false);
 
   yield* pruneRuntimesOnStart({ baseDir: serverConfig.baseDir, managed: launcher.managed }).pipe(
@@ -172,6 +199,8 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   const update: ServerSelfUpdate["Service"]["update"] = Effect.fn(
     "cloud.server_self_update.update",
   )(function* (input, reportProgress = () => Effect.void, onHandoffAccepted = () => Effect.void) {
+    const mirror = managedUpdateMirror(policy.document);
+    const releaseBaseUrl = mirror?.feedUrl ?? configuredUrl;
     const policyRefusal = managedUpdateRefusal(
       policy.document,
       capability === "boot-service" ? cliReleaseChannelOf(input.targetVersion.trim()) : undefined,
@@ -292,8 +321,67 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     }).pipe(Effect.onError(() => Ref.set(inFlight, false)));
   });
 
+  const checkSandbox = Effect.fn("ServerSelfUpdate.checkSandbox")(function* (
+    reserve: Effect.Effect<void, ServerSelfUpdateError>,
+  ) {
+    if (!sandbox || !token || endpoint?.protocol !== "https:") return false;
+    const allowedMirror = () => {
+      const mirror = managedUpdateMirror(policy.document);
+      return mirror?.feedUrl === endpoint.href && !managedUpdateRefusal(policy.document, "stable")
+        ? mirror
+        : undefined;
+    };
+    const refresh = policy.reload.pipe(
+      Effect.mapError((cause) => failWith("Cannot refresh sandbox update policy.", cause)),
+      Effect.map(allowedMirror),
+    );
+    const mirror = yield* refresh;
+    if (
+      !mirror &&
+      managedUpdateMirror(policy.document)?.feedUrl &&
+      !managedUpdateRefusal(policy.document, "stable")
+    ) {
+      yield* Effect.logWarning("Sandbox update mirror differs from the provisioned endpoint.");
+    }
+    if (!mirror) return false;
+    const targetVersion = yield* resolveMirrorVersion(mirror, "stable").pipe(
+      Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.provideService(HostProcess.Platform, platform),
+      Effect.provideService(HostProcess.Architecture, arch),
+      Effect.mapError((cause) => failWith("Cannot read the sandbox release feed.", cause)),
+    );
+    if (compareExactServiceVersions(targetVersion, packageJson.version) <= 0) return false;
+    const state = yield* fs
+      .readFileString(path.join(serverConfig.baseDir, "runtime", SERVICE_STATE_FILE))
+      .pipe(
+        Effect.map(parseServiceState),
+        Effect.mapError((cause) => failWith("Cannot read the sandbox service state.", cause)),
+      );
+    // A rolled-back runtime must not select itself again on the next boot.
+    if (
+      state?.activeVersion !== packageJson.version ||
+      state.update?.status === "pending" ||
+      state.update?.targetVersion === targetVersion ||
+      !allowedMirror()
+    )
+      return false;
+    yield* update({ targetVersion }, (stage) => {
+      if (stage !== "installing") return Effect.void;
+      return Effect.gen(function* () {
+        if (!allowedMirror()) return yield* failWith("The sandbox update policy changed.");
+        yield* reserve;
+        // The SQLite transaction has ended. A watcher can retain stale policy on failure.
+        if (!(yield* refresh)) return yield* failWith("The sandbox update policy changed.");
+      });
+    });
+    return true;
+  });
+
   return ServerSelfUpdate.of({
-    update,
+    checkSandbox,
+    update: sandbox
+      ? () => Effect.fail(failWith("Sandbox releases are managed by the host."))
+      : update,
     commitDesktopUpdate: Effect.fn("ServerSelfUpdate.commitDesktopUpdate")(
       function (requestId, onHandoffAccepted) {
         return desktopAppUpdate.commit(requestId, onHandoffAccepted);

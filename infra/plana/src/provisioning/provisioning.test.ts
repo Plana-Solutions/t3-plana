@@ -1,3 +1,4 @@
+import { resolvePermissionGroup } from "@alchemy.run/cloudflare/ApiToken";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as Clock from "effect/Clock";
 import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
@@ -42,7 +43,7 @@ interface FakeToken {
 }
 
 const permName = (id: string) =>
-  id === "6a018a9f2fc74eb6b293b0c548f38b39"
+  id === resolvePermissionGroup("Workers R2 Storage Bucket Item Read").id
     ? "Workers R2 Storage Bucket Item Read"
     : "Workers R2 Storage Bucket Item Write";
 
@@ -97,23 +98,31 @@ const makeFakeStorageClient = (state: {
               return json(200, { success: true, result: created });
             }
           }
-          if (url.pathname === `/client/v4/accounts/${storageConfig.accountId}/tokens`) {
+          const tokensPath = `/client/v4/accounts/${storageConfig.accountId}/tokens`;
+          if (url.pathname === tokensPath || url.pathname.startsWith(tokensPath + "/")) {
             if (request.method === "GET") {
-              return json(200, {
-                success: true,
-                result_info: { total_pages: 1 },
-                result: state.tokens.map((token) => ({
-                  ...token,
-                  policies: token.policies.map((policy) => ({
-                    id: "policy",
-                    ...policy,
-                    permission_groups: policy.permission_groups.map((group) => ({
-                      id: "group",
-                      ...group,
-                    })),
+              const tokens = state.tokens.map((token) => ({
+                ...token,
+                policies: token.policies.map((policy) => ({
+                  id: "policy",
+                  ...policy,
+                  permission_groups: policy.permission_groups.map((group) => ({
+                    id: "group",
+                    ...group,
                   })),
                 })),
-              });
+              }));
+              if (url.pathname === tokensPath) {
+                return json(200, {
+                  success: true,
+                  result_info: { total_pages: 1 },
+                  result: tokens,
+                });
+              }
+              const token = tokens.find((item) => url.pathname === tokensPath + "/" + item.id);
+              return token
+                ? json(200, { success: true, result: token })
+                : json(404, { success: false });
             }
             if (request.method === "POST") {
               const id = `tok_${++seq}`;
@@ -259,6 +268,22 @@ it.effect("provisions EU R2 bucket, scoped tokens, and Infisical secrets idempot
     }).pipe(Effect.provide(layer));
     assert.deepEqual(second, first);
     assert.equal(state.writes.length, 5);
+
+    for (const [path, mismatched] of [
+      ["executor-files", { ...readerJson, R2_ORG_PREFIX: orgPrefix("org_south") }],
+      ["plana-parents", { ...parentJson, accessKeyId: first.reader }],
+    ] as const) {
+      const key = `/${path}/${first.secret}`;
+      const original = state.secrets.get(key)!;
+      state.secrets.set(key, JSON.stringify(mismatched));
+      const error = yield* provisionStorage(storageConfig, {
+        orgId: "org_north",
+        stage: "prod",
+      }).pipe(Effect.provide(layer), Effect.flip);
+      assert.equal(error, "Ambiguous one-time token");
+      assert.equal(state.writes.length, 5);
+      state.secrets.set(key, original);
+    }
   }),
 );
 
@@ -287,12 +312,13 @@ it.effect("refuses to create a duplicate token when Cloudflare and Infisical dis
       secrets: new Map<string, string>(),
       writes: [] as string[],
     };
-    const error = yield* Effect.flip(
-      provisionStorage(storageConfig, { orgId: "org_split", stage: "dev" }).pipe(
-        Effect.provide(makeFakeStorageClient(state)),
-      ),
+    const provision = provisionStorage(storageConfig, { orgId: "org_split", stage: "dev" }).pipe(
+      Effect.provide(makeFakeStorageClient(state)),
+      Effect.flip,
     );
-    assert.equal(error, "Ambiguous one-time token");
+    assert.equal(yield* provision, "Ambiguous one-time token");
+    state.tokens[0]!.name = "";
+    assert.equal(yield* provision, "Incomplete token inventory");
     assert.deepEqual(state.writes, []);
   }),
 );
@@ -429,7 +455,7 @@ it.effect("uses running Apps v2 source and reconciles a lost create without anot
       name: company.key,
       slug: "north",
       repository: null,
-      hostDeployment: null,
+      hostDeployment: null as string | null,
     };
     const files = [{ path: "index.ts", content: "approved" }];
     const input = { ...company, expected: undefined, commit: "approved", intent: null };
@@ -461,6 +487,7 @@ it.effect("uses running Apps v2 source and reconciles a lost create without anot
           };
         if (path.endsWith("/app_north/deploy")) {
           assert.deepEqual(body, { commit: "fresh" });
+          copy.hostDeployment = "deployed";
           return {};
         }
         if (path.endsWith("/app_north/source"))
@@ -481,6 +508,8 @@ it.effect("uses running Apps v2 source and reconciles a lost create without anot
     assert.equal(yield* Effect.flip(run()), "Working files changed");
     drift = false;
     assert.equal((yield* run()).hostDeployment, "deployed");
+    copy.hostDeployment = "other";
+    assert.equal(yield* Effect.flip(run()), "Check deployed copy");
     assert.deepEqual(writes, [
       "/api/organizations/test/apps",
       "/api/organizations/test/apps/app_north/deploy",

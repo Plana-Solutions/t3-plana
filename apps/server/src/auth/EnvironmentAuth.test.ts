@@ -403,6 +403,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
             { proofKeyThumbprint: deviceKey },
           );
 
+        const limited = yield* serverAuth.issueConnectCredential({
+          proofKeyThumbprint: "acting",
+          requireApproval: false,
+          sessionDeadline: DateTime.add(yield* DateTime.now, { seconds: 90 }),
+        });
+        yield* TestClock.adjust("30 seconds");
+        const acting = yield* exchange(limited.credential, "acting");
+        expect(acting.expires_in).toBe(60);
+        const actingSession = yield* sessions.verify(acting.access_token);
+        const actingSocket = yield* sessions
+          .awaitInvalidation(actingSession.sessionId, "acting")
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("60 seconds");
+        yield* Fiber.join(actingSocket);
+        expect(yield* sessions.verify(acting.access_token).pipe(Effect.isFailure)).toBe(true);
+
         const mobile = yield* connect({ deviceKey: "mobile", inspect: true });
         const mobileToken = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
           mobile.credential,

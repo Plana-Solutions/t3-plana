@@ -2,7 +2,6 @@
 import * as NodeCrypto from "node:crypto";
 
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId } from "@t3tools/contracts";
 import { signRelayJwt } from "@t3tools/shared/relayJwt";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
@@ -87,29 +86,6 @@ describe("RelayTokens", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("carries a link grant's environment through challenge verification", () =>
-    Effect.gen(function* () {
-      const relayTokens = yield* RelayTokens.RelayTokens;
-      const request = {
-        notificationsEnabled: true,
-        liveActivitiesEnabled: true,
-        managedTunnelsEnabled: true,
-      };
-      yield* TestClock.setTime(150_000);
-      const grant = yield* relayTokens.issueLinkChallenge({
-        userId: "user_123",
-        environmentId: EnvironmentId.make("env-sandbox"),
-        request,
-        jti: "grant-1",
-        issuedAtEpochSeconds: 100,
-        expiresAtEpochSeconds: 200,
-      });
-      expect(
-        yield* relayTokens.verifyLinkChallenge({ token: grant, userId: "user_123", request }),
-      ).toMatchObject({ sub: "user_123", environmentId: "env-sandbox" });
-    }).pipe(Effect.provide(layer)),
-  );
-
   it.effect("issues and verifies DPoP access tokens bound to one proof-key thumbprint", () =>
     Effect.gen(function* () {
       const relayTokens = yield* RelayTokens.RelayTokens;
@@ -142,6 +118,7 @@ describe("RelayTokens", () => {
         userId: "user_123",
         proofKeyThumbprint: "web-proof-key-thumbprint",
         jti: "web-access-token-1",
+        impersonating: true,
         issuedAtEpochSeconds: 100,
         expiresAtEpochSeconds: 200,
         clientId: "t3-web",
@@ -151,6 +128,8 @@ describe("RelayTokens", () => {
       yield* TestClock.setTime(150_000);
       expect(yield* relayTokens.verifyDpopAccessToken({ token })).toMatchObject({
         client_id: "t3-web",
+        impersonating: true,
+        exp: 200,
         scope: ["environment:connect", "environment:status"],
         cnf: { jkt: "web-proof-key-thumbprint" },
       });

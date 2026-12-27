@@ -1,3 +1,5 @@
+import * as Rec from "effect/Record";
+
 export const BUILT_IN_THEME_IDS = ["t3-chat", "grove", "ocean", "ember", "iris"] as const;
 
 export const MOBILE_DEFAULT_THEME_ID = "t3-code";
@@ -26,6 +28,39 @@ export const UNPUBLISHABLE_THEME_IDS: ReadonlySet<string> = new Set([
 export type BuiltInThemeId = (typeof BUILT_IN_THEME_IDS)[number];
 export type MobileThemeId = (typeof MOBILE_THEME_IDS)[number];
 export type ThemeAppearance = "light" | "dark";
+
+export const STATUS_THEME_COLORS = {
+  light: {
+    success: "oklch(0.701913 0.15768 160.438)",
+    successForeground: "oklch(0.512849 0.109955 163.565)",
+    successSurface: "oklch(0.96362 0.017113 174.061)",
+    info: "oklch(0.618726 0.206728 259.232)",
+    infoForeground: "oklch(0.487782 0.243225 264.405)",
+    infoSurface: "oklch(0.958777 0.015385 257.197)",
+    attention: "oklch(0.510155 0.261804 276.936)",
+    merged: "oklch(0.540459 0.281055 292.852)",
+    guest: "oklch(0.666358 0.295016 322.08)",
+    guestForeground: "oklch(0.598473 0.283101 322.758)",
+    toolErrorIcon: "oklch(0.637823 0.237287 25.436)",
+    scrollbar: "oklch(0.885305 0 0)",
+    scrollbarHover: "oklch(0.804658 0 0)",
+  },
+  dark: {
+    success: "oklch(0.701913 0.15768 160.438)",
+    successForeground: "oklch(0.768846 0.168746 161.949)",
+    successSurface: "oklch(0.242744 0.040593 167.644)",
+    info: "oklch(0.618726 0.206728 259.232)",
+    infoForeground: "oklch(0.704 0.158272 253.627)",
+    infoSurface: "oklch(0.229422 0.043692 257.375)",
+    attention: "oklch(0.78327 0.110026 274.474)",
+    merged: "oklch(0.810136 0.105525 293.697)",
+    guest: "oklch(0.666358 0.295016 322.08)",
+    guestForeground: "oklch(0.833354 0.142728 322.268)",
+    toolErrorIcon: "oklch(0.80769 0.103486 19.571)",
+    scrollbar: "oklch(1 0 0 / 0.3608)",
+    scrollbarHover: "oklch(1 0 0 / 0.451)",
+  },
+} as const;
 
 export const THEME_COLOR_ROLES = [
   "canvas",
@@ -62,19 +97,7 @@ export const THEME_COLOR_ROLES = [
   "update",
   "updateForeground",
   "updateSurface",
-  "success",
-  "successForeground",
-  "successSurface",
-  "info",
-  "infoForeground",
-  "infoSurface",
-  "attention",
-  "merged",
-  "guest",
-  "guestForeground",
-  "toolErrorIcon",
-  "scrollbar",
-  "scrollbarHover",
+  ...Rec.keys(STATUS_THEME_COLORS.light),
   "accentSurface",
   "accentSurfaceForeground",
   "messageSurface",
@@ -127,39 +150,6 @@ export type ThemeDefinition = Readonly<{
   /** Custom styles for web and desktop. */
   css?: string;
 }>;
-
-const STATUS_THEME_COLORS = {
-  light: {
-    success: "oklch(0.701913 0.15768 160.438)",
-    successForeground: "oklch(0.512849 0.109955 163.565)",
-    successSurface: "oklch(0.96362 0.017113 174.061)",
-    info: "oklch(0.618726 0.206728 259.232)",
-    infoForeground: "oklch(0.487782 0.243225 264.405)",
-    infoSurface: "oklch(0.958777 0.015385 257.197)",
-    attention: "oklch(0.510155 0.261804 276.936)",
-    merged: "oklch(0.540459 0.281055 292.852)",
-    guest: "oklch(0.666358 0.295016 322.08)",
-    guestForeground: "oklch(0.598473 0.283101 322.758)",
-    toolErrorIcon: "oklch(0.637823 0.237287 25.436)",
-    scrollbar: "oklch(0.885305 0 0)",
-    scrollbarHover: "oklch(0.804658 0 0)",
-  },
-  dark: {
-    success: "oklch(0.701913 0.15768 160.438)",
-    successForeground: "oklch(0.768846 0.168746 161.949)",
-    successSurface: "oklch(0.242744 0.040593 167.644)",
-    info: "oklch(0.618726 0.206728 259.232)",
-    infoForeground: "oklch(0.704 0.158272 253.627)",
-    infoSurface: "oklch(0.229422 0.043692 257.375)",
-    attention: "oklch(0.78327 0.110026 274.474)",
-    merged: "oklch(0.810136 0.105525 293.697)",
-    guest: "oklch(0.666358 0.295016 322.08)",
-    guestForeground: "oklch(0.833354 0.142728 322.268)",
-    toolErrorIcon: "oklch(0.80769 0.103486 19.571)",
-    scrollbar: "oklch(1 0 0 / 0.3608)",
-    scrollbarHover: "oklch(1 0 0 / 0.451)",
-  },
-} as const;
 
 type StatusThemeColorRole = keyof (typeof STATUS_THEME_COLORS)["light"];
 

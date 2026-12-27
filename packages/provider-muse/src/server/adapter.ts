@@ -1605,14 +1605,6 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
           case "session/tokenUsage": {
             const usage = yield* decode(MuseTokenUsageEvent, params);
             yield* settleRetries(turn, "completed");
-            turn.input.onModelResponse?.(turn.providerTurn.id, {
-              endedAt: DateTime.toEpochMillis(yield* DateTime.now),
-              inputTokens: usage.promptTokens,
-              outputTokens: usage.usage.outputTokens,
-              cachedInputTokens: usage.usage.cacheReadTokens ?? usage.usage.cachedTokens,
-              cacheCreationTokens: usage.usage.cacheWriteTokens,
-              reasoningTokens: usage.usage.reasoningTokens,
-            });
             const previous = turn.providerTurn.turnTokenUsage;
             const contextUsage = thread?.contextUsage;
             turn.providerTurn = {

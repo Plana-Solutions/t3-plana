@@ -1,3 +1,4 @@
+import { hasIssueDetail } from "@t3tools/contracts";
 import {
   createIssueEnvironmentAtoms,
   createMergedIssueCandidatesAtoms,
@@ -39,7 +40,7 @@ export function useLinkedIssueDetail(
       link !== undefined && configs.get(environmentId)?.environment.capabilities.issues === true,
   );
   return useEnvironmentQuery(
-    link && issuesSupported
+    link && hasIssueDetail(link.tracker) && issuesSupported
       ? issueEnvironment.detail({ environmentId, input: linkedIssueRef(link) }, mountScope)
       : null,
   ).data;
@@ -49,8 +50,9 @@ const emptySidebarIssueState = Atom.make<IssueState | null>(null);
 
 export function useSidebarLinkedIssueState(
   environmentId: EnvironmentId,
-  links: ReadonlyArray<ThreadIssueLink> | undefined,
+  allLinks: ReadonlyArray<ThreadIssueLink> | undefined,
 ) {
+  const links = allLinks?.filter((link) => hasIssueDetail(link.tracker));
   const issuesSupported = useAtomValue(
     environmentPresentations.serverConfigsAtom,
     (configs) =>

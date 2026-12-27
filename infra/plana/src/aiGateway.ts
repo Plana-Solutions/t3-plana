@@ -1,9 +1,12 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import {
   ProviderDriverKind,
+  TrimmedNonEmptyString,
   type ManagedPolicyDocument,
   type ManagedProviderInstance,
 } from "@t3tools/contracts";
+import { quoteCliArg, splitCliFlag, tokenizeCliArgs } from "@t3tools/shared/cliArgs";
+import { optionalNonEmptyString } from "@t3tools/shared/planaOptionalConfig";
 import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
 import * as Config from "effect/Config";
@@ -11,86 +14,229 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-export const MANAGED_AI_GATEWAY_PROVIDERS = ["anthropic"] as const;
+export const MANAGED_AI_GATEWAY_PROVIDERS = ["anthropic", "azure-openai"] as const;
 export type ManagedAiGatewayProvider = (typeof MANAGED_AI_GATEWAY_PROVIDERS)[number];
 
 export const resolveEnabledAiGatewayProviders = (
   raw: string | undefined,
+  azureConfigured = false,
 ): ReadonlyArray<ManagedAiGatewayProvider> => {
-  if (!raw?.trim()) return MANAGED_AI_GATEWAY_PROVIDERS;
+  if (!raw?.trim()) {
+    return azureConfigured ? MANAGED_AI_GATEWAY_PROVIDERS : ["anthropic"];
+  }
   const tokens = raw
     .split(",")
     .map((item) => item.trim().toLowerCase())
     .filter(Boolean);
-  return tokens.includes("none")
-    ? []
-    : MANAGED_AI_GATEWAY_PROVIDERS.filter((provider) => tokens.includes(provider));
+  if (tokens.includes("none")) return [];
+  const normalized = new Set(tokens.map((token) => (token === "azure" ? "azure-openai" : token)));
+  return MANAGED_AI_GATEWAY_PROVIDERS.filter((provider) => normalized.has(provider));
 };
 
-export const EnabledAiGatewayProviders = Config.option(
-  Config.String("PLANA_AI_GATEWAY_PROVIDERS"),
-).pipe(Effect.map((raw) => resolveEnabledAiGatewayProviders(Option.getOrUndefined(raw))));
+export const EnabledAiGatewayProviders = Config.all({
+  raw: optionalNonEmptyString("PLANA_AI_GATEWAY_PROVIDERS"),
+  azureResourceName: optionalNonEmptyString("AZURE_OPENAI_RESOURCE_NAME"),
+}).pipe(
+  Config.map(({ raw, azureResourceName }) =>
+    resolveEnabledAiGatewayProviders(Option.getOrUndefined(raw), Option.isSome(azureResourceName)),
+  ),
+);
+
+export const AZURE_GPT63_ASTRA_MODEL = "gpt-6.3-astra";
+export const PLANA_AZURE_CODEX_PROVIDER_ID = "plana-azure";
+export const PLANA_AI_GATEWAY_AUTH_ENV = "PLANA_AI_GATEWAY_AUTHORIZATION";
+
+type AzureOpenAiGatewayContext = Config.Success<typeof PlanaAzureOpenAiConfig>;
 
 export interface AiGatewayRuntimeContext {
   readonly accountId: string;
   readonly gatewayId: string;
   readonly gatewayToken: string;
   readonly orgId: string;
+  readonly anthropic: boolean;
+  readonly supportsLockedModel: boolean;
+  readonly azureOpenAi?: AzureOpenAiGatewayContext | undefined;
 }
 
+export const PlanaAzureOpenAiConfig = Config.all({
+  resourceName: Config.schema(TrimmedNonEmptyString, "AZURE_OPENAI_RESOURCE_NAME"),
+  deploymentName: optionalNonEmptyString("AZURE_OPENAI_DEPLOYMENT_NAME").pipe(
+    Config.map(Option.getOrElse(() => AZURE_GPT63_ASTRA_MODEL)),
+  ),
+});
+
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
+const CODEX_DRIVER = ProviderDriverKind.make("codex");
+
+export const aiGatewayBaseUrl = (ctx: Pick<AiGatewayRuntimeContext, "accountId" | "gatewayId">) =>
+  `https://gateway.ai.cloudflare.com/v1/${encodeURIComponent(ctx.accountId)}/${encodeURIComponent(ctx.gatewayId)}`;
 
 export const aiGatewayAnthropicBaseUrl = (
   ctx: Pick<AiGatewayRuntimeContext, "accountId" | "gatewayId">,
+): string => `${aiGatewayBaseUrl(ctx)}/anthropic`;
+
+/**
+ * Cloudflare AI Gateway route for Azure OpenAI's v1 Responses API
+ * (`.../azure-openai/{resource}/openai/v1/responses`).
+ */
+export const aiGatewayAzureOpenAiBaseUrl = (
+  ctx: Pick<AiGatewayRuntimeContext, "accountId" | "gatewayId"> &
+    Pick<AzureOpenAiGatewayContext, "resourceName">,
 ): string =>
-  `https://gateway.ai.cloudflare.com/v1/${encodeURIComponent(ctx.accountId)}/${encodeURIComponent(ctx.gatewayId)}/anthropic`;
+  `${aiGatewayBaseUrl(ctx)}/azure-openai/${encodeURIComponent(ctx.resourceName)}/openai/v1`;
+
+const CODEX_GATEWAY_CONFIG_KEY =
+  /^\s*(?:model|model_provider|profile|openai_base_url|model_providers(?:\.(?:plana-azure|"plana-azure"|'plana-azure')(?:\.[^=\s]+)?)?|shell_environment_policy(?:\.exclude)?|features\.multi_agent(?:_v2)?|agents\.enabled)\s*=/;
+
+const isConflictingFeatureFlagValue = (value: string) => value.trim().startsWith("multi_agent");
+const alwaysConflicts = () => true;
+const matchesGatewayConfigKey = (value: string) => CODEX_GATEWAY_CONFIG_KEY.test(value);
+const CODEX_CONFLICTING_FLAGS = new Map<string, (value: string) => boolean>([
+  ["-m", alwaysConflicts],
+  ["--model", alwaysConflicts],
+  ["-p", alwaysConflicts],
+  ["--profile", alwaysConflicts],
+  ["--local-provider", alwaysConflicts],
+  ["--enable", isConflictingFeatureFlagValue],
+  ["--disable", isConflictingFeatureFlagValue],
+  ["-c", matchesGatewayConfigKey],
+  ["--config", matchesGatewayConfigKey],
+]);
+
+const stripConflictingCodexArgs = (launchArgs: string | undefined): Array<string> => {
+  const tokens = tokenizeCliArgs(launchArgs);
+  const kept: Array<string> = [];
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index]!;
+    if (token === "--oss") continue;
+    const { flag, inline } = splitCliFlag(token, "cmp");
+    if (CODEX_CONFLICTING_FLAGS.get(flag)?.(inline ?? tokens[index + 1] ?? "")) {
+      if (inline === undefined) index++;
+      continue;
+    }
+    kept.push(token);
+  }
+  return kept;
+};
+
+const overlayEnvironment = (
+  existing: ManagedProviderInstance["environment"],
+  overlay: NonNullable<ManagedProviderInstance["environment"]>,
+): NonNullable<ManagedProviderInstance["environment"]> => {
+  const names = new Set(overlay.map((v) => v.name.toUpperCase()));
+  const preserved = (existing ?? []).filter((v) => !names.has(v.name.toUpperCase()));
+  return [...preserved, ...overlay];
+};
+
+const buildCodexGatewayLaunchArgs = (
+  existingLaunchArgs: string | undefined,
+  context: AiGatewayRuntimeContext,
+  azure: AzureOpenAiGatewayContext,
+): string => {
+  const baseUrl = aiGatewayAzureOpenAiBaseUrl({
+    accountId: context.accountId,
+    gatewayId: context.gatewayId,
+    resourceName: azure.resourceName,
+  });
+  const providerTable = [
+    'name="Plana Azure OpenAI"',
+    `base_url=${JSON.stringify(baseUrl)}`,
+    'wire_api="responses"',
+    "requires_openai_auth=false",
+    "supports_websockets=false",
+    `env_http_headers={"cf-aig-authorization"=${JSON.stringify(PLANA_AI_GATEWAY_AUTH_ENV)}}`,
+    `http_headers={"cf-aig-metadata"=${JSON.stringify(JSON.stringify({ orgId: context.orgId }))},"cf-aig-no-wholesale"="true"}`,
+  ].join(",");
+  const overrides = [
+    `model=${JSON.stringify(azure.deploymentName)}`,
+    `model_provider=${JSON.stringify(PLANA_AZURE_CODEX_PROVIDER_ID)}`,
+    `model_providers.${PLANA_AZURE_CODEX_PROVIDER_ID}={${providerTable}}`,
+    // Exclude the AI Gateway bearer token from agent-executed shell commands.
+    `shell_environment_policy.exclude=[${JSON.stringify(PLANA_AI_GATEWAY_AUTH_ENV)}]`,
+    // Disable native Codex subagents so child threads cannot bypass lockedModel.
+    "features.multi_agent=false",
+    "features.multi_agent_v2=false",
+    "agents.enabled=false",
+  ];
+  const preserved = stripConflictingCodexArgs(existingLaunchArgs);
+  return [...preserved, ...overrides.flatMap((entry) => ["-c", entry])]
+    .map((token) => (/^[A-Za-z0-9_./:@%+=,-]+$/.test(token) ? token : quoteCliArg(token)))
+    .join(" ");
+};
 
 export const applyAiGatewayPolicy = (
   document: ManagedPolicyDocument,
   context: AiGatewayRuntimeContext,
 ): ManagedPolicyDocument => {
   const allowed = document.limits?.providers?.allowedDrivers;
-  if (allowed && !allowed.includes(CLAUDE_DRIVER)) return document;
-  const gatewayEnv: NonNullable<ManagedProviderInstance["environment"]> = [
-    // The managed provider uses the TypeScript Agent SDK. Anthropic classifies usage by
-    // entrypoint, and the SDK has a separate field for the calling application.
-    { name: "CLAUDE_CODE_ENTRYPOINT", value: "sdk-ts" },
-    { name: "CLAUDE_AGENT_SDK_CLIENT_APP", value: "plana-t3-code" },
-    { name: "ANTHROPIC_BASE_URL", value: aiGatewayAnthropicBaseUrl(context) },
-    // Empty API key keeps x-api-key off the request; non-secret sentinel satisfies Claude Code's auth gate.
-    { name: "ANTHROPIC_API_KEY", value: "" },
-    { name: "ANTHROPIC_AUTH_TOKEN", value: "plana-ai-gateway" },
-    {
-      name: "ANTHROPIC_CUSTOM_HEADERS",
-      value: [
-        `cf-aig-authorization: Bearer ${context.gatewayToken}`,
-        `cf-aig-metadata: ${JSON.stringify({ orgId: context.orgId })}`,
-        "cf-aig-no-wholesale: true",
-      ].join("\n"),
-      sensitive: true,
-    },
-  ];
-  const existingInstances = document.limits?.providers?.instances;
-  const existingClaude = existingInstances?.[CLAUDE_DRIVER];
-  const gatewayNames = new Set(gatewayEnv.map((v) => v.name.toUpperCase()));
-  const preserved = (existingClaude?.environment ?? []).filter(
-    (v) => !gatewayNames.has(v.name.toUpperCase()),
-  );
+  const applyClaude = context.anthropic && (!allowed || allowed.includes(CLAUDE_DRIVER));
+  // Older hosts must be able to reload policy before they can upgrade.
+  const azureOpenAi =
+    context.supportsLockedModel && (!allowed || allowed.includes(CODEX_DRIVER))
+      ? context.azureOpenAi
+      : undefined;
+  if (!applyClaude && azureOpenAi === undefined) return document;
+
+  const instances: Record<string, ManagedProviderInstance> = {
+    ...document.limits?.providers?.instances,
+  };
+
+  if (applyClaude) {
+    const gatewayEnv: NonNullable<ManagedProviderInstance["environment"]> = [
+      // The managed provider uses the TypeScript Agent SDK. Anthropic classifies usage by
+      // entrypoint, and the SDK has a separate field for the calling application.
+      { name: "CLAUDE_CODE_ENTRYPOINT", value: "sdk-ts" },
+      { name: "CLAUDE_AGENT_SDK_CLIENT_APP", value: "plana-t3-code" },
+      { name: "ANTHROPIC_BASE_URL", value: aiGatewayAnthropicBaseUrl(context) },
+      // Empty API key keeps x-api-key off the request; non-secret sentinel satisfies Claude Code's auth gate.
+      { name: "ANTHROPIC_API_KEY", value: "" },
+      { name: "ANTHROPIC_AUTH_TOKEN", value: "plana-ai-gateway" },
+      {
+        name: "ANTHROPIC_CUSTOM_HEADERS",
+        value: [
+          `cf-aig-authorization: Bearer ${context.gatewayToken}`,
+          `cf-aig-metadata: ${JSON.stringify({ orgId: context.orgId })}`,
+          "cf-aig-no-wholesale: true",
+        ].join("\n"),
+        sensitive: true,
+      },
+    ];
+    const existingClaude = instances[CLAUDE_DRIVER];
+    instances[CLAUDE_DRIVER] = {
+      ...existingClaude,
+      locked: true,
+      environment: overlayEnvironment(existingClaude?.environment, gatewayEnv),
+    };
+  }
+
+  if (azureOpenAi !== undefined) {
+    // Keep the gateway token in a sensitive env var (redacted for clients) and reference it via
+    // Codex's `env_http_headers`; `requires_openai_auth=false` keeps Authorization off the request
+    // so AI Gateway injects its stored Azure OpenAI BYOK key.
+    const codexGatewayEnv: NonNullable<ManagedProviderInstance["environment"]> = [
+      { name: "OPENAI_BASE_URL", value: "" },
+      {
+        name: PLANA_AI_GATEWAY_AUTH_ENV,
+        value: `Bearer ${context.gatewayToken}`,
+        sensitive: true,
+      },
+    ];
+    const existingCodex = instances[CODEX_DRIVER];
+    instances[CODEX_DRIVER] = {
+      ...existingCodex,
+      locked: true,
+      binaryPath: existingCodex?.binaryPath ?? "codex",
+      lockedModel: azureOpenAi.deploymentName,
+      launchArgs: buildCodexGatewayLaunchArgs(existingCodex?.launchArgs, context, azureOpenAi),
+      environment: overlayEnvironment(existingCodex?.environment, codexGatewayEnv),
+    };
+  }
+
   return {
     ...document,
     limits: {
       ...document.limits,
-      providers: {
-        ...document.limits?.providers,
-        instances: {
-          ...existingInstances,
-          [CLAUDE_DRIVER]: {
-            ...existingClaude,
-            locked: true,
-            environment: [...preserved, ...gatewayEnv],
-          },
-        },
-      },
+      providers: { ...document.limits?.providers, instances },
     },
   };
 };
@@ -125,20 +271,21 @@ export const PlanaAiGatewayRunToken = Effect.gen(function* () {
   });
 });
 
-export const PlanaAiGatewayAnthropicKey = Effect.gen(function* () {
+export const providerKey = Effect.fn(function* (providerSlug: ManagedAiGatewayProvider) {
   const { stage } = yield* Alchemy.Stack;
   const store = yield* PlanaAiGatewayStore;
   const gateway = yield* PlanaAiGateway;
-  const value = yield* Config.schema(
-    Schema.RedactedFromValue(Schema.NonEmptyString),
-    "ANTHROPIC_API_KEY",
-  );
-  return yield* Cloudflare.AI.ProviderKey("PlanaAiGatewayAnthropicKey", {
+  const [id, secret] =
+    providerSlug === "anthropic"
+      ? (["PlanaAiGatewayAnthropicKey", "ANTHROPIC_API_KEY"] as const)
+      : (["PlanaAiGatewayAzureOpenAiKey", "AZURE_OPENAI_API_KEY"] as const);
+  const value = yield* Config.schema(Schema.RedactedFromValue(Schema.NonEmptyString), secret);
+  return yield* Cloudflare.AI.ProviderKey(id, {
     store,
     gatewayId: gateway.gatewayId,
-    providerSlug: "anthropic",
+    providerSlug,
     defaultConfig: true,
     value,
-    comment: `Plana managed anthropic key (${stage})`,
+    comment: `Plana managed ${providerSlug} key (${stage})`,
   });
 });

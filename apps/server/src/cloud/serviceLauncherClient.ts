@@ -300,12 +300,18 @@ export const awaitServiceLauncherStop = Effect.fn("cloud.service_launcher_client
     const startup = yield* resolveStartup(options).pipe(Effect.option);
     if (Option.isNone(startup) || !startup.value.managed) return yield* Effect.never;
     const { host } = startup.value;
+    const sandbox = (yield* HostProcess.Environment).T3CODE_SANDBOX_UPDATES === "1";
     return yield* Effect.callback<void>((resume) => {
       const onMessage = (...args: ReadonlyArray<unknown>) => {
         if (decodeServiceLauncherParentMessage(args[0])?.type === "stop") resume(Effect.void);
       };
+      const onDisconnect = () => resume(Effect.void);
       host.on("message", onMessage);
-      return Effect.sync(() => host.off("message", onMessage));
+      if (sandbox) host.on("disconnect", onDisconnect);
+      return Effect.sync(() => {
+        host.off("message", onMessage);
+        if (sandbox) host.off("disconnect", onDisconnect);
+      });
     });
   },
 );
@@ -381,11 +387,16 @@ export const make = Effect.fn("cloud.service_launcher_client.make")(function* (o
       }
 
       return Effect.sync(cleanup);
-    }).pipe(
-      Effect.timeoutOrElse({
-        duration: "30 seconds",
-        orElse: () => Effect.fail(new ServiceLauncherClientError({ operation: "timeout" })),
-      }),
+    }).pipe((reply) =>
+      // A sandbox must keep run admission closed until the launcher accepts or rejects.
+      message.type === "request-update" && environment.T3CODE_SANDBOX_UPDATES === "1"
+        ? reply
+        : reply.pipe(
+            Effect.timeoutOrElse({
+              duration: "30 seconds",
+              orElse: () => Effect.fail(new ServiceLauncherClientError({ operation: "timeout" })),
+            }),
+          ),
     );
 
   const requestUpdate = (input: { readonly targetVersion: string; readonly dbPath: string }) =>

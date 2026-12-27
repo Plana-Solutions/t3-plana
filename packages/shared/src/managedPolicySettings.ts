@@ -3,15 +3,19 @@ import {
   DEFAULT_CLIENT_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
   isRuntimeModeAbove,
+  sameJsonValue,
   ServerSettings,
   type ManagedPolicySetting,
-  type ManagedProviderInstance,
+  ManagedProviderInstance,
   type ManagedProviderLimits,
   ProviderDriverKind,
   type RuntimeMode,
 } from "@t3tools/contracts";
+import * as Arr from "effect/Array";
 import * as Exit from "effect/Exit";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 
 const encodeClientSettingsSync = Schema.encodeSync(ClientSettingsSchema);
 const decodeClientSettingsExit = Schema.decodeUnknownExit(ClientSettingsSchema);
@@ -42,13 +46,10 @@ export interface ValidatedManagedSettingEntry {
   readonly value: unknown;
 }
 
-export const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
-
 export const getNestedPath = (tree: unknown, segments: ReadonlyArray<string>): unknown => {
   let current = tree;
   for (const segment of segments) {
-    if (!isPlainRecord(current) || !Object.hasOwn(current, segment)) return undefined;
+    if (!Predicate.isObject(current) || !Object.hasOwn(current, segment)) return undefined;
     current = current[segment];
   }
   return current;
@@ -61,7 +62,7 @@ export const setNestedPath = (
 ): unknown => {
   const [head, ...rest] = segments;
   if (head === undefined) return value;
-  const record = isPlainRecord(tree) ? tree : {};
+  const record = Predicate.isObject(tree) ? tree : {};
   if (value === undefined && rest.length === 0) {
     const { [head]: _removed, ...remaining } = record;
     return remaining;
@@ -70,27 +71,13 @@ export const setNestedPath = (
 };
 
 const addsNestedKeys = (existing: unknown, value: unknown): boolean =>
-  isPlainRecord(existing) &&
-  isPlainRecord(value) &&
+  Predicate.isObject(existing) &&
+  Predicate.isObject(value) &&
   Object.entries(value).some(([k, child]) =>
     Object.hasOwn(existing, k) ? addsNestedKeys(existing[k], child) : true,
   );
 
-export const jsonValuesEqual = (left: unknown, right: unknown): boolean => {
-  if (Object.is(left, right)) return true;
-  if (Array.isArray(left) && Array.isArray(right)) {
-    return left.length === right.length && left.every((item, i) => jsonValuesEqual(item, right[i]));
-  }
-  if (!isPlainRecord(left) || !isPlainRecord(right)) return false;
-  const leftKeys = Object.keys(left).filter((k) => left[k] !== undefined);
-  const rightKeys = Object.keys(right).filter((k) => right[k] !== undefined);
-  return (
-    leftKeys.length === rightKeys.length &&
-    leftKeys.every((k) => Object.hasOwn(right, k) && jsonValuesEqual(left[k], right[k]))
-  );
-};
-
-const applyEntries = (
+export const applyManagedEntries = (
   builtIn: unknown,
   entries: ReadonlyArray<{ readonly segments: ReadonlyArray<string>; readonly value: unknown }>,
 ) => entries.reduce<unknown>((tree, e) => setNestedPath(tree, e.segments, e.value), builtIn);
@@ -100,7 +87,7 @@ const firstLostEntry = <
 >(
   entries: ReadonlyArray<T>,
   roundTrip: unknown,
-) => entries.find((e) => !jsonValuesEqual(getNestedPath(roundTrip, e.segments), e.value));
+) => entries.find((e) => !sameJsonValue(getNestedPath(roundTrip, e.segments), e.value));
 
 export function validateManagedServerSettings(
   settings: Readonly<Record<string, ManagedPolicySetting>>,
@@ -118,8 +105,7 @@ export function validateManagedServerSettings(
   const defaults: Array<ValidatedManagedSettingEntry> = [];
   const locks: Array<ValidatedManagedSettingEntry> = [];
 
-  for (const [path, setting] of Object.entries(settings)) {
-    const segments = path.split(".");
+  for (const { path, segments, locked, value } of managedEntries(settings)) {
     const [head] = segments;
     if (head === undefined || segments.some((s) => s.length === 0)) {
       return { _tag: "Invalid", reason: `"${path}" is not a settings path` };
@@ -140,7 +126,7 @@ export function validateManagedServerSettings(
         reason: `"${head}" follows "${source}"; manage "${source}" instead`,
       };
     }
-    (setting.locked ? locks : defaults).push({ path, segments, value: setting.value });
+    (locked ? locks : defaults).push({ path, segments, value });
   }
 
   for (const lock of locks) {
@@ -186,7 +172,7 @@ export function validateManagedServerSettings(
     };
   }
 
-  const decoded = decodeServerSettingsExit(applyEntries(builtIn, all));
+  const decoded = decodeServerSettingsExit(applyManagedEntries(builtIn, all));
   if (Exit.isFailure(decoded)) {
     return { _tag: "Invalid", reason: "a managed setting has a value of the wrong type" };
   }
@@ -225,15 +211,20 @@ export function validateManagedServerSettings(
   return { _tag: "Valid", defaults, locks, decoded: decoded.value, builtIn };
 }
 
+export const managedEntries = (settings: Readonly<Record<string, ManagedPolicySetting>>) =>
+  Object.entries(settings).map(([path, { value, locked }]) => ({
+    path,
+    segments: path.split("."),
+    value,
+    locked,
+  }));
+
 export function validateManagedClientSettings(
   settings: Readonly<Record<string, ManagedPolicySetting>>,
 ): { readonly _tag: "Valid" } | { readonly _tag: "Invalid"; readonly reason: string } {
-  const entries = Object.entries(settings);
-  if (entries.length === 0) return { _tag: "Valid" };
-
-  const parsed: Array<ValidatedManagedSettingEntry & { readonly locked: boolean }> = [];
-  for (const [path, setting] of entries) {
-    const segments = path.split(".");
+  const parsed = managedEntries(settings);
+  if (parsed.length === 0) return { _tag: "Valid" };
+  for (const { path, segments } of parsed) {
     const [head] = segments;
     if (head === undefined || segments.some((s) => s.length === 0)) {
       return { _tag: "Invalid", reason: `"clientSettings.${path}" is not a settings path` };
@@ -244,11 +235,10 @@ export function validateManagedClientSettings(
         reason: `"clientSettings.${path}" is not a client setting this version can manage`,
       };
     }
-    parsed.push({ path, segments, value: setting.value, locked: setting.locked });
   }
 
   const builtIn = encodeClientSettingsSync(DEFAULT_CLIENT_SETTINGS);
-  const decoded = decodeClientSettingsExit(applyEntries(builtIn, parsed));
+  const decoded = decodeClientSettingsExit(applyManagedEntries(builtIn, parsed));
   if (Exit.isFailure(decoded)) {
     return { _tag: "Invalid", reason: "a managed client setting has a value of the wrong type" };
   }
@@ -259,16 +249,13 @@ export function validateManagedClientSettings(
       reason: `"clientSettings.${lost.path}" is not a client setting this version can manage, or its value is invalid`,
     };
   }
-  const lockedByHead = new Map<string, typeof parsed>();
-  for (const entry of parsed) {
-    const head = entry.segments[0];
-    if (entry.locked && head !== undefined) {
-      lockedByHead.set(head, [...(lockedByHead.get(head) ?? []), entry]);
-    }
-  }
-  for (const [head, group] of lockedByHead) {
+  const lockedByHead = Arr.groupBy(
+    parsed.filter((entry) => entry.locked),
+    (entry) => entry.segments[0]!,
+  );
+  for (const [head, group] of Object.entries(lockedByHead)) {
     if (!group.some((e) => e.segments.length > 1)) continue;
-    const lockedDecoded = decodeClientSettingsExit(applyEntries(builtIn, group));
+    const lockedDecoded = decodeClientSettingsExit(applyManagedEntries(builtIn, group));
     if (
       Exit.isFailure(lockedDecoded) ||
       firstLostEntry(group, encodeClientSettingsSync(lockedDecoded.value))
@@ -282,13 +269,9 @@ export function validateManagedClientSettings(
   return { _tag: "Valid" };
 }
 
-const PINNED_CONFIG_FIELDS = [
-  "binaryPath",
-  "launchArgs",
-  "authMethod",
-  "gcpProject",
-  "gcpLocation",
-] as const;
+const PINNED_CONFIG_FIELDS = Struct.keys(ManagedProviderInstance.fields).filter(
+  (field) => field !== "locked" && field !== "environment",
+);
 export type PinnedConfigField = (typeof PINNED_CONFIG_FIELDS)[number];
 
 export const pinnedFields = (pin: ManagedProviderInstance): ReadonlyArray<PinnedConfigField> =>
@@ -329,6 +312,12 @@ export function validateProviderPins(
       return {
         _tag: "Invalid",
         reason: `the ${known.label} provider has no ${unsupported} setting`,
+      };
+    }
+    if (pin.lockedModel !== undefined && !pin.locked) {
+      return {
+        _tag: "Invalid",
+        reason: `instances.${driver}.lockedModel requires locked: true`,
       };
     }
     const names = (pin.environment ?? []).map((variable) => variableKey(variable.name));

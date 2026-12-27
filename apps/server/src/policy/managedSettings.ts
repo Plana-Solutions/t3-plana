@@ -1,6 +1,7 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   isRuntimeModeAbove,
+  sameJsonValue as jsonEqual,
   type ManagedPolicySetting,
   ProjectSettingsOverrides,
   type RuntimeMode,
@@ -10,18 +11,18 @@ import {
 import {
   DERIVED_SERVER_SETTING_KEYS,
   ENVIRONMENT_OVERRIDDEN_SERVER_SETTING_KEYS,
-  getNestedPath,
-  isPlainRecord,
-  jsonValuesEqual,
-  setNestedPath,
+  applyManagedEntries,
+  getNestedPath as getPath,
+  setNestedPath as setPath,
   UNMANAGEABLE_SERVER_SETTING_KEYS,
   validateManagedServerSettings,
   type ValidatedManagedSettingEntry,
 } from "@t3tools/shared/managedPolicySettings";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 
-import { mapSettingsSecrets } from "../settingsSecrets.ts";
+import { settingsHoldCredential } from "../settingsSecrets.ts";
 
 const encodeSettings = Schema.encodeSync(ServerSettings);
 const decodeSettings = Schema.decodeUnknownSync(ServerSettings);
@@ -42,14 +43,9 @@ const syncIdleCompaction = (settings: ServerSettings): ServerSettings =>
     ? settings
     : withIdleCompaction(settings, settings.idleCompaction);
 
-const isRecord = isPlainRecord;
-const getPath = getNestedPath;
-const setPath = setNestedPath;
-const jsonEqual = jsonValuesEqual;
-
 /** Fills keys `target` lacks from `defaults`, recursing into objects both sides hold. */
 const fillMissing = (target: unknown, defaults: unknown): unknown => {
-  if (!isRecord(target) || !isRecord(defaults)) return target;
+  if (!Predicate.isObject(target) || !Predicate.isObject(defaults)) return target;
   const next: Record<string, unknown> = { ...target };
   for (const [key, value] of Object.entries(defaults)) {
     next[key] = key in target ? fillMissing(target[key], value) : value;
@@ -62,7 +58,7 @@ const fillMissing = (target: unknown, defaults: unknown): unknown => {
  * only some of a locked object's keys, such as `{ enabled }` for a provider instance.
  */
 const matchesLock = (value: unknown, lock: unknown): boolean =>
-  isRecord(value) && isRecord(lock)
+  Predicate.isObject(value) && Predicate.isObject(lock)
     ? Object.entries(value).every(
         ([key, child]) => child === undefined || matchesLock(child, lock[key]),
       )
@@ -134,9 +130,9 @@ const lockTargets = (encoded: unknown, entry: Entry): ReadonlyArray<Segments> =>
   const [head] = entry.segments;
   if (head === undefined || !PROJECT_OVERRIDE_KEYS.has(head)) return [entry.segments];
   const projects = getPath(encoded, ["projectSettingsOverrides"]);
-  const projectTargets = isRecord(projects)
+  const projectTargets = Predicate.isObject(projects)
     ? Object.entries(projects)
-        .filter(([, overrides]) => isRecord(overrides) && overrides[head] !== undefined)
+        .filter(([, overrides]) => Predicate.isObject(overrides) && overrides[head] !== undefined)
         .map(([projectId]) => ["projectSettingsOverrides", projectId, ...entry.segments])
     : [];
   return [entry.segments, ...projectTargets];
@@ -193,7 +189,7 @@ export function listManageableSettings() {
         ? ast.propertySignatures.map(({ name, type }) => [String(name), type])
         : [],
     );
-    const children = isRecord(value) ? value : {};
+    const children = Predicate.isObject(value) ? value : {};
     const keys = new Set([...fields.keys(), ...Object.keys(children)]);
     return keys.size > 0
       ? [...keys].flatMap((key) => leaves(`${path}.${key}`, children[key], fields.get(key)))
@@ -219,23 +215,12 @@ export function makeManagedSettings(
   | { readonly _tag: "Valid"; readonly settings: ManagedSettings }
   | { readonly _tag: "Invalid"; readonly reason: string } {
   const validated = validateManagedServerSettings(settings, maxRuntimeMode, {
-    hasCredential: (decoded) => {
-      if (options?.allowOverlayCredentials === true) return false;
-      let holdsCredential = false;
-      mapSettingsSecrets(decoded, (secret) => {
-        if (secret.sensitive && !secret.redacted && secret.value.length > 0) holdsCredential = true;
-        return secret;
-      });
-      return holdsCredential;
-    },
+    hasCredential: options?.allowOverlayCredentials === true ? () => false : settingsHoldCredential,
   });
   if (validated._tag === "Invalid") return validated;
   const { defaults, locks, decoded, builtIn } = validated;
 
-  const defaultsTree = defaults.reduce<unknown>(
-    (tree, entry) => setPath(tree, entry.segments, entry.value),
-    {},
-  );
+  const defaultsTree = applyManagedEntries({}, defaults);
   const lockEntries: ReadonlyArray<Lock> = locks.map((entry) => ({
     ...entry,
     decodedValue: getPath(decoded, entry.segments),
@@ -310,7 +295,7 @@ export function makeManagedSettings(
   // A file from before a setting replaced its legacy key holds the user's choice in that key, which
   // a default for the new setting would otherwise override.
   const withoutLegacyChoices = (persisted: unknown): unknown => {
-    if (!isRecord(persisted) || !isRecord(defaultsTree)) return defaultsTree;
+    if (!Predicate.isObject(persisted) || !Predicate.isObject(defaultsTree)) return defaultsTree;
     const kept = { ...defaultsTree };
     for (const [legacy, source] of DERIVED_SERVER_SETTING_KEYS) {
       if (persisted[legacy] !== undefined && persisted[source] === undefined) delete kept[source];
@@ -338,7 +323,7 @@ export function makeManagedSettings(
           const restore = (tree: unknown, segments: Segments): unknown => {
             const previous = getPath(stored, segments);
             if (previous === undefined) return tree;
-            if (isRecord(previous) && !isAtomic(segments.at(-1) ?? "")) {
+            if (Predicate.isObject(previous) && !isAtomic(segments.at(-1) ?? "")) {
               return Object.keys(previous).reduce<unknown>(
                 (next, key) => restore(next, [...segments, key]),
                 tree,
@@ -358,14 +343,7 @@ export function makeManagedSettings(
     settings: {
       keepStored,
       withDefaults: (persisted) => fillMissing(persisted, withoutLegacyChoices(persisted)),
-      defaults: syncIdleCompaction(
-        decodeSettings(
-          defaults.reduce<unknown>(
-            (tree, entry) => setPath(tree, entry.segments, entry.value),
-            builtIn,
-          ),
-        ),
-      ),
+      defaults: syncIdleCompaction(decodeSettings(applyManagedEntries(builtIn, defaults))),
       applyLocks,
       vetWrite,
       lockedPaths,

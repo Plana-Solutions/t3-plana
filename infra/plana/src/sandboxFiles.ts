@@ -1,16 +1,19 @@
 import type * as Cloudflare from "@alchemy.run/cloudflare";
-import { type ProjectSlug, SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
+import {
+  projectFilesCredentialsPaths,
+  type ProjectSlug,
+  SandboxBackupCredentials,
+} from "@t3tools/contracts/sandbox";
 import { SANDBOX_FILES_ROOT, SANDBOX_OUTPUTS_PATH } from "@t3tools/shared/sandboxOutputs";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import type { PlatformError } from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import * as Scope from "effect/Scope";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import type * as Scope from "effect/Scope";
+import type * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 export interface SandboxFilesMount {
   readonly path: string;
@@ -22,24 +25,24 @@ export const SANDBOX_FILES_MOUNTS: ReadonlyArray<SandboxFilesMount> = [
   {
     path: `${SANDBOX_FILES_ROOT}/files`,
     mode: "read-only",
-    credentialsPath: "/v1/project-files/files/r2-credentials",
+    credentialsPath: projectFilesCredentialsPaths.files,
   },
   {
     path: SANDBOX_OUTPUTS_PATH,
     mode: "read-write",
-    credentialsPath: "/v1/project-files/outputs/r2-credentials",
+    credentialsPath: projectFilesCredentialsPaths.outputs,
   },
   {
     path: `${SANDBOX_FILES_ROOT}/projects`,
     mode: "read-only",
-    credentialsPath: "/v1/project-files/r2-credentials",
+    credentialsPath: projectFilesCredentialsPaths.projects,
   },
 ];
 
 export const projectOutputsMount = (slug: ProjectSlug): SandboxFilesMount => ({
   path: `${SANDBOX_FILES_ROOT}/project-outputs/${slug}`,
   mode: "read-write",
-  credentialsPath: `/v1/project-files/${slug}/outputs/r2-credentials`,
+  credentialsPath: projectFilesCredentialsPaths.projectOutputs(slug),
 });
 
 const RENEW_MARGIN = Duration.minutes(10);
@@ -51,23 +54,14 @@ export class SandboxFilesCredentialsError extends Schema.TaggedError<SandboxFile
   { detail: Schema.String, denied: Schema.Boolean },
 ) {}
 
-export interface SandboxFilesConfig {
-  readonly url: string;
-  readonly token: string;
-}
-
-export function sandboxFilesConfigFromEnv(env: NodeJS.ProcessEnv): SandboxFilesConfig | undefined {
-  const url = env.PLANA_PROJECT_FILES_URL?.trim().replace(/\/+$/, "");
-  const token = env.PLANA_PROJECT_FILES_TOKEN?.trim();
-  return url && token ? { url, token } : undefined;
-}
-
-export const toMountOptions = (
+const toMountOptions = (
   mount: SandboxFilesMount,
   credentials: SandboxBackupCredentials,
 ): Cloudflare.R2.MountAnyBucketOptions => ({
   path: mount.path,
   mode: mount.mode,
+  // rclone resumes interrupted uploads when the same remote reopens its VFS cache.
+  ...(mount.mode === "read-write" ? { cacheDir: `${mount.path}.vfs-cache` } : {}),
   prefix: credentials.Prefix,
   credentials: {
     endpoint: credentials.Endpoint,
@@ -79,25 +73,15 @@ export const toMountOptions = (
   },
 });
 
-export const renewAtMs = (credentials: SandboxBackupCredentials) =>
-  Date.parse(credentials.Expiration) - Duration.toMillis(RENEW_MARGIN);
-
-const decodeCredentials = Schema.decodeUnknownEffect(SandboxBackupCredentials);
-
 export const fetchSandboxFilesCredentials = Effect.fn("SandboxFiles.fetchCredentials")(function* (
-  config: SandboxFilesConfig,
+  httpClient: HttpClient.HttpClient,
   mount: SandboxFilesMount,
 ) {
-  const httpClient = yield* HttpClient.HttpClient;
   const fail = (detail: string, denied = false) =>
     new SandboxFilesCredentialsError({ detail: `${mount.credentialsPath}: ${detail}`, denied });
   return yield* Effect.gen(function* () {
     const response = yield* httpClient
-      .execute(
-        HttpClientRequest.get(`${config.url}${mount.credentialsPath}`).pipe(
-          HttpClientRequest.bearerToken(config.token),
-        ),
-      )
+      .get(mount.credentialsPath)
       .pipe(Effect.mapError(() => fail("credentials request failed")));
     if (response.status === 401 || response.status === 403) {
       return yield* fail(`HTTP ${response.status}`, true);
@@ -105,93 +89,61 @@ export const fetchSandboxFilesCredentials = Effect.fn("SandboxFiles.fetchCredent
     if (response.status < 200 || response.status >= 300) {
       return yield* fail(`HTTP ${response.status}`);
     }
-    const body = yield* response.json.pipe(
-      Effect.mapError(() => fail("invalid credentials response")),
+    return yield* HttpClientResponse.schemaBodyJson(SandboxBackupCredentials)(response).pipe(
+      Effect.mapError(() => fail("malformed response")),
     );
-    return yield* decodeCredentials(body).pipe(Effect.mapError(() => fail("malformed response")));
   }).pipe(
     Effect.timeout("15 seconds"),
     Effect.catchTags({ TimeoutError: () => Effect.fail(fail("credentials request timed out")) }),
   );
 });
 
-export interface SandboxFilesDeps {
+export interface SandboxFilesDeps<R = never> {
   readonly mount: (
     options: Cloudflare.R2.MountAnyBucketOptions,
-  ) => Effect.Effect<string, Cloudflare.R2.MountError | PlatformError, Scope.Scope>;
+  ) => Effect.Effect<string, Cloudflare.R2.MountError | PlatformError, Scope.Scope | R>;
   readonly fetchCredentials: (
     mount: SandboxFilesMount,
   ) => Effect.Effect<SandboxBackupCredentials, SandboxFilesCredentialsError>;
 }
 
-export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount")(function* (
-  deps: SandboxFilesDeps,
+export const superviseSandboxFilesMount = Effect.fn("SandboxFiles.superviseMount")(function* <R>(
+  deps: SandboxFilesDeps<R>,
   mount: SandboxFilesMount,
 ) {
-  let held:
-    | { readonly scope: Scope.Closeable; readonly renewAt: number; readonly expiresAt: number }
-    | undefined;
-  const release = Effect.suspend(() => {
-    const current = held;
-    held = undefined;
-    return current ? Scope.close(current.scope, Exit.void) : Effect.void;
-  }).pipe(Effect.uninterruptible);
-  yield* Effect.addFinalizer(() => release);
-
-  for (;;) {
-    const now = yield* Clock.currentTimeMillis;
-    if (!held || now >= held.renewAt) {
-      const fetched = yield* deps.fetchCredentials(mount).pipe(Effect.result);
-      if (fetched._tag === "Failure") {
-        const { denied, detail } = fetched.failure;
-        yield* Effect.logWarning("Sandbox files credentials unavailable", {
-          mount: mount.path,
-          denied,
-          detail,
-        });
-        if (denied || (held && now >= held.expiresAt)) yield* release;
-      } else {
-        if (mount.mode === "read-only") yield* release;
-        const scope = yield* Scope.make();
-        const mounted = yield* deps.mount(toMountOptions(mount, fetched.success)).pipe(
-          Effect.provideService(Scope.Scope, scope),
-          Effect.onExit((exit) => (Exit.isFailure(exit) ? Scope.close(scope, exit) : Effect.void)),
-          Effect.result,
-        );
-        if (mounted._tag === "Failure") {
-          if (held && now >= held.expiresAt) yield* release;
-          yield* Effect.logWarning("Sandbox files mount failed", {
-            mount: mount.path,
-            error: mounted.failure._tag,
-          });
-        } else {
-          const previous = held;
-          held = {
-            scope,
-            renewAt: renewAtMs(fetched.success),
-            expiresAt: Date.parse(fetched.success.Expiration),
-          };
-          if (previous) {
-            // Existing file handles keep writing to the old mount after the symlink switches.
-            const drainUntil = Math.min(now + 2 * 60_000, previous.expiresAt, held.renewAt);
-            yield* Effect.sleep(Math.max(0, drainUntil - now)).pipe(
-              Effect.ensuring(Scope.close(previous.scope, Exit.void)),
-            );
-          }
-        }
-      }
-    }
-    yield* Effect.sleep(TICK);
-  }
-});
-
-export const runSandboxFiles = Effect.fn("SandboxFiles.run")(function* (
-  deps: SandboxFilesDeps,
-  project?: ProjectSlug,
-) {
-  yield* Effect.forEach(
-    project === undefined ? SANDBOX_FILES_MOUNTS : [projectOutputsMount(project)],
-    (mount) => superviseSandboxFilesMount(deps, mount).pipe(Effect.scoped),
-    { concurrency: "unbounded", discard: true },
+  const fetch = deps.fetchCredentials(mount).pipe(
+    Effect.tapError(({ denied, detail }) =>
+      Effect.logWarning("Sandbox files credentials unavailable", {
+        mount: mount.path,
+        denied,
+        detail,
+      }),
+    ),
   );
+  // Keep the current writer while fetching its replacement. Close its scope before reusing the cache.
+  const mounted = Effect.fn("SandboxFiles.mounted")(
+    function* (credentials: SandboxBackupCredentials) {
+      yield* deps.mount(toMountOptions(mount, credentials));
+      const expiresAt = Date.parse(credentials.Expiration);
+      const renewAt = expiresAt - Duration.toMillis(RENEW_MARGIN);
+      for (;;) {
+        yield* Effect.sleep(TICK);
+        if ((yield* Clock.currentTimeMillis) < renewAt) continue;
+        const next = yield* Effect.result(fetch);
+        if (next._tag === "Success") return next.success;
+        if (next.failure.denied || (yield* Clock.currentTimeMillis) >= expiresAt) return;
+      }
+    },
+    Effect.scoped,
+    Effect.catch((error) =>
+      Effect.logWarning("Sandbox files mount failed", { mount: mount.path, error: error._tag }),
+    ),
+  );
+
+  let credentials: SandboxBackupCredentials | void = undefined;
+  for (;;) {
+    credentials ??= yield* fetch.pipe(Effect.orElseSucceed(() => undefined));
+    if (credentials) credentials = yield* mounted(credentials);
+    if (!credentials) yield* Effect.sleep(TICK);
+  }
 });

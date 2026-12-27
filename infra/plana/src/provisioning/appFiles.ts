@@ -1,17 +1,22 @@
+import { PLANA_UPLOAD_MAX_BYTES } from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
 import type * as Cloudflare from "@alchemy.run/cloudflare";
 import { presign } from "@distilled.cloud/aws4signer";
 import * as Clock from "effect/Clock";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Signature from "effect/crypto/Signature";
 import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
+import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-import { companyFileId, orgPrefix } from "../projectFiles.ts";
+import { orgPrefix } from "../projectFiles.ts";
 import { Executor, OrgId, Stage, Storage, type Runtime } from "./model.ts";
-import { readFileCredential } from "./storage.ts";
+import { provideOutboundHttp } from "./parent.ts";
+import { matchesStorage, readFileCredential } from "./storage.ts";
 
 const common = { app: Executor.fields.app, timestamp: Schema.Int };
 const command = Schema.Union([
@@ -20,7 +25,7 @@ const command = Schema.Union([
     operation: Schema.Literal("upload"),
     folder: Schema.NonEmptyString,
     name: Schema.NonEmptyString,
-    size: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100_000_000 })),
+    size: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: PLANA_UPLOAD_MAX_BYTES })),
   }),
   Schema.Struct({ ...common, operation: Schema.Literal("scope") }),
   Schema.Struct({
@@ -37,12 +42,10 @@ const command = Schema.Union([
   }),
 ]);
 const parse = Schema.decodeUnknownEffect(Schema.fromJsonString(command));
-export const envelope = Schema.decodeUnknownEffect(
-  Schema.Struct({
-    message: Schema.String.check(Schema.isMaxLength(8192)),
-    signature: Schema.String.check(Schema.isPattern(/^[\w-]{86}$/)),
-  }),
-);
+export const Envelope = Schema.Struct({
+  message: Schema.String.check(Schema.isMaxLength(8192)),
+  signature: Schema.String.check(Schema.isPattern(/^[\w-]{86}$/)),
+});
 const assignment = Schema.decodeUnknownEffect(
   Schema.Struct({
     orgId: OrgId,
@@ -56,8 +59,23 @@ const stageOf = Schema.decodeUnknownEffect(Stage);
 const denied = HttpServerResponse.empty({ status: 403 });
 const reply = (value: string) =>
   HttpServerResponse.jsonUnsafe({ value }, { headers: { "cache-control": "no-store" } });
-const decodeBytes = (s: string) =>
-  Uint8Array.from(atob(s.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0));
+const signatureLayer = Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto));
+
+const verifyEd25519 = Effect.fn("AppFiles.verifyEd25519")(
+  function* (publicKey: string, signature: string, message: string) {
+    const key = yield* Signature.publicKey(
+      Signature.ed25519,
+      yield* Effect.fromResult(Base64Url.decode(publicKey)),
+    );
+    return yield* (yield* Signature.Signature).verify(
+      key,
+      yield* Effect.fromResult(Base64Url.decode(signature)),
+      new TextEncoder().encode(message),
+    );
+  },
+  Effect.provide(signatureLayer),
+  Effect.mapError(() => "Invalid signature"),
+);
 
 export const authenticateFileRequest = Effect.fn("AppFiles.authenticate")(function* (
   message: string,
@@ -69,20 +87,7 @@ export const authenticateFileRequest = Effect.fn("AppFiles.authenticate")(functi
   const input = yield* parse(message);
   if (input.app !== app || Math.abs(input.timestamp - now) > 60_000)
     return yield* Effect.fail("Invalid request");
-  const valid = yield* Effect.tryPromise({
-    try: async () => {
-      const key = await crypto.subtle.importKey("raw", decodeBytes(publicKey), "Ed25519", false, [
-        "verify",
-      ]);
-      return crypto.subtle.verify(
-        "Ed25519",
-        key,
-        decodeBytes(signature),
-        new TextEncoder().encode(message),
-      );
-    },
-    catch: () => "Invalid signature",
-  });
+  const valid = yield* verifyEd25519(publicKey, signature, message);
   if (!valid) return yield* Effect.fail("Invalid signature");
   return input;
 });
@@ -116,10 +121,8 @@ export const fileApi = Effect.fn("AppFiles.fetch")(
   ) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     if (request.method !== "POST") return denied;
-    const body = yield* envelope(
-      yield* request.json.pipe(
-        Effect.provideService(HttpServerRequest.MaxBodySize, ByteSize.kibibytes(16)),
-      ),
+    const body = yield* HttpServerRequest.schemaBodyJson(Envelope).pipe(
+      Effect.provideService(HttpServerRequest.MaxBodySize, ByteSize.kibibytes(16)),
     );
     const { app } = yield* parse(body.message);
     const row = yield* assignment(
@@ -140,11 +143,7 @@ export const fileApi = Effect.fn("AppFiles.fetch")(
     );
     if (input.operation === "upload") return denied;
     const environment = yield* stageOf(stage);
-    const id = yield* companyFileId(row.orgId);
-    if (
-      row.storage.bucket !== "plana-files-" + stage + "-" + id ||
-      row.storage.secret !== "R2_" + id.toUpperCase()
-    )
+    if (!(yield* matchesStorage({ orgId: row.orgId, stage: environment, storage: row.storage })))
       return denied;
     const active = yield* runtimeFor(row.orgId);
     const ready =
@@ -156,9 +155,8 @@ export const fileApi = Effect.fn("AppFiles.fetch")(
     if (input.operation === "scope") return reply(orgPrefix(row.orgId));
     const path = input.operation === "list" ? input.prefix : input.key;
     if (!allowedFilePath(row.orgId, path, input.operation === "list", ready)) return denied;
-    const reader = yield* readFileCredential(token, environment, row.orgId, row.storage).pipe(
-      Effect.provide(FetchHttpClient.layer),
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+    const reader = yield* provideOutboundHttp(
+      readFileCredential(token, environment, row.orgId, row.storage),
     );
     const url = new URL(reader.R2_ENDPOINT + "/" + row.storage.bucket);
     if (input.operation === "list") {

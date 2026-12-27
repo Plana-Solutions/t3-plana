@@ -6,6 +6,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   SERVICE_LAUNCHER_CONTEXT_ENV,
@@ -146,18 +147,19 @@ it.effect.each([3])(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("returns the launcher-generated ID only after update acceptance", () =>
+it.effect("waits for the sandbox launcher's durable decision even after 30 seconds", () =>
   Effect.gen(function* () {
     const host = new FakeLauncherProcess({
       protocol: SERVICE_LAUNCHER_PROTOCOL,
       childVersion: "1.0.0",
     });
+    host.env.T3CODE_SANDBOX_UPDATES = "1";
     const client = yield* makeClient(host, "1.0.0");
     const requested = yield* Effect.forkChild(
       client.requestUpdate({ targetVersion: "1.1.0", dbPath: "/tmp/state.sqlite" }),
       { startImmediately: true },
     );
-    yield* Effect.yieldNow;
+    yield* TestClock.adjust("31 seconds");
     host.emit({
       type: "update-accepted",
       updateId: "launcher-id",

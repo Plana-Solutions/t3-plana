@@ -1,5 +1,6 @@
 import { tokensEqualPromise } from "../sandboxBackup.ts";
-import type { BetterAuthPlugin } from "better-auth";
+import type { AuthContext, BetterAuthPlugin } from "@better-auth/core";
+import { getOrgAdapter } from "better-auth/plugins/organization";
 import { APIError, createAuthEndpoint } from "better-auth/api";
 import * as DateTime from "effect/DateTime";
 import * as Redacted from "effect/Redacted";
@@ -9,23 +10,24 @@ import {
   OutcomeProfile,
   type ReportingSelection,
   Progress,
+  ProvisioningAction,
   ReportKey,
   Stage,
   reportingIdFor,
 } from "../provisioning/model.ts";
 import {
+  Email,
+  OwnerAction,
+  userMemberships,
+  findOwner,
   inviteMember,
   isActivated,
-  isInviteError,
-  type InviteContext,
   type InviteDeps,
 } from "./invite.ts";
-import { primaryRole } from "@t3tools/shared/planaRoles";
 
-const email = Schema.String.check(Schema.isPattern(/^[^\s@]+@[^\s@]+\.[^\s@]+$/));
 const CustomerRequest = Schema.Struct({
   stage: Stage,
-  action: Schema.optional(Schema.Literals(["start", "resume", "verify", "consent", "status"])),
+  action: Schema.optional(ProvisioningAction),
   slug: Schema.String.check(Schema.isPattern(/^[a-z0-9-]+$/)),
   name: Schema.String.check(Schema.isNonEmpty()),
   organizationId: Schema.optional(Schema.NonEmptyString),
@@ -35,9 +37,9 @@ const CustomerRequest = Schema.Struct({
   outcomeProfile: Schema.optionalKey(OutcomeProfile),
   invitation: Schema.optional(
     Schema.Struct({
-      action: Schema.Literals(["invite", "resend"]),
-      adminEmail: email,
-      inviterEmail: email,
+      action: OwnerAction,
+      adminEmail: Email,
+      inviterEmail: Email,
     }),
   ),
 });
@@ -60,7 +62,7 @@ export interface SetupConfig {
   readonly email: boolean;
   readonly provisioning: (
     orgId: string,
-    action: NonNullable<CustomerInput["action"]>,
+    action: typeof ProvisioningAction.Type,
     consentCallback?: string,
     selection?: ReportingSelection,
   ) => Promise<Progress | null>;
@@ -69,16 +71,14 @@ export interface SetupConfig {
 }
 
 const provisionCustomer = async (
-  context: InviteContext,
+  context: AuthContext,
   deps: InviteDeps & { setup: SetupConfig },
   input: CustomerInput,
 ): Promise<typeof CustomerResult.Type> => {
   const { setup } = deps;
   if (input.stage !== setup.stage) throw new APIError("CONFLICT", { message: "Stage mismatch" });
-  let org = await context.adapter.findOne<{ id: string; name: string }>({
-    model: "organization",
-    where: [{ field: "slug", value: input.slug }],
-  });
+  const organizations = getOrgAdapter(context);
+  let org = await organizations.findOrganizationBySlug(input.slug);
   const invite = input.invitation;
   if (
     (org && org.name !== input.name) ||
@@ -100,9 +100,8 @@ const provisionCustomer = async (
   }
   const created = !org && input.apply && (!input.action || input.action === "start");
   if (created) {
-    org = await context.adapter.create<Record<string, unknown>, { id: string; name: string }>({
-      model: "organization",
-      data: {
+    org = await organizations.createOrganization({
+      organization: {
         name: input.name,
         slug: input.slug,
         createdAt: DateTime.toDate(DateTime.nowUnsafe()),
@@ -110,32 +109,24 @@ const provisionCustomer = async (
     });
   }
   const organizationId = org?.id ?? null;
-  const member = organizationId
-    ? (
-        await context.adapter.findMany<{ userId: string; role: string }>({
-          model: "member",
-          where: [
-            { field: "organizationId", value: organizationId },
-            { field: "role", value: "owner", operator: "contains" },
-          ],
-        })
-      ).find((row) => primaryRole(row.role) === "owner")
-    : undefined;
-  const user =
-    member &&
-    (await context.adapter.findOne<{ email: string }>({
-      model: "user",
-      where: [{ field: "id", value: member.userId }],
-    }));
-  if (member && !user) throw new APIError("CONFLICT", { message: "Owner missing user" });
+  const member = organizationId ? await findOwner(context, organizationId) : undefined;
   const address = invite?.adminEmail.toLowerCase();
-  if (address && user && user.email.toLowerCase() !== address) {
+  const owner = member
+    ? await context.adapter.findOne<{
+        email: string;
+        emailVerified: boolean;
+        account?: unknown[];
+      }>({
+        model: "user",
+        where: [{ field: "id", value: member.userId }],
+        join: { account: { limit: 1 } },
+      })
+    : null;
+  if (member && !owner) throw new APIError("CONFLICT", { message: "Owner missing user" });
+  if (address && owner && owner.email.toLowerCase() !== address) {
     throw new APIError("CONFLICT", { message: "Another owner already exists" });
   }
-  const target = user ? user.email : address;
-  const account =
-    target && (await context.internalAdapter.findUserByEmail(target, { includeAccounts: true }));
-  const active = !!account && isActivated(account);
+  const active = !!owner && isActivated({ user: owner, accounts: owner.account ?? [] });
   const action = input.apply && input.action ? input.action : "status";
   if (
     action === "start" &&
@@ -147,10 +138,7 @@ const provisionCustomer = async (
       !input.organizationId ||
       setup.files(organizationId) ||
       setup.executor(organizationId) ||
-      (await context.adapter.findOne({
-        model: "member",
-        where: [{ field: "organizationId", value: organizationId }],
-      }))
+      (await organizations.countMembers({ organizationId })) > 0
     ) {
       throw new APIError("CONFLICT", {
         message: "Existing organization requires an explicit ID and an empty configuration",
@@ -182,19 +170,15 @@ const provisionCustomer = async (
   };
   if (!invite || !organizationId || !address) return result;
   if (!member) {
-    const existingMember = await context.adapter.findOne({
-      model: "member",
-      where: [{ field: "organizationId", value: organizationId }],
-    });
+    const existingMember = (await organizations.countMembers({ organizationId })) > 0;
     // User creation can succeed before the first membership insert fails.
+    const candidate = await context.internalAdapter.findUserByEmail(address, {
+      includeAccounts: true,
+    });
     const unavailable =
-      account &&
-      (account.user.emailVerified ||
-        account.accounts.length > 0 ||
-        (await context.adapter.findOne({
-          model: "member",
-          where: [{ field: "userId", value: account.user.id }],
-        })));
+      candidate &&
+      (isActivated(candidate) ||
+        (await userMemberships(context.adapter, candidate.user.id)).length > 0);
     if (existingMember || unavailable) {
       throw new APIError("CONFLICT", {
         message: "Initial setup requires an empty organization and an unassigned owner",
@@ -221,7 +205,7 @@ const provisionCustomer = async (
     organizationId,
     email: address,
     role: "owner",
-    inviter: { name: "Plana", email: invite.inviterEmail },
+    inviterEmail: invite.inviterEmail,
     ownerAction: invite.action,
   });
   return { ...result, owner: "pending", invited: true };
@@ -248,15 +232,7 @@ export const planaProvisionPlugin = (
           ) {
             throw new APIError("NOT_FOUND");
           }
-          const result = await provisionCustomer(ctx.context, deps, ctx.body).catch(
-            (error: unknown) => {
-              if (isInviteError(error)) {
-                throw new APIError("CONFLICT", { message: error.message });
-              }
-              throw error;
-            },
-          );
-          return ctx.json(result);
+          return ctx.json(await provisionCustomer(ctx.context, deps, ctx.body));
         },
       ),
     },

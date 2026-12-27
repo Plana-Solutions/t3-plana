@@ -1,3 +1,8 @@
+import {
+  isHiddenPlanaUploadPath,
+  isTemporaryPlanaUpload,
+  isValidPlanaUploadPath,
+} from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -11,7 +16,7 @@ import * as Response from "effect/http/HttpServerResponse";
 import { primaryRole } from "@t3tools/shared/planaRoles";
 import type { PolicyHttpAuthConfig } from "./http.ts";
 import { projectFileKey } from "./projectFiles.ts";
-import { authenticateFileRequest, envelope } from "./provisioning/appFiles.ts";
+import { authenticateFileRequest, Envelope } from "./provisioning/appFiles.ts";
 import { hmacSign, hmacVerify } from "./sandboxBackup.ts";
 
 const denied = Response.empty({ status: 403 });
@@ -30,10 +35,13 @@ const Grant = Schema.fromJsonString(
 const decode = Schema.decodeUnknownOption(Grant);
 const encode = Schema.encodeEffect(Grant);
 export function originalKey(orgId: string, path: string) {
-  if (path.split("/").some((part) => !part || part.startsWith(".")) || /[\\\p{Cc}]/u.test(path))
+  if (
+    isTemporaryPlanaUpload(path) ||
+    isHiddenPlanaUploadPath(path) ||
+    !isValidPlanaUploadPath(orgId, path)
+  )
     return;
-  const key = projectFileKey(orgId, undefined, path);
-  return new TextEncoder().encode(key).length <= 1024 ? key : undefined;
+  return projectFileKey(orgId, undefined, path);
 }
 
 export const authorizeApp = (auth: PolicyHttpAuthConfig) =>
@@ -44,7 +52,7 @@ export const authorizeApp = (auth: PolicyHttpAuthConfig) =>
       const request = yield* Request.HttpServerRequest;
       const token = request.headers.authorization?.match(/^Bearer (\S+)$/i)?.[1];
       const files = auth.projectFiles;
-      if (!token || !files?.executorFor || !files.upload || !auth.resolveUserOrgRole) return denied;
+      if (!token || !files) return denied;
       const claims = yield* auth.verifyPlanaToken(token);
       const { orgId, userId } = claims;
       if (
@@ -55,10 +63,8 @@ export const authorizeApp = (auth: PolicyHttpAuthConfig) =>
         return denied;
       const executor = yield* files.executorFor(orgId);
       if (!executor?.fileKey) return denied;
-      const { message, signature } = yield* envelope(
-        yield* request.json.pipe(
-          Effect.provideService(Request.MaxBodySize, ByteSize.kibibytes(16)),
-        ),
+      const { message, signature } = yield* Request.schemaBodyJson(Envelope).pipe(
+        Effect.provideService(Request.MaxBodySize, ByteSize.kibibytes(16)),
       );
       const now = yield* Clock.currentTimeMillis;
       const intent = yield* authenticateFileRequest(
@@ -98,7 +104,7 @@ export const uploadFromApp = (auth: PolicyHttpAuthConfig) =>
       const request = yield* Request.HttpServerRequest;
       const files = auth.projectFiles;
       const match = request.headers.authorization?.match(/^Bearer ([\w-]{1,8192})\.([\w-]{43})$/);
-      if (!files?.executorFor || !files.upload || !auth.resolveUserOrgRole || !match) return denied;
+      if (!files || !match) return denied;
       const signature = Base64Url.decode(match[2]!);
       const body = Base64Url.decodeString(match[1]!);
       if (

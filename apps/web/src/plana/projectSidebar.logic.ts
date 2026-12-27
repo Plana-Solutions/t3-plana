@@ -153,7 +153,10 @@ export function decodeProjectFileAccess(
   };
 }
 
-export const caseIssueKey = (appId: string, project: ProjectCase): ThreadIssueKey => ({
+export const caseIssueKey = (
+  appId: string,
+  project: Pick<ProjectCase, "desk" | "key">,
+): ThreadIssueKey => ({
   tracker: EXECUTOR_TRACKER,
   host: EXECUTOR_HOST,
   scope: executorDeskScope(appId, project.desk),

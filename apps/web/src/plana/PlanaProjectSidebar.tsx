@@ -128,6 +128,7 @@ import {
 } from "./sidebarCache";
 
 const NO_LINKED_THREADS: ReadonlyArray<never> = [];
+const NO_PROJECT_VIEW = Atom.make(ROOT_VIEW);
 const LOOSE_CHAT_LIMIT = 20;
 
 type PlanaSidebarTarget = ComponentProps<typeof AppPagesSection>["catalog"] & {
@@ -165,7 +166,19 @@ export function usePlanaChat(
       ? planaCatalogFor(thread.environmentId)
       : planaCatalog,
   );
-  const project = linkedCase(links, catalog?.app?.id ?? null) ?? draft;
+  const catalogAppId = catalog?.app?.id ?? null;
+  const resolved = linkedCase(links, catalogAppId);
+  const view = useAtomValue(
+    catalog?.app && !resolved && links && links.length > 1
+      ? planaSidebarView(catalog.environmentId, catalog.app.id)
+      : NO_PROJECT_VIEW,
+  );
+  const selectedKey =
+    view._tag === "project" && catalogAppId
+      ? caseIssueKey(catalogAppId, { desk: view.desk, key: view.caseKey })
+      : undefined;
+  const selected = selectedKey && links?.find((link) => threadIssueKeysEqual(link, selectedKey));
+  const project = resolved ?? selected ?? draft;
   const scope = project && parseExecutorDeskScope(project.scope);
   const background = use(BackgroundThreadContext);
   const environmentId =
@@ -179,14 +192,15 @@ export function usePlanaChat(
   const desk = scope?.app === appId ? scope?.desk : undefined;
   const key = project?.key;
   const title = project?.title;
+  const alreadySelected = selected !== undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the router owns the foreground chat; projectSidebarState.planaSidebarView keeps its case selected after a property chip leaves the chat route
   useLayoutEffect(() => {
-    if (background || !environmentId || !appId || !canOperate) return;
+    if (background || !environmentId || !appId || !canOperate || alreadySelected) return;
     appAtomRegistry.set(
       planaSidebarView(environmentId, appId),
       desk && key && title !== undefined ? openProjectView({ desk, key, title }) : ROOT_VIEW,
     );
-  }, [background, environmentId, appId, canOperate, desk, key, title]);
+  }, [background, environmentId, appId, canOperate, desk, key, title, alreadySelected]);
   const app =
     scope && catalog?.app && scope.app !== catalog.app.id
       ? findPropertyApp(catalog.shown, scope.app)

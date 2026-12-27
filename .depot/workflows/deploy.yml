@@ -191,7 +191,7 @@ jobs:
             import { dashboardHost, policyOrigin } from "./src/policyOrigin.ts";
             import { PLANA_AUTH_BASE_PATH } from "@t3tools/contracts";
             const stage = process.env.STAGE;
-            const jwksOrigin = stage === "prod" ? `https://${dashboardHost(stage)}` : policyOrigin(stage);
+            const jwksOrigin = stage === "prod" || stage === "dev" ? `https://${dashboardHost(stage)}` : policyOrigin(stage);
             console.log(policyOrigin(stage), jwksOrigin + PLANA_AUTH_BASE_PATH + "/jwks");
           ')
           if [[ "${policy_url%/}" != "$expected_url" ]]; then

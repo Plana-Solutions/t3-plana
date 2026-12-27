@@ -1,10 +1,7 @@
 name: Deploy Web
 
-# Plana's port of upstream release.yml `build_web` / `deploy_web`: the same build, deployed to
-# the Cloudflare Worker `plana-dashboard-web` by infra/plana/web.run.ts instead of Vercel.
-# Like upstream it stages first and then promotes: an unpromoted run uploads a version at 0%
-# traffic (`vercel deploy --skip-domain`), a promoted one deploys this run's build at 100%
-# (`vercel alias set`). Plana has no release to wait for, so one job does both.
+# Staging uses the existing dev stack. Rebuild for production only on explicit dispatch
+# because Vite embeds the stage's service URLs.
 on:
   workflow_run:
     workflows: [CI]
@@ -13,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       promote_betterauth:
-        description: Promote this BetterAuth web build to production after verifying prod Policy and Relay
+        description: Deploy to production instead of staging after verifying Policy and Relay
         type: boolean
         default: false
 
@@ -44,6 +41,7 @@ jobs:
     runs-on: depot-ubuntu-24.04-8
     timeout-minutes: 15
     env:
+      WEB_STAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.promote_betterauth == true && 'prod' || 'dev' }}
       TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
     steps:
       - name: Checkout
@@ -63,8 +61,6 @@ jobs:
       - id: promote
         name: Decide whether this build may go live
         shell: bash
-        env:
-          CUTOVER_APPROVED: ${{ vars.PLANA_AUTH_PROD_READY == 'true' || (github.event_name == 'workflow_dispatch' && inputs.promote_betterauth == true) }}
         run: |
           set -euo pipefail
           # Assigned first so a failing git command fails the step instead of promoting.
@@ -76,11 +72,6 @@ jobs:
             echo "::warning::The tree was not the pushed commit; staging this build."
           elif [[ "$main" != "$TARGET_SHA" ]]; then
             echo "::warning::main is at $main, not $TARGET_SHA; staging this build."
-          # Hold automatic prod promotion until prod Policy and Relay are both migrated to BetterAuth
-          # and verified end-to-end, then set repo variable PLANA_AUTH_PROD_READY=true (or run a manual
-          # workflow_dispatch with promote_betterauth=true for the cutover promotion).
-          elif [[ "$CUTOVER_APPROVED" != "true" ]]; then
-            echo "::warning::PLANA_AUTH_PROD_READY is not enabled; staging this BetterAuth web build until prod Policy and Relay cutover is verified."
           else
             promote=true
           fi
@@ -97,4 +88,4 @@ jobs:
         env:
           PLANA_WEB_PROMOTE: ${{ steps.promote.outputs.promote }}
           PLANA_WEB_COMMIT: ${{ env.TARGET_SHA }}
-        run: vp run --filter t3code-plana-policy deploy web.run.ts --stage prod --yes --no-input
+        run: vp run --filter t3code-plana-policy deploy web.run.ts --stage "$WEB_STAGE" --yes --no-input

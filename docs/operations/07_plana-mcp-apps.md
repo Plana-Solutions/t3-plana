@@ -49,7 +49,7 @@ The dashboard and Executor apps ship separately. Deploy the host first and verif
 the capability on the target dashboard before switching an app to host rendering.
 An older dashboard will show the Markdown source, including link syntax.
 
-To try a host change, deploy the dev dashboard (see [Deploy order](06_plana-auth.md#deploy-order)).
+To try a host change, deploy the staging dashboard (see [Deploy order](06_plana-auth.md#deploy-order)).
 For Markdown changes, check that `**Status** [Report](https://example.org/)` in a standalone app page
 shows bold text and a clickable link. Reopen the editor to verify the source is intact.
 

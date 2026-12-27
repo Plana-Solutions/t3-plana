@@ -14,7 +14,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
-import { dashboardHost, policyOrigin } from "./src/policyOrigin.ts";
+import { DASHBOARD_ZONE, dashboardHost, policyOrigin } from "./src/policyOrigin.ts";
 import { planaStackSecrets } from "./src/stackSecrets.ts";
 
 const RelayUrl = Schema.String.check(Schema.isPattern(/^https:\/\/[^\s]+$/));
@@ -49,7 +49,7 @@ export default Alchemy.Stack(
       yield* Config.option(Config.String("PLANA_WEB_COMMIT")),
     )?.slice(0, 12);
 
-    // The deploy workflow sets PLANA_WEB_PROMOTE only for main's pristine tip after cutover approval.
+    // The deploy workflow sets PLANA_WEB_PROMOTE only for main's pristine tip.
     let promote = yield* Config.Boolean("PLANA_WEB_PROMOTE").pipe(Config.withDefault(false));
     if (promote) {
       // The bundle gates every route behind BetterAuth and the relay, so a broken one stays staged.
@@ -93,7 +93,8 @@ export default Alchemy.Stack(
       name: stage === "prod" ? "plana-dashboard-web" : `plana-dashboard-web-${stage}`,
       compatibility: { date: "2026-11-09" },
       assets: { directory: build.outdir, notFoundHandling: "single-page-application" },
-      domain: host,
+      // The zone redirects GET and HEAD on the old host, which must stay attached.
+      domain: stage === "dev" ? { name: host, aliases: [`dashboard-dev.${DASHBOARD_ZONE}`] } : host,
       workersDev: false,
       version: {
         traffic: promote ? 100 : 0,

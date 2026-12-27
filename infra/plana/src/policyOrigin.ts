@@ -17,4 +17,8 @@ export const relayAudience = (stage: string) =>
 
 /** Host of the stage's dashboard web Worker (web.run.ts), which also serves Plana sign-in. */
 export const dashboardHost = (stage: string) =>
-  stage === "prod" ? `dashboard.${DASHBOARD_ZONE}` : `dashboard-${stage}.${DASHBOARD_ZONE}`;
+  stage === "dev"
+    ? `staging.dashboard.${DASHBOARD_ZONE}`
+    : stage === "prod"
+      ? `dashboard.${DASHBOARD_ZONE}`
+      : `dashboard-${stage}.${DASHBOARD_ZONE}`;

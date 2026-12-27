@@ -306,11 +306,13 @@ export const make = Effect.gen(function* () {
         }
       }
 
+      if (entries.length < 2) {
+        return { parentPath, entries };
+      }
+      const compareNames = new Intl.Collator(undefined, { numeric: true }).compare;
       return {
         parentPath,
-        entries: entries.toSorted((left, right) =>
-          left.name.localeCompare(right.name, undefined, { numeric: true }),
-        ),
+        entries: entries.toSorted((left, right) => compareNames(left.name, right.name)),
       };
     },
   );

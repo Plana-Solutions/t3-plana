@@ -645,12 +645,23 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     }),
   ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message })));
 
-  // CI's Lint job checks that generated GraphQL operations match their sources.
+  // These generators read .graphql documents and schemas, and verify .graphql.ts
+  // outputs. Ordinary source edits cannot change them. Keep checks for config,
+  // schema, manifest and dependency changes, including deleted inputs.
   const graphql = [
     "apps/server",
     "packages/issue-tracker-linear",
     "packages/source-control-github",
-  ].filter((dir) => files.some((file) => file.startsWith(`${dir}/`)));
+  ].filter((dir) =>
+    files.some(
+      (file) =>
+        file.startsWith(`${dir}/`) &&
+        (runPatchCheck ||
+          !file.startsWith(`${dir}/src/`) ||
+          file.endsWith(".graphql") ||
+          file.endsWith(".graphql.ts")),
+    ),
+  );
   const catalogs = affected.some((pkg) =>
     ["@t3tools/desktop", "@t3tools/mobile", "@t3tools/mobile-nitro", "@t3tools/web"].includes(pkg),
   )

@@ -870,20 +870,29 @@ function measureProbeEntries(
 ): void {
   if (entries.length === 0) return;
   const fragment = document.createDocumentFragment();
-  const nodes: Array<{ index: number; node: HTMLDivElement }> = [];
+  const cells = new Map<string, { node: HTMLDivElement; rows: number[] }>();
   for (const entry of entries) {
+    const width = sizes[entry.column];
+    const key = `${width}:${entry.text}`;
+    const existing = cells.get(key);
+    if (existing) {
+      if (existing.rows.at(-1) !== entry.index) existing.rows.push(entry.index);
+      continue;
+    }
     const node = document.createElement("div");
     node.className = PROBE_CELL_CLASS_NAME;
-    node.style.width = `${sizes[entry.column]}px`;
+    node.style.width = `${width}px`;
     node.textContent = entry.text;
     fragment.append(node);
-    nodes.push({ index: entry.index, node });
+    cells.set(key, { node, rows: [entry.index] });
   }
   probe.replaceChildren(fragment);
-  for (const { index, node } of nodes) {
+  for (const { node, rows } of cells.values()) {
     const height = node.getBoundingClientRect().height;
-    const current = results.get(index);
-    if (current && height > current.height) current.height = height;
+    for (const index of rows) {
+      const current = results.get(index);
+      if (current && height > current.height) current.height = height;
+    }
   }
   probe.replaceChildren();
 }

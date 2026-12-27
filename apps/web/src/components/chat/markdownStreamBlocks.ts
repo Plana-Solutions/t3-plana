@@ -44,8 +44,12 @@ export function splitMarkdownBlocks(text: string): string[] | null {
   const headingKeys = new Set<string>();
   const needsWholeHeading = (headingText: string | undefined) => {
     if (headingText === undefined) return false;
-    // Inline syntax and path/directive colons need the renderer before their slug is known.
-    if (/[`*_~[\]<&\\!$]|:(?!\s|$)/.test(headingText)) return true;
+    if (/[<&\\!$]|:(?!\s|$|\/\/)/.test(headingText)) return true;
+    if (/[`*_~[\]]|:\/\//.test(headingText)) {
+      // Only the renderer knows the formatted slug. Count possible ATX markers even in
+      // containers, and avoid raw HTML ids and fences that could hide a setext heading.
+      return /[<\\$]|`{3}|~{3}|★ Insight/.test(text) || text.match(/#(?=[ \t]|$)/gm)?.length !== 1;
+    }
     const key = githubHeadingSlug(headingText);
     if (!key) return false;
     if (headingKeys.has(key)) return true;

@@ -20,12 +20,13 @@ const renderMarkdown = (source: string, math = false) =>
 
 const html = (source: string) => renderMarkdown(source);
 
-const punctuatedHeadings = ["Step 1: Install"];
+const singleHeadings = ["Step 1: Install", "**Maintenance**"];
 
 describe("splitMarkdownBlocks", () => {
   it.each([
     "# Title\n\nFirst paragraph with `code` and **bold**.\n\nSecond [link](https://example.com).",
     "## Step 1: Install\n\n## Step 1: Install\n\n[second](#step-1-install-1)",
+    "## **Maintenance**\n\nFirst paragraph.\n\n> # Maintenance\n\n[second](#maintenance-1)",
     "- one\n- two\n\n- loose three\n\n  continued\n\nAfter the list.",
     "1. first\n\n2. second\n\nText\n\n3) restarted",
     "```ts\nconst a = 1;\n\n\nconst b = 2;\n```\n\nafter\n\n~~~\nx\n\n~~~~\n\ny\n~~~\n\nend",
@@ -48,7 +49,7 @@ describe("splitMarkdownBlocks", () => {
     }
   });
 
-  it.each(punctuatedHeadings)("keeps splitting headings with prose punctuation: %s", (heading) => {
+  it.each(singleHeadings)("keeps splitting a single heading: %s", (heading) => {
     expect(splitMarkdownBlocks(`## ${heading}\n\nNext paragraph.`)).toEqual([
       `## ${heading}\n\n`,
       "Next paragraph.",

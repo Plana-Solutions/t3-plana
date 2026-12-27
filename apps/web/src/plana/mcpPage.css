@@ -560,10 +560,6 @@ main > .property {
   flex-wrap: wrap;
   gap: 8px;
 }
-.case-view button[data-action="ask"],
-.case-view .ov-missing:has(> button[data-action="ask"]:only-child) {
-  display: none;
-}
 .overview .ov-quiet {
   margin: 0 0 8px;
   color: var(--muted);

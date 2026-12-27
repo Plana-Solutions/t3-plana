@@ -14,8 +14,8 @@ import {
   AuthOrchestrationOperateScope,
   PLANA_SHARED_CHATS,
   PlanaSharedChat,
-  executorDeskScope,
   parseExecutorDeskScope,
+  threadIssueKeysEqual,
   type EnvironmentId,
   type McpAppPagesApp,
   type ScopedProjectRef,
@@ -220,13 +220,11 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
       ? planaSidebarView(catalog.environmentId, catalog.app.id)
       : NO_PROJECT_VIEW,
   );
-  const selected =
+  const selectedKey =
     view._tag === "project" && catalogAppId
-      ? links?.find(
-          (link) =>
-            link.scope === executorDeskScope(catalogAppId, view.desk) && link.key === view.caseKey,
-        )
+      ? caseIssueKey(catalogAppId, { desk: view.desk, key: view.caseKey })
       : undefined;
+  const selected = selectedKey && links?.find((link) => threadIssueKeysEqual(link, selectedKey));
   const project = resolved ?? selected ?? (draft && { ...draft, ...draft.key });
   const scope = project && parseExecutorDeskScope(project.scope);
   const background = use(BackgroundThreadContext);
@@ -266,9 +264,7 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
     return draft ? { title: draft.title, sendBlock: gt`Unavailable` } : null;
   if (!project) return { title: null };
   const matchesProject = (item: ProjectCase) =>
-    item.key === project.key &&
-    app != null &&
-    executorDeskScope(app.id, item.desk) === project.scope;
+    app != null && threadIssueKeysEqual(project, caseIssueKey(app.id, item));
   const fetched = app
     ? decodeProjectCase(projects.data?.structuredContent).find(matchesProject)
     : undefined;

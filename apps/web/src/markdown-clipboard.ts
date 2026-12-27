@@ -627,14 +627,16 @@ const WIDE_GRAPHEME =
 let graphemes: Intl.Segmenter | undefined;
 
 function monospaceWidth(text: string): number {
+  // Check the whole cell for printable ASCII and Latin-1 (excluding soft hyphen).
+  // A following mark or variation selector can change a grapheme, as in ©️.
+  if (!/[^\x20-\x7e\xa0-\xac\xae-\xff]/.test(text)) return text.length;
   graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
   let width = 0;
   for (const { segment } of graphemes.segment(text)) width += WIDE_GRAPHEME.test(segment) ? 2 : 1;
   return width;
 }
 
-function padToWidth(text: string, width: number, align: string): string {
-  const gap = width - monospaceWidth(text);
+function padCell(text: string, gap: number, align: string): string {
   if (align === "right") return " ".repeat(gap) + text;
   if (align === "center") {
     const left = Math.floor(gap / 2);
@@ -704,27 +706,24 @@ export function serializeTableElementForChat(table: Element): MarkdownClipboardP
   const rows = tableGrid(table);
   if (rows.length === 0) return { text: "", html: "" };
   const columns = Math.max(...rows.map((gridRow) => gridRow.length));
-  const texts = rows.map((gridRow) =>
-    Array.from({ length: columns }, (_, column) => gridRow[column]?.text ?? ""),
-  );
+  const cellWidths = rows.map((row) => row.map(({ text }) => monospaceWidth(text)));
   const widths = Array.from({ length: columns }, (_, column) =>
-    Math.max(1, ...texts.map((cells) => monospaceWidth(cells[column] ?? ""))),
+    Math.max(1, ...cellWidths.map((cells) => cells[column] ?? 0)),
   );
   const aligns = widths.map((_, column) => {
     const header = rows[0]?.[column]?.cell as HTMLElement | undefined;
     return header?.style?.textAlign || header?.getAttribute("align") || "";
   });
-  const line = (cells: string[]) =>
+  const lines = rows.map((row, index) =>
     widths
-      .map((width, column) => padToWidth(cells[column] ?? "", width, aligns[column] ?? ""))
+      .map((width, column) => {
+        const gap = width - (cellWidths[index]?.[column] ?? 0);
+        return padCell(row[column]?.text ?? "", gap, aligns[column] ?? "");
+      })
       .join("  ")
-      .trimEnd();
-  const [header = [], ...body] = texts;
-  const lines = [
-    line(header),
-    widths.map((width) => "-".repeat(width)).join("  "),
-    ...body.map(line),
-  ];
+      .trimEnd(),
+  );
+  lines.splice(1, 0, widths.map((width) => "-".repeat(width)).join("  "));
   const aligned = lines.join("\n");
   const fence = codeFenceFor(aligned);
   return {

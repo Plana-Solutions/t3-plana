@@ -84,6 +84,7 @@ const SHARE_ID_BYTES = 16;
 const INVITE_SIGNATURE_BYTES = 16;
 const SNAPSHOT_ROW_LIMIT = 600;
 const SNAPSHOT_USER_TURN_LIMIT = 20;
+const MEMBER_THREAD_HINT_LIMIT = 64;
 // Shares with no open guest stream whose sent image replies are still kept.
 const SHARED_THREAD_REPLIES_LIMIT = 64;
 // How soon an open read notices that its link stopped working, such as Connect no longer serving
@@ -341,24 +342,45 @@ const make = Effect.gen(function* () {
     return { thread, share, author };
   });
 
+  const memberThreadHints = new Map<GuestShareId, ThreadId>();
+
   /** Checks a token against the live share: same id, not expired, and Connect still serving it. */
   const authorize = Effect.fn("GuestShareService.authorize")(function* (
     token: string,
     kind: "invite" | "session",
   ) {
     const member = plana && kind === "session" ? yield* plana.verify(token) : undefined;
-    const claims = member
-      ? Option.some({
-          shareId: member.shareId,
-          threadId: yield* orchestrator
-            .findGuestShareThreadId(member.shareId)
-            .pipe(Effect.mapError(() => inactive)),
-        })
-      : yield* kind === "invite" ? verifyInvite(token) : verifySession(token);
-    if (Option.isNone(claims) || claims.value.threadId === null || (plana && !member)) {
+    if (member) {
+      const { shareId, author } = member;
+      const hint = memberThreadHints.get(shareId);
+      if (hint !== undefined) {
+        const current = yield* liveShare(hint, shareId, kind, author).pipe(Effect.option);
+        if (Option.isSome(current)) return current.value;
+      }
+
+      // A closed or replaced share is invalid. If the locator still agrees with a failed
+      // live check, keep that denial without retrying it.
+      const threadId = yield* orchestrator
+        .findGuestShareThreadId(shareId)
+        .pipe(Effect.mapError(() => inactive));
+      if (threadId === hint) return yield* inactive;
+      if (threadId === null) {
+        memberThreadHints.delete(shareId);
+        return yield* new GuestShareAccessError({ reason: "invalid" });
+      }
+      const current = yield* liveShare(threadId, shareId, kind, author);
+      memberThreadHints.set(current.share.id, threadId);
+      if (memberThreadHints.size > MEMBER_THREAD_HINT_LIMIT) {
+        memberThreadHints.delete(memberThreadHints.keys().next().value!);
+      }
+      return current;
+    }
+
+    const claims = yield* kind === "invite" ? verifyInvite(token) : verifySession(token);
+    if (Option.isNone(claims) || plana) {
       return yield* new GuestShareAccessError({ reason: "invalid" });
     }
-    return yield* liveShare(claims.value.threadId, claims.value.shareId, kind, member?.author);
+    return yield* liveShare(claims.value.threadId, claims.value.shareId, kind, undefined);
   });
 
   const create = Effect.fn("GuestShareService.create")(function* (input: GuestShareCreateInput) {

@@ -212,17 +212,21 @@ it.effect(
         return claims + ":" + Hex.encode(yield* mac.sign(key, encoder.encode(claims)));
       });
       const session = yield* proof(viewer);
-      for (const invalid of [
-        "",
-        yield* proof("other@example.invalid"),
-        yield* proof(viewer, now - 31000),
-        session.replace(viewer, "stranger@example.invalid"),
-      ]) {
-        assert.isTrue(yield* Effect.isFailure(guestShares.check(invalid)));
+      yield* guestShares.check(session);
+      assert.equal(
+        (yield* Effect.flip(guestShares.check(yield* proof("other@example.invalid")))).reason,
+        "inactive",
+      );
+      for (const invalid of ["", session.replace(viewer, "stranger@example.invalid")]) {
+        assert.equal((yield* Effect.flip(guestShares.check(invalid))).reason, "invalid");
       }
+      yield* Ref.set(hostname, null);
+      assert.equal((yield* Effect.flip(guestShares.check(session))).reason, "inactive");
+      yield* Ref.set(hostname, "env.t3.test");
       const submit = yield* guestShares.prepareSubmission(session);
       const interrupted = yield* guestShares.prepareSubmission(session);
       yield* TestClock.adjust("31 seconds");
+      assert.equal((yield* Effect.flip(guestShares.check(session))).reason, "invalid");
       yield* submit({ shareId: share.id, text: "Please check this" }, []);
       const [message] = yield* waitingMessages;
       assert.deepInclude(message, { author: viewer, status: "pending" });
@@ -252,11 +256,8 @@ it.effect(
         (yield* Effect.flip(interrupted({ shareId: share.id, text: "Too late" }, []))).reason,
         "inactive",
       );
-      assert.isTrue(
-        yield* Effect.isFailure(
-          guestShares.prepareSubmission(yield* proof(viewer, yield* Clock.currentTimeMillis)),
-        ),
-      );
+      const fresh = yield* proof(viewer, yield* Clock.currentTimeMillis);
+      assert.equal((yield* Effect.flip(guestShares.prepareSubmission(fresh))).reason, "invalid");
       yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
       assert.deepEqual(directory, ["POST", "DELETE " + share.id]);
     }).pipe(

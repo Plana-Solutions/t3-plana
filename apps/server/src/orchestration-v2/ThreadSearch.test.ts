@@ -187,22 +187,47 @@ it.layer(layerTest)("ThreadSearch", (it) => {
   it.effect("reads the newest hits without sorting all of them", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      for (const match of ['"needle"', null]) {
-        for (const beforeRowid of [undefined, 500]) {
+      for (const scope of [
+        { match: '"needle"', manyThreads: true, projectIds: null },
+        { match: '"needle"', manyThreads: true, projectIds: '["project"]' },
+        { match: '"needle"', manyThreads: false, projectIds: null },
+        { match: null, manyThreads: true, projectIds: null },
+      ]) {
+        for (const restricted of [false, true]) {
+          const query = ThreadSearch.messageHitsQuery(
+            sql,
+            {
+              ...scope,
+              substrings: "[]",
+              shortSpellings: "[]",
+              hitLimit: 2000,
+              excludedThreadIds: "[]",
+            },
+            restricted,
+          );
           const plan = yield* sql<{
             readonly detail: string;
-          }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]", ...(beforeRowid === undefined ? {} : { beforeRowid }) })}`;
+          }>`EXPLAIN QUERY PLAN ${query}`;
+          const details = plan.map((row) => row.detail).join("\n");
           assert.isFalse(
             plan.some((row) => row.detail.includes("TEMP B-TREE")),
-            plan.map((row) => row.detail).join("\n"),
+            details,
           );
-          if (match !== null) {
+          if (scope.match !== null) {
+            assert.strictEqual(
+              plan.some(
+                (row) =>
+                  row.detail.startsWith("SEARCH threads ") && row.detail.includes("thread_id=?"),
+              ),
+              scope.manyThreads && scope.projectIds === null,
+              details,
+            );
             assert.lengthOf(
               plan.filter((row) =>
                 row.detail.startsWith("SEARCH messages USING INTEGER PRIMARY KEY"),
               ),
               1,
-              plan.map((row) => row.detail).join("\n"),
+              details,
             );
           }
           // A cancelled run can hold tens of thousands of items; scanning them per hit took 50 s.
@@ -212,7 +237,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
                 row.detail.includes("orchestration_v2_projection_turn_items_message_ordinal_idx") &&
                 row.detail.includes("<expr>=?"),
             ),
-            plan.map((row) => row.detail).join("\n"),
+            details,
           );
         }
       }

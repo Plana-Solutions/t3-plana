@@ -98,6 +98,7 @@ const SearchRequest = Schema.Struct({
   shortSpellings: Schema.fromJsonString(Schema.Array(Schema.Array(Schema.String))),
   /** How many of the newest hits to read. */
   hitLimit: Schema.Number,
+  manyThreads: Schema.Boolean,
   projectIds: Schema.NullOr(TokenList),
   /** Threads the caller already lists, left out before the hit limit. */
   excludedThreadIds: TokenList,
@@ -180,17 +181,14 @@ function accentInsensitiveGlob(token: string): string {
 }
 
 /**
- * The SQL inputs for a message search, or null when the query has no token
- * long enough to search. Tokens of three or more characters go to the
- * trigram index as quoted phrases; shorter ones, and every token when the
- * index cannot serve the query, are checked as substrings of the hits.
+ * Tokens of three or more characters go to the trigram index as quoted phrases.
+ * Shorter ones, and every token when the index cannot serve the query,
+ * are checked as substrings of the hits.
  */
 function buildMessageSearch(
-  query: string,
+  { long, short, words, exact }: ReturnType<typeof messageSearchTokens>,
   hasIndex: boolean,
-): Omit<typeof SearchRequest.Type, "projectIds" | "excludedThreadIds"> | null {
-  const { long, short, words, exact } = messageSearchTokens(query);
-  if (long.length === 0) return null;
+): Pick<typeof SearchRequest.Type, "match" | "substrings" | "shortSpellings"> {
   // Two-character CJK words are too short for trigrams.
   const indexed = hasIndex && long.every((token) => Array.from(token).length >= 3);
   const narrowing = short.filter((token) => !NON_ASCII.test(token));
@@ -203,9 +201,6 @@ function buildMessageSearch(
       : null;
   return {
     match: !indexed ? null : near === null ? phrases : `NEAR(${phrases}, ${near})`,
-    // The matcher drops most hits that hold a phrase's words but not together, so a
-    // phrase reads every candidate: the newest ones would otherwise hide an older match.
-    hitLimit: exact && words.length > 1 ? MESSAGE_CANDIDATE_LIMIT : MESSAGE_HIT_LIMIT,
     substrings: (indexed ? narrowing : [...long, ...narrowing]).map((token) => ({
       token,
       accentInsensitive: accentInsensitiveGlob(token),
@@ -304,12 +299,14 @@ export const messageHitsQuery = (
     substrings,
     shortSpellings,
     hitLimit,
+    manyThreads,
     projectIds,
     excludedThreadIds,
   }: typeof SearchRequest.Encoded,
   restricted = false,
 ) => sql`
-    WITH eligible AS MATERIALIZED (
+    -- Many hits can share a thread in a small or scoped history. Check it once there.
+    WITH eligible AS ${match !== null && manyThreads && projectIds === null ? sql`NOT MATERIALIZED` : sql`MATERIALIZED`} (
       SELECT threads.thread_id, threads.project_id
       FROM orchestration_v2_projection_threads AS threads
       INNER JOIN projection_projects AS projects
@@ -347,9 +344,10 @@ export const messageHitsQuery = (
             ${messageSearchText(sql)} AS text,
             messages.created_at AS "messageCreatedAt"
           FROM orchestration_v2_message_search
-          INNER JOIN orchestration_v2_projection_messages AS messages
+          -- Keep FTS outermost even after ANALYZE so SQLite can stop in rowid order.
+          CROSS JOIN orchestration_v2_projection_messages AS messages
             ON messages.rowid = orchestration_v2_message_search.rowid
-          INNER JOIN eligible ON eligible.thread_id = messages.thread_id
+          CROSS JOIN eligible ON eligible.thread_id = messages.thread_id
           WHERE orchestration_v2_message_search MATCH ${match}
             AND orchestration_v2_message_search.rowid >= coalesce((
               SELECT orchestration_v2_message_search.rowid FROM orchestration_v2_message_search
@@ -656,13 +654,23 @@ export const make = Effect.gen(function* () {
     const limit = input.limit ?? 50;
     const rows = yield* read(
       Effect.gen(function* () {
-        const index = yield* sql`
-          SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'
+        const tokens = messageSearchTokens(input.query);
+        if (tokens.long.length === 0) return [];
+        // The matcher drops most hits that hold a phrase's words but not together, so a
+        // phrase reads every candidate: the newest ones would otherwise hide an older match.
+        const hitLimit =
+          tokens.exact && tokens.words.length > 1 ? MESSAGE_CANDIDATE_LIMIT : MESSAGE_HIT_LIMIT;
+        // Stop at the hit limit instead of counting the whole history on every keystroke.
+        const [index] = yield* sql<{ readonly manyThreads: number }>`
+          SELECT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_threads LIMIT 1 OFFSET ${hitLimit}
+          ) AS manyThreads
+          FROM sqlite_master WHERE name = 'orchestration_v2_message_search'
         `;
-        const messageSearch = buildMessageSearch(input.query, index.length > 0);
-        if (messageSearch === null) return [];
         return yield* searchRows({
-          ...messageSearch,
+          ...buildMessageSearch(tokens, index !== undefined),
+          hitLimit,
+          manyThreads: index?.manyThreads === 1,
           projectIds: input.projectIds,
           excludedThreadIds: [...(input.excludedThreadIds ?? [])],
         });

@@ -284,6 +284,34 @@ describe("sandboxBackupSync", () => {
       }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 
+  it.effect(
+    "keeps a just-uploaded root file through a recovery retry while its path is missing",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const settings = NodePath.join(stateDir, "settings.json");
+        yield* fs.writeFileString(settings, "v1");
+        const r2 = makeFakeR2({ "env-1/files/keybindings.json": "stale" });
+        const httpClient = HttpClient.make((request) =>
+          request.method === "PUT"
+            ? fs.remove(settings).pipe(Effect.orDie, Effect.andThen(r2.httpClient.execute(request)))
+            : r2.httpClient.execute(request),
+        );
+        const backup = yield* makeSandboxBackupSync(stateDir).pipe(
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+        );
+
+        expect(yield* Effect.isFailure(backup.sync(TEST_CREDS, "recovery"))).toBe(true);
+        expect(r2.objects.has("env-1/files/keybindings.json")).toBe(false);
+        yield* backup.sync(TEST_CREDS, "recovery");
+        expect(new TextDecoder().decode(r2.objects.get("env-1/files/settings.json"))).toBe("v1");
+
+        yield* backup.sync(TEST_CREDS);
+        expect(r2.objects.has("env-1/files/settings.json")).toBe(false);
+      }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+  );
+
   it.effect("flushes the latest edit after interrupting a recovery upload on shutdown", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

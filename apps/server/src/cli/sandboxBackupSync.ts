@@ -227,7 +227,13 @@ export const makeSandboxBackupSync = Effect.fn("SandboxBackupSync.make")(functio
     );
 
     yield* Effect.forEach(
-      [...digests.keys()].filter((rel) => !localFiles.has(rel)),
+      [...digests.keys()].filter((rel) => {
+        if (localFiles.has(rel)) return false;
+        // A root file just uploaded may be missing mid-replacement. Leave deletion to normal sync.
+        if (mode === "recovery" && digests.get(rel) && ROOT_FILES.some((name) => name === rel))
+          return false;
+        return true;
+      }),
       (rel) => store.remove(rel).pipe(Effect.andThen(Effect.sync(() => digests.delete(rel)))),
       { concurrency: SYNC_CONCURRENCY, discard: true },
     );
@@ -245,8 +251,6 @@ export const makeSandboxBackupSync = Effect.fn("SandboxBackupSync.make")(functio
         // A nonempty digest on the initial pass means the PUT succeeded.
         if (!digests.get(name)) continue;
         const after = yield* fs.stat(path.join(stateDir, name)).pipe(
-          // A rescan during a temporary absence could delete the uploaded copy.
-          Effect.catchIf(isNotFound, () => Effect.undefined),
           Effect.mapError(
             () =>
               new SandboxBackupSyncError({
@@ -256,10 +260,9 @@ export const makeSandboxBackupSync = Effect.fn("SandboxBackupSync.make")(functio
           ),
         );
         if (
-          after &&
-          (after.size !== before.size ||
-            !Equal.equals(after.ino, before.ino) ||
-            !Equal.equals(after.mtime, before.mtime))
+          after.size !== before.size ||
+          !Equal.equals(after.ino, before.ino) ||
+          !Equal.equals(after.mtime, before.mtime)
         ) {
           return yield* new SandboxBackupSyncError({
             operation: "put",

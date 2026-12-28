@@ -8452,15 +8452,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const timelineIndexCacheKey = (threadId: ThreadId, includeAttempts: boolean) =>
       `${includeAttempts ? "work" : "plain"}:${threadId}`;
 
+    type TimelineIndexOptions = {
+      readonly includeAttempts?: boolean;
+      readonly findItemTypes?: ReadonlyArray<OrchestrationV2TurnItem["type"]>;
+    };
     const readTimelineIndex: (
       threadId: ThreadId,
       seen: ReadonlySet<ThreadId>,
-      includeAttempts?: boolean,
+      options: TimelineIndexOptions,
     ) => Effect.Effect<TimelineIndex, ProjectionStoreV2Error> = Effect.fn(
       "ProjectionStore.readTimelineIndex",
     )(
-      function* (threadId: ThreadId, seen: ReadonlySet<ThreadId>, includeAttempts = false) {
+      function* (threadId: ThreadId, seen: ReadonlySet<ThreadId>, options: TimelineIndexOptions) {
         const records = yield* getThreadRecords(threadId, ["runs", "attempts"]);
+        const fork = inheritedRunFork(records.thread);
+        const { includeAttempts = false } = options;
+        // Find needs relative order only. Keep complete rows for fork ancestry and timeline cursors.
+        // Interrupt requests affect visibility only for interrupt results, which Find never reads.
+        const findTypes = fork === null ? options.findItemTypes : undefined;
         const rows = yield* sql<{
           turn_item_id: string;
           run_id: string | null;
@@ -8483,6 +8492,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.createdBy') END AS created_by,
           CASE WHEN item.type IN ('user_message', 'assistant_message') THEN json_extract(item.payload_json, '$.messageId') END AS message_id
         FROM orchestration_v2_projection_turn_items AS item
+        ${findTypes ? sql`INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx` : sql``}
         ${
           includeAttempts
             ? sql`LEFT JOIN orchestration_v2_projection_nodes AS node ON node.node_id = item.node_id
@@ -8494,6 +8504,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             : sql``
         }
         WHERE item.thread_id = ${threadId}
+        ${
+          findTypes
+            ? sql`AND item.type IN ${sql.in(findTypes)}
+              AND (item.type <> 'dynamic_tool' OR item.run_id IN (
+                SELECT json_extract(reply.payload_json, '$.runId')
+                FROM orchestration_v2_projection_turn_items AS reply
+                  INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+                WHERE reply.thread_id = ${threadId} AND reply.type = 'assistant_message'
+                  AND trim(json_extract(reply.payload_json, '$.text'), ${JAVASCRIPT_TRIM_WHITESPACE}) = ''
+              ))`
+            : sql``
+        }
         ORDER BY item.ordinal ASC, item.turn_item_id ASC`;
         const runStatuses = new Map(records.runs.map((run) => [String(run.id), run.status]));
         const items: Array<TimelineIndexItem> = rows.map((row) => ({
@@ -8525,14 +8547,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           items,
         });
         const visible = local.filter((row) => isVisible(row.item));
-        const fork = inheritedRunFork(records.thread);
         if (fork === null || seen.has(fork.threadId))
           return { records, threadIds: [threadId], local, visible };
-        const source = yield* readTimelineIndex(
-          fork.threadId,
-          new Set([...seen, threadId]),
+        const source = yield* readTimelineIndex(fork.threadId, new Set([...seen, threadId]), {
           includeAttempts,
-        );
+        });
         const sourceRun = source.records.runs.find((run) => run.id === fork.runId);
         let inherited: Array<TimelineIndexRow> = [];
         if (sourceRun !== undefined) {
@@ -8612,7 +8631,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           cached !== undefined &&
           (yield* latestThreadEventSequence(threadId, cached.index.threadIds)) === cached.sequence
             ? cached.index
-            : yield* readTimelineIndex(threadId, new Set(), includeAttempts);
+            : yield* readTimelineIndex(threadId, new Set(), { includeAttempts });
         const sequence =
           index === cached?.index
             ? cached.sequence
@@ -8626,8 +8645,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       },
     );
 
-    const { searchThread, searchThreadStream } = yield* makeThreadFind((threadId) =>
-      readTimelineIndex(threadId, new Set()).pipe(Effect.map((index) => index.visible)),
+    const { searchThread, searchThreadStream } = yield* makeThreadFind((threadId, findItemTypes) =>
+      readTimelineIndex(threadId, new Set(), { findItemTypes }).pipe(
+        Effect.map((index) => index.visible),
+      ),
     );
 
     /**
@@ -8718,7 +8739,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     /**
      * Index columns of the thread's own turn items that `where` selects, in timeline order. The
-     * same columns as `readTimelineIndex`, which reads every row and stays as it is.
+     * same columns as `readTimelineIndex` uses for full history.
      */
     const readTimelineWindow = Effect.fn("ProjectionStore.readTimelineWindow")(function* (
       threadId: ThreadId,

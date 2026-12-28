@@ -27,6 +27,14 @@ import {
   type ProjectionStoreV2Error,
 } from "./ProjectionStore.ts";
 
+const findPayloadTypes: ReadonlyArray<OrchestrationV2TurnItem["type"]> = [
+  "user_message",
+  "assistant_message",
+  "proposed_plan",
+  "user_input_request",
+];
+const findItemTypes = [...findPayloadTypes, "dynamic_tool"] as const;
+
 interface FindRow {
   readonly position: number;
   readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
@@ -199,7 +207,10 @@ function resultForSelection(
 }
 
 export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
-  readIndex: (threadId: ThreadId) => Effect.Effect<
+  readIndex: (
+    threadId: ThreadId,
+    itemTypes: ReadonlyArray<OrchestrationV2TurnItem["type"]>,
+  ) => Effect.Effect<
     readonly (Omit<FindRow, "position"> & {
       readonly item: Pick<OrchestrationV2TurnItem, "type" | "runId">;
     })[],
@@ -360,16 +371,12 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           sourceThreadIds: rendered.sourceThreadIds,
         };
       }
-      const index = yield* readIndex(threadId);
+      const index = yield* readIndex(threadId, findItemTypes);
       const sourceThreadIds = [...new Set([threadId, ...index.map((row) => row.sourceThreadId)])];
       const sequence = yield* readRevision(sourceThreadIds);
       const candidates = index
         .map((row, position) => ({ ...row, position }))
-        .filter((row) =>
-          ["user_message", "assistant_message", "proposed_plan", "user_input_request"].includes(
-            row.item.type,
-          ),
-        );
+        .filter((row) => findPayloadTypes.includes(row.item.type));
       const loadAll = Effect.fnUntraced(function* (rows: readonly FindRow[]) {
         const loaded: FindPayload[] = [];
         for (let start = 0; start < rows.length; start += 128) {

@@ -666,7 +666,9 @@ function normalizeLoneCarriageReturns(text: string): string {
 }
 
 export function extractInlineCodeSpans(text: string): string[] {
-  if (!text.includes("`")) return [];
+  // collectLineCodeSpans needs two distinct runs on one line. Masking a link tail
+  // can remove whole runs but never split one, since the tail starts and ends with parentheses.
+  if (!text.includes("`") || !/`[^`\r\n]+`/.test(text)) return [];
   const markdown = normalizeLoneCarriageReturns(text);
   let masked = "";
   let copied = 0;
@@ -1020,6 +1022,7 @@ function visitLinkTails(
 }
 
 export function extractMarkdownLinkHrefs(text: string): string[] {
+  if (!text.includes("](")) return [];
   const hrefs: Array<{ href: string; offset: number }> = [];
   visitLinkTails(normalizeLoneCarriageReturns(text), (href, from, _to, imageStart) => {
     if (imageStart !== undefined) {

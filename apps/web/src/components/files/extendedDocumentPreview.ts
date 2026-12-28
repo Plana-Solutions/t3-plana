@@ -732,11 +732,11 @@ const rtfCodePageLabel = (codePage: number) =>
   )[codePage] ?? `windows-${codePage}`;
 
 export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
-  // Keep byte offsets intact for binary destinations and multibyte code pages.
   const input = new Uint8Array(bytes);
-  let source = "";
-  for (let offset = 0; offset < input.length; offset += 8192)
-    source += String.fromCharCode(...input.subarray(offset, offset + 8192));
+  // Scan ASCII syntax at one code unit per byte. Read text from input because Windows-1252
+  // remaps bytes in 0x80–0x9f and the active font may use another code page.
+  const ansi = new TextDecoder("windows-1252");
+  const source = ansi.decode(input);
   if (!source.startsWith("{\\rtf")) throw new PreviewError({ code: "rtf-invalid" });
   let state = {
     skip: false,
@@ -754,7 +754,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     font: 0,
     fontTable: false,
     fontFile: false,
-    decoder: new TextDecoder("windows-1252"),
+    decoder: ansi,
   };
   // A font's \cpg, else its \fcharset, encodes the bytes written in that font. A \cpg inside
   // \fontfile encodes the font's file name instead.
@@ -840,6 +840,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   };
   const nestedTablePropertiesHeader = /[\r\n]*\\\*[\r\n]*\\nesttableprops(?![A-Za-z])/y;
   const keptOptionalDestination = /\*[\r\n]*\\(?:shpinst|footnote)(?![A-Za-z])/y;
+  const nextControl = /[{}\\]/g;
   // \upr pairs an ANSI group with a {\*\ud} Unicode group; find where the Unicode text starts.
   const rtfToken = /[{}]|\\(?:bin(\d+) ?|[^])/g;
   const unicodeHeader = /[\r\n]*\{[\r\n]*\\\*[\r\n]*\\ud(?![A-Za-z]|-?\d) ?/y;
@@ -1086,7 +1087,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         const character = RTF_CHARACTERS.get(word!);
         if (character) emit(character);
       }
-    } else if (char !== "\r" && char !== "\n" && char) emitByte(char.charCodeAt(0));
+    } else if (fallback === 0 && hidden()) {
+      nextControl.lastIndex = i;
+      i = nextControl.exec(source)?.index ?? source.length;
+    } else if (char !== "\r" && char !== "\n") emitByte(input[i - 1]!);
   }
   if (stack.length) throw new PreviewError({ code: "rtf-damaged" });
   flush();

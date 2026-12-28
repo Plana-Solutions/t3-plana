@@ -531,7 +531,10 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await expect.element(heading("Projekt")).toBeVisible();
     await expect.element(screen.getByText(cases[1]!.title)).toBeVisible();
     await expect.element(screen.getByText("Snabbfråga om taxering")).toBeVisible();
-    await expect.element(screen.getByRole("link", { name: "Alla projekt" })).toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "Visa alla", exact: true }))
+      .toHaveAttribute("href", expect.stringContaining(`/pages/${app.overviewTool}`));
+    expect(screen.getByText("Alla projekt").elements()).toHaveLength(0);
     expect(screen.getByText("Filer").elements()).toHaveLength(0);
 
     expect(screen.getByText(closedCase.title).elements()).toHaveLength(0);
@@ -732,6 +735,89 @@ describe("PlanaProjectSidebar in Chromium", () => {
       { action: "delete" },
       { action: "restore" },
     ]);
+  });
+
+  it("finds and favorites a property outside the sidebar preview", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    await page.viewport(880, 850);
+    const many = Atom.make(
+      AsyncResult.success({
+        items: Array.from({ length: 12 }, (_, i) => ({ id: String(i), title: "Building " + i })),
+      }),
+    );
+    vi.mocked(appTool).mockImplementation((env, tool, name, args) =>
+      name === APP_ID + ".properties.list" ? many : fakeAppTool(env, tool, name, args),
+    );
+    vi.mocked(useQuietThreadShells).mockReturnValue(shells);
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map() as unknown as ReturnType<typeof useServerConfigs>,
+    );
+    vi.mocked(useNewThreadHandler).mockReturnValue(vi.fn());
+
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <SidebarProvider>
+          <div className="w-72 bg-sidebar text-sidebar-foreground">
+            <PlanaProjectSidebar target={target} onNavigate={vi.fn()} />
+          </div>
+        </SidebarProvider>
+      </AppAtomRegistryProvider>,
+    );
+
+    await expect.element(screen.getByText("Building 4", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("Building 5", { exact: true })).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Show all", exact: true }).click();
+    const panel = page.getByRole("dialog", { name: "Properties" });
+    await expect.element(panel.getByRole("searchbox")).toBeVisible();
+    await panel.getByRole("searchbox").fill("building 11");
+    await expect.element(panel.getByText("Building 4", { exact: true })).not.toBeInTheDocument();
+    await panel.getByRole("button", { name: "Add to favorites" }).click();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(screen.getByRole("heading", { name: "Favorites" })).toBeVisible();
+    await expect.element(screen.getByText("Building 11")).toBeVisible();
+    await screen.getByRole("button", { name: "Remove from favorites" }).click();
+    await expect
+      .element(screen.getByRole("heading", { name: "Favorites" }))
+      .not.toBeInTheDocument();
+    const withOverview = {
+      ...apps[0]!,
+      pages: [
+        ...apps[0]!.pages,
+        {
+          pageTool: APP_ID + ".property_overview",
+          title: "Properties",
+          resourceUri: "ui://overview",
+          sidebar: true,
+        },
+      ],
+    };
+    await screen.rerender(
+      <AppAtomRegistryProvider>
+        <SidebarProvider>
+          <PlanaProjectSidebar
+            target={{ ...target, app: findPropertyApp([withOverview])! }}
+            onNavigate={vi.fn()}
+          />
+        </SidebarProvider>
+      </AppAtomRegistryProvider>,
+    );
+    expect(
+      screen
+        .getByRole("link", { name: "Show all", exact: true })
+        .elements()
+        .map((link) => link.getAttribute("href")),
+    ).toEqual([
+      `/${environmentId}/pages/${APP_ID}.overview`,
+      `/${environmentId}/pages/${APP_ID}.property_overview`,
+    ]);
+    await screen.getByRole("button", { name: "Search · Properties" }).click();
+    await expect.element(panel.getByRole("searchbox")).toHaveValue("");
+    await userEvent.keyboard("{Escape}");
   });
 
   it("keeps pages shut without permission to operate", async () => {

@@ -155,6 +155,8 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       prefix = undefined;
       if (done) break;
       if (size + value.length > limit) throw new PreviewError({ code: "document-too-large" });
+      let quotedStart = 0;
+      let hasNul: boolean | undefined;
       chunks.push({ start: size, blob: new Blob([value]) });
       await checkUtf8(value);
       for (let i = 0; i < value.length; i++) {
@@ -182,17 +184,25 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
         if (delimiter) {
           if (state === 1) {
             if (byte === 34) state = 2;
+            else if (i - quotedStart === 64 && !(hasNul ??= value.includes(0))) {
+              // Only long quoted runs pay for a search. Leave the first oversized byte to the loop.
+              const quote = value.indexOf(34, i + 1);
+              const lastAllowed = at(entries - 1) + MAX_RECORD_BYTES - size;
+              i = Math.min(quote === -1 ? value.length - 1 : quote - 1, lastAllowed);
+            }
             continue;
           }
           if (state === 2) {
             if (byte === 34) {
               state = 1;
+              quotedStart = i + 1;
               continue;
             }
             state = 0;
           }
           if (byte === 34 && fieldStart) {
             state = 1;
+            quotedStart = i + 1;
             fieldStart = false;
             continue;
           }

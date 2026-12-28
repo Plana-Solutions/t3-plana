@@ -337,30 +337,36 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
 
   // Match visible characters in order. The plain rendition owns line breaks and spacing.
   const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
-  const characters = plain.matchAll(/\S/g);
   const parts: string[] = [];
+  let offset = 0;
   let resultEnd = 0;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    let start: number | undefined;
-    let end = 0;
-    for (const character of (node.textContent ?? "").matchAll(/\S/g)) {
-      const match = characters.next().value;
-      if (match?.[0] !== character[0]) return plain;
-      start ??= match.index;
-      end = match.index + 1;
-    }
+    const text = node.textContent ?? "";
     const href = destinations.get(node);
+    if (href === undefined && plain.startsWith(text, offset)) {
+      offset += text.length;
+      continue;
+    }
+    let start: number | undefined;
+    for (let i = 0; i < text.length; i++) {
+      const character = text[i]!;
+      if (/\s/.test(character)) continue;
+      while (offset < plain.length && /\s/.test(plain[offset]!)) offset++;
+      if (plain[offset] !== character) return plain;
+      start ??= offset;
+      offset++;
+    }
     if (href === undefined || start === undefined) continue;
-    const label = plain.slice(start, end);
+    const label = plain.slice(start, offset);
     if (autolinksBare(label, href)) continue;
     const prefix = plain.slice(resultEnd, start).replace(/(?<!\\)((?:\\\\)*)([!\\])$/, "$1\\$2");
     parts.push(
       prefix,
       label.replace(/\S(?:[^\n]*\S)?/g, (line) => markdownAnchor(escapeProse(line), href, false)),
     );
-    resultEnd = end;
+    resultEnd = offset;
   }
-  if (!characters.next().done || parts.length === 0) return plain;
+  if (parts.length === 0 || /\S/.test(plain.slice(offset))) return plain;
   return parts.join("") + plain.slice(resultEnd);
 }
 

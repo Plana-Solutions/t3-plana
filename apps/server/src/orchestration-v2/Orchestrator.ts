@@ -5277,7 +5277,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const projection = yield* loadProjectionForCommand(
         command,
         ["runs", "runtimeRequests", "turnItems"],
-        { turnItemTypes: ["error"] },
+        {
+          runStatuses: [],
+          includeLatestExecutedRun: true,
+          runtimeRequestStatuses: ["pending"],
+          turnItemTypes: ["error"],
+          turnItemRunId: command.limitRecovery.runId,
+        },
       );
       const run = usageLimitBlockedRun(projection.runs, projection.turnItems, null);
       const failure = latestRootProviderFailure(run, projection.turnItems);

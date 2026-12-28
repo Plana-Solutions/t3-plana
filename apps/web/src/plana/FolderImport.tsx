@@ -90,6 +90,7 @@ async function uploadFolder(
   { added, skipped }: Progress,
   signal: AbortSignal,
   onProgress: (progress: Progress) => void,
+  onFailure: (status: number) => void,
   review?: { paths: Set<string>; retryPath: string | undefined },
 ) {
   if (!files.length) return { added, skipped };
@@ -138,6 +139,7 @@ async function uploadFolder(
       const bearer = token;
       if (!bearer) return fail(bearer === undefined ? 0 : 401, pending.values().next().value!.path);
       let uncertain: string | undefined;
+      let reported: { status: number; path: string } | undefined;
       const results = await Promise.all(
         Array.from(pending, async (upload) => {
           const status = await put(upload, bearer);
@@ -148,12 +150,24 @@ async function uploadFolder(
           } else if (status === 201) {
             added++;
             review?.paths.add(upload.path);
-          } else return { status, path: upload.path };
+          } else {
+            const error = { status, path: upload.path };
+            // Report the first failure while peers finish. A terminal error takes priority.
+            if (
+              pending.size > 1 &&
+              (!reported || (retryable(reported.status) && !retryable(status)))
+            ) {
+              reported = error;
+              onFailure(status);
+              onProgress({ added, skipped, path: upload.path });
+            }
+            return error;
+          }
           pending.delete(upload);
           onProgress({
             added,
             skipped,
-            path: pending.values().next().value?.path ?? files[next]?.path,
+            path: reported?.path ?? pending.values().next().value?.path ?? files[next]?.path,
           });
           return null;
         }),
@@ -219,7 +233,14 @@ function FolderPicker(
   const [busy, setBusy] = useState(false);
   const [uncertain, setUncertain] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
-  const [failure, setFailure] = useState<number | null>(null);
+  const [failure, setFailure] = useState<{ status: number; early: boolean } | null>(null);
+  const status = failure?.status;
+  const guidance =
+    status === 404 || status === 503
+      ? gt`File storage is not connected.`
+      : status === 401 || status === 403
+        ? gt`Sign in again`
+        : null;
   const files = selection?.files ?? [];
   const done = progress.added + progress.skipped;
 
@@ -247,6 +268,7 @@ function FolderPicker(
       progress,
       controller.signal,
       setProgress,
+      (status) => setFailure({ status, early: true }),
       batch
         ? {
             paths: batch.paths,
@@ -275,7 +297,7 @@ function FolderPicker(
     active.current = null;
     setBusy(false);
     if (typeof result === "number") {
-      setFailure(result);
+      setFailure((previous) => ({ status: result, early: previous?.early ?? false }));
       return;
     }
     const { added, skipped } = result;
@@ -466,14 +488,19 @@ function FolderPicker(
                 <T>Could not confirm the review. Retry without uploading again.</T>
               </p>
             )}
-            {failure !== null && (
-              <p role="alert" className="mt-2 text-destructive text-sm">
-                {failure === 404 || failure === 503
-                  ? gt`File storage is not connected.`
-                  : failure === 401 || failure === 403
-                    ? gt`Sign in again`
-                    : gt`Upload failed`}
-                {failure > 0 && ` (${failure})`}
+            {failure && (
+              <p
+                role={failure.early ? undefined : "alert"}
+                className="mt-2 text-destructive text-sm"
+              >
+                {failure.early && <span role="alert">{gt`Upload failed`}</span>}
+                {!busy && (
+                  <>
+                    {failure.early && guidance && <br />}
+                    {guidance ?? (!failure.early && gt`Upload failed`)}
+                    {failure.status > 0 && ` (${failure.status})`}
+                  </>
+                )}
               </p>
             )}
           </DialogPanel>
@@ -488,7 +515,7 @@ function FolderPicker(
               </>
             ) : (
               files.length > 0 &&
-              (failure === null || retryable(failure)) && (
+              (failure === null || retryable(failure.status)) && (
                 <Button disabled={busy} onClick={() => void start()}>
                   {failure !== null || reviewFailed ? (
                     gt`Retry`

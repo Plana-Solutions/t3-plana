@@ -3297,10 +3297,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 const threadRow = threadRows[0];
                 if (threadRow !== undefined) {
                   const thread = yield* decodeThreadPayload(threadRow.payload_json);
+                  // Fold the final activity touch into this write. A batch defers it until commit.
+                  const touchHere =
+                    batch === undefined && event.payload.appThreadId === event.threadId;
                   const updatedThread = {
                     ...thread,
                     activeProviderThreadId: event.payload.id,
-                    updatedAt: event.payload.updatedAt,
+                    updatedAt: touchHere ? event.occurredAt : event.payload.updatedAt,
                   };
                   const updatedThreadPayloadJson = yield* encodeThreadPayload(updatedThread);
                   yield* sql`
@@ -3311,6 +3314,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     payload_json = ${updatedThreadPayloadJson}
                   WHERE thread_id = ${event.payload.appThreadId}
                 `;
+                  if (touchHere) return;
                 }
               }
               break;

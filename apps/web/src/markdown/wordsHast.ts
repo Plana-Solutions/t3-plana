@@ -1500,7 +1500,12 @@ export function markdownTree(
 
 /** The formulas Words reads in `text`, as source offsets, for editors that keep math as source. */
 export function markdownMathRanges(text: string): Array<{ start: number; end: number }> {
-  if (!/[$\\]|(?:`{3,}|~{3,})[ \t]*math\b/.test(text)) return [];
+  const marker = /[$\\]|(?:`{3,}|~{3,})[ \t]*math\b/.exec(text);
+  if (!marker) return [];
+  // A lone $ (e.g. $skill) cannot delimit math. Leave escapes, HTML, entities and fences to Words.
+  if (marker[0] === "$" && !text.includes("$", marker.index + 1) && !/[\\<&]|```|~~~/.test(text)) {
+    return [];
+  }
   const ranges: Array<{ start: number; end: number }> = [];
   const visit = (node: Root | Element) => {
     for (const child of node.children) {

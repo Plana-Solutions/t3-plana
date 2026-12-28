@@ -32,6 +32,7 @@ import {
   ChevronRightIcon,
   EllipsisIcon,
   FolderIcon,
+  LayoutDashboardIcon,
   MessageSquareIcon,
   PlusIcon,
 } from "lucide-react";
@@ -1593,8 +1594,9 @@ function ProjectView(props: {
   };
 
   const caseArgs = { desk: props.desk, key: props.caseKey };
+  const caseReadOnly = isReadOnlyPageTool(target.apps, app.showCaseTool);
   const prefetchCase = () =>
-    prefetchAppPage(isReadOnlyPageTool(target.apps, app.showCaseTool), {
+    prefetchAppPage(caseReadOnly, {
       environmentId,
       pageTool: app.showCaseTool,
       arguments: caseArgs,
@@ -1680,6 +1682,17 @@ function ProjectView(props: {
             </Badge>
           )}
         </div>
+        <SidebarMenu>
+          <PageRow
+            environmentId={environmentId}
+            pageTool={app.showCaseTool}
+            args={caseArgs}
+            readOnly={caseReadOnly}
+            icon={<LayoutDashboardIcon className="size-4" />}
+            label={gt`Overview`}
+            onClick={props.onNavigate}
+          />
+        </SidebarMenu>
       </SidebarGroup>
       <ProjectApps
         title={project?.title ?? props.title}
@@ -1690,15 +1703,6 @@ function ProjectView(props: {
       />
       <SidebarSection section="project-chats" title={<T>Chats</T>}>
         <SidebarMenu>
-          {chats.map((chat) => (
-            <ChatRow
-              key={chat.id}
-              environmentId={environmentId}
-              chat={chat}
-              actions={chatActions}
-              onNavigate={props.onNavigate}
-            />
-          ))}
           {!project?.deletedAt && (
             <>
               <ActionRow
@@ -1712,6 +1716,15 @@ function ProjectView(props: {
               ) : null}
             </>
           )}
+          {chats.map((chat) => (
+            <ChatRow
+              key={chat.id}
+              environmentId={environmentId}
+              chat={chat}
+              actions={chatActions}
+              onNavigate={props.onNavigate}
+            />
+          ))}
         </SidebarMenu>
       </SidebarSection>
       <SidebarSection

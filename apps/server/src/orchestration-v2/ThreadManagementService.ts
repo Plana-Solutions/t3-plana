@@ -1418,7 +1418,17 @@ const make = Effect.gen(function* () {
   const interruptThread: ThreadManagementServiceShape["interruptThread"] = Effect.fn(
     "ThreadManagementService.interruptThread",
   )(function* (input) {
-    const target = yield* getProjectThreadRecords(input, ["runs", "providerTurns"]);
+    // The orchestrator follows restarts under the thread lock. Otherwise an explicit
+    // target still needs to be checked against the latest active run.
+    const target = yield* getProjectThreadRecords(
+      input,
+      ["runs"],
+      input.runId === undefined
+        ? { runStatuses: ACTIVE_RUN_STATUSES }
+        : input.followRestart === true
+          ? { runIds: [input.runId] }
+          : { stopRunIds: [input.runId] },
+    );
     const explicitRun =
       input.runId === undefined
         ? undefined

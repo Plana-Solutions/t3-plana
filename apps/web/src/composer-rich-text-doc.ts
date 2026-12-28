@@ -10,6 +10,7 @@ import {
   type MarkType,
   type Node as ProseMirrorNode,
   type ResolvedPos,
+  Slice,
 } from "@tiptap/pm/model";
 import { Bold, starInputRegex as boldStarInputRegex } from "@tiptap/extension-bold";
 import { Code } from "@tiptap/extension-code";
@@ -28,7 +29,14 @@ import {
   mergeAttributes,
 } from "@tiptap/core";
 import { isHistoryTransaction } from "@tiptap/pm/history";
-import { canJoin, findWrapping } from "@tiptap/pm/transform";
+import {
+  canJoin,
+  findWrapping,
+  type Mappable,
+  ReplaceStep,
+  Step,
+  StepResult,
+} from "@tiptap/pm/transform";
 import { BulletList, ListItem, OrderedList } from "@tiptap/extension-list";
 import { Strike, inputRegex as strikeInputRegex } from "@tiptap/extension-strike";
 import { TaskItem } from "@tiptap/extension-task-item";
@@ -41,7 +49,6 @@ import {
   TextSelection,
   type Transaction,
 } from "@tiptap/pm/state";
-import { ReplaceStep } from "@tiptap/pm/transform";
 
 import { splitPromptIntoComposerSegments } from "~/composer-editor-mentions";
 import { nextOrderedMarkerText } from "~/composer-list-continuation";
@@ -1491,6 +1498,62 @@ function alignListItemWithSiblings(tr: Transaction, itemType: string): void {
   }
 }
 
+// Like AttrStep, keep an empty position map. A normal replacement would delete
+// mapped ranges inside the items and undo could restore stale inline chips.
+class ListMarkerStep extends Step {
+  constructor(
+    readonly listPos: number,
+    readonly markers: ReadonlyMap<number, string>,
+  ) {
+    super();
+  }
+
+  apply(doc: ProseMirrorNode) {
+    const list = doc.nodeAt(this.listPos);
+    if (!list || !LIST_NODE_NAMES.has(list.type.name)) return StepResult.fail("Missing list");
+    const start = this.listPos + 1;
+    const items: ProseMirrorNode[] = [];
+    list.forEach((item, offset) => {
+      const marker = this.markers.get(start + offset);
+      items.push(
+        marker === undefined
+          ? item
+          : item.type.create({ ...item.attrs, marker }, item.content, item.marks),
+      );
+    });
+    return StepResult.fromReplace(
+      doc,
+      start,
+      start + list.content.size,
+      new Slice(Fragment.from(items), 0, 0),
+    );
+  }
+
+  invert(doc: ProseMirrorNode) {
+    const markers = new Map<number, string>();
+    doc.nodeAt(this.listPos)!.forEach((item, offset) => {
+      const pos = this.listPos + 1 + offset;
+      if (this.markers.has(pos)) markers.set(pos, item.attrs.marker);
+    });
+    return new ListMarkerStep(this.listPos, markers);
+  }
+
+  map(mapping: Mappable) {
+    const list = mapping.mapResult(this.listPos);
+    if (list.deletedAfter) return null;
+    const markers = new Map<number, string>();
+    for (const [pos, marker] of this.markers) {
+      const mapped = mapping.mapResult(pos);
+      if (!mapped.deletedAfter) markers.set(mapped.pos, marker);
+    }
+    return markers.size ? new ListMarkerStep(list.pos, markers) : null;
+  }
+
+  toJSON() {
+    return { stepType: "listMarkers", listPos: this.listPos, markers: [...this.markers] };
+  }
+}
+
 function renumberFollowingItems(
   tr: Transaction,
   listPos: number,
@@ -1499,17 +1562,17 @@ function renumberFollowingItems(
 ): void {
   const list = tr.doc.nodeAt(listPos);
   if (!list) return;
-  let pos = listPos + 1;
+  const markers = new Map<number, string>();
   let previous = marker;
-  list.forEach((child, _, childIndex) => {
+  list.forEach((child, offset, childIndex) => {
     if (childIndex > index) {
       previous = nextOrderedMarkerText(previous);
       if (child.attrs.marker !== previous) {
-        tr.setNodeMarkup(pos, undefined, { ...child.attrs, marker: previous });
+        markers.set(listPos + 1 + offset, previous);
       }
     }
-    pos += child.nodeSize;
   });
+  if (markers.size) tr.step(new ListMarkerStep(listPos, markers));
 }
 
 // Only `- [ ]` items become task nodes; `* [ ]`, `+ [ ]` and `1. [ ]` keep the checkbox as text.

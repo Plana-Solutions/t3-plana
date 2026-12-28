@@ -1710,8 +1710,11 @@ function splitMarkdownBlocks(
       for (let i = start; i < end; i++) {
         if (isBodyLine[i] === 4) {
           flushBlock();
-          const cells = splitTableCells(sourceLines[i]!, math);
-          if (i === start || isBodyLine[i - 1] !== 4) tableColumns = cells.length;
+          const header = i === start || isBodyLine[i - 1] !== 4;
+          const line = sourceLines[i]!;
+          if (!header && !line.includes("[^")) continue;
+          const cells = splitTableCells(line, math);
+          if (header) tableColumns = cells.length;
           for (const cell of cells.slice(0, tableColumns))
             refs.push(...extractFootnoteRefs(cell, capturedFootnoteKeys, math, true));
           continue;

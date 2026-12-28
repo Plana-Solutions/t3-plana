@@ -5183,6 +5183,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               .pipe(mapDispatchError(command));
             if (plan.instanceChanged || plan.releaseProviderSessionIds.length > 0) {
               const projection = yield* loadProjectionForCommand(command, ["runs"], {
+                runStatuses: ["preparing", "starting", "running", "waiting"],
                 turnItemTypes: [],
               });
               if (projection.runs.some(isActiveRun)) {

@@ -504,9 +504,12 @@ export function projectComposerContextForProvider(input: {
     recordsById.set(record.contextId, recordsById.has(record.contextId) ? undefined : record);
   }
   // Drafts keep a chip the user wrapped in backticks; only an unbound link there is an example.
-  const inline = codeRanges(input.text, true);
-  const isExample = ({ contextId, start, end }: ComposerContextReferenceOccurrence) =>
-    !recordsById.has(contextId) && inline.some((code) => code.start <= start && end <= code.end);
+  let inline: ReturnType<typeof codeRanges> | undefined;
+  const isExample = ({ contextId, start, end }: ComposerContextReferenceOccurrence) => {
+    if (recordsById.has(contextId)) return false;
+    inline ??= codeRanges(input.text, true);
+    return inline.some((code) => code.start <= start && end <= code.end);
+  };
   const body = expandAssistantCitationsForProvider(
     replaceComposerContextReferences(input.text, (occurrence) => {
       if (isExample(occurrence)) return occurrence.source;

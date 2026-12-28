@@ -137,21 +137,19 @@ function FileSearchField({
   );
 }
 
+const EMPTY_ENTRIES: readonly ProjectEntry[] = [];
+
 function buildTreeEntries(
   directoryEntries: readonly ProjectEntry[],
   searchEntries: readonly ProjectEntry[],
-  searchPending: boolean,
-  query: string,
 ) {
   const result = new Map(directoryEntries.map((entry) => [entry.path, entry]));
-  if (query.trim() && !searchPending) {
-    for (const entry of searchEntries) {
-      if (!result.has(entry.path)) result.set(entry.path, entry);
-      const segments = entry.path.split("/");
-      for (let index = 1; index < segments.length; index++) {
-        const path = segments.slice(0, index).join("/");
-        if (!result.has(path)) result.set(path, { path, kind: "directory" });
-      }
+  for (const entry of searchEntries) {
+    if (!result.has(entry.path)) result.set(entry.path, entry);
+    const segments = entry.path.split("/");
+    for (let index = 1; index < segments.length; index++) {
+      const path = segments.slice(0, index).join("/");
+      if (!result.has(path)) result.set(path, { path, kind: "directory" });
     }
   }
   const entries = [...result.values()];
@@ -210,7 +208,10 @@ export default function FileBrowserPanel({
     messages,
   );
   const { entries, entryKinds, treePaths, directoryPaths, expandableDirectoryPaths } =
-    buildTreeEntries(directoryEntries, pathSearch.entries, pathSearch.isPending, query);
+    buildTreeEntries(
+      directoryEntries,
+      query.trim() && !pathSearch.isPending ? pathSearch.entries : EMPTY_ENTRIES,
+    );
   const entryKindsRef = useRef(entryKinds);
   const previousTreePathsRef = useRef<readonly string[] | null>(null);
   const syncingSelectionRef = useRef(false);

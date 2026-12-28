@@ -30,6 +30,7 @@ import {
   ChevronRightIcon,
   EllipsisIcon,
   FolderIcon,
+  LayoutDashboardIcon,
   MessageSquareIcon,
   PlusIcon,
 } from "lucide-react";
@@ -907,6 +908,9 @@ function ProjectView(
     }
   };
 
+  const pageLink = useAppPageLink(environmentId);
+  const caseSearch = { args: { desk: props.desk, key: props.caseKey } };
+  const caseReadOnly = isReadOnlyPageTool(target.apps, app.showCaseTool);
   const overviewReadOnly =
     app.overviewTool !== null && isReadOnlyPageTool(target.apps, app.overviewTool);
   const prefetchOverview = () => {
@@ -928,12 +932,7 @@ function ProjectView(
         <div className="flex flex-col items-start gap-1 px-2 pt-1.5 pb-2">
           {canOperate ? (
             <Link
-              {...appPageLinkProps(
-                environmentId,
-                app.showCaseTool,
-                { args: { desk: props.desk, key: props.caseKey } },
-                isReadOnlyPageTool(target.apps, app.showCaseTool),
-              )}
+              {...appPageLinkProps(environmentId, app.showCaseTool, caseSearch, caseReadOnly)}
               className="wrap-anywhere min-w-0 pointer-coarse:py-2 rounded-sm font-semibold text-sm leading-tight outline-hidden ring-ring hover:underline focus-visible:ring-2 focus-visible:ring-inset"
               onClick={props.onNavigate}
             >
@@ -965,6 +964,15 @@ function ProjectView(
             </Badge>
           )}
         </div>
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <AppPageButton
+              target={pageLink(app.showCaseTool, props.onNavigate, caseSearch, caseReadOnly)}
+              icon={<LayoutDashboardIcon className="size-4" />}
+              label={gt`Overview`}
+            />
+          </SidebarMenuItem>
+        </SidebarMenu>
       </SidebarGroup>
       <ProjectApps
         target={target}
@@ -974,7 +982,6 @@ function ProjectView(
       />
       <SidebarSection section="project-chats" title={<T>Chats</T>}>
         <SidebarMenu>
-          <ChatRows environmentId={environmentId} chats={chats} onNavigate={props.onNavigate} />
           {!project?.deletedAt && (
             <ActionRow
               icon={<PlusIcon className="size-4" />}
@@ -985,6 +992,7 @@ function ProjectView(
               }}
             />
           )}
+          <ChatRows environmentId={environmentId} chats={chats} onNavigate={props.onNavigate} />
         </SidebarMenu>
       </SidebarSection>
       <SidebarSection section="project-properties" title={<T>Properties</T>}>

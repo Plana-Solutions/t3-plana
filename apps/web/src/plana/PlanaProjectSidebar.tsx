@@ -1279,7 +1279,8 @@ function useLooseChats(props: {
     shelf.environments.get(environmentId)?.pages.frontier != null &&
     shelf.unloadedCount(shells) > 0;
   const route = useThreadRouteTarget();
-  const entries: SidebarEntry[] = chats.map((chat) => ({
+  const chatEntry = (chat: Chat): SidebarEntry => ({
+    target: { kind: "chat", id: chat.id, title: chat.title },
     id: "chat:" + chat.id,
     title: chat.title,
     active: route?.kind === "server" && route.threadRef.threadId === chat.id,
@@ -1295,9 +1296,10 @@ function useLooseChats(props: {
         }}
       />
     ),
-  }));
+  });
   return {
-    entries,
+    entries: chats.map(chatEntry),
+    chatEntry,
     section: "chats",
     title: gt`Chats`,
     more:
@@ -1351,7 +1353,10 @@ function usePropertyEntries(props: RootProps) {
   const gt = useGT();
   const properties = usePropertyList(target);
   const link = useAppPageLink(environmentId);
-  const entries: SidebarEntry[] = properties.items.map((property) => ({
+  const propertyEntry = (
+    property: PropertySelection & { subtitle?: string | null | undefined },
+  ): SidebarEntry => ({
+    target: { kind: "property", id: property.id, title: property.title },
     id: "property:" + property.id,
     title: [property.title, property.subtitle].join(" "),
     active: link(app.showPropertyTool, undefined, { args: { id: property.id } }).isActive,
@@ -1367,9 +1372,10 @@ function usePropertyEntries(props: RootProps) {
         }}
       />
     ),
-  }));
+  });
   return {
-    entries,
+    entries: properties.items.map(propertyEntry),
+    propertyEntry,
     title: gt`Properties`,
     more: properties.more && <ActionRow {...properties.more} />,
     empty: properties.loading ? (
@@ -1400,7 +1406,14 @@ function RootView(props: RootProps & { account?: readonly (string | null)[] }) {
   const properties = usePropertyEntries(props);
   const openProject = useOpenProject(target, canOperate, props.onNavigate);
   const chats = useLooseChats({ environmentId, appId: app.id, onNavigate: props.onNavigate });
-  const projects: SidebarEntry[] = cases.items.map((project) => ({
+  const projectEntry = (project: ProjectCase): SidebarEntry => ({
+    target: {
+      kind: "project",
+      desk: project.desk,
+      key: project.key,
+      title: project.title,
+      state: { name: project.state.name, category: project.state.category },
+    },
     id: JSON.stringify(["project", project.desk, project.key]),
     title: project.title,
     render: (visit, star) => (
@@ -1413,10 +1426,24 @@ function RootView(props: RootProps & { account?: readonly (string | null)[] }) {
         }}
       />
     ),
-  }));
-  const favorites = [...projects, ...properties.entries, ...chats.entries].filter((entry) =>
-    shortcuts.favorites.includes(entry.id),
+  });
+  const projects = cases.items.map(projectEntry);
+  const loaded = new Map(
+    [...projects, ...properties.entries, ...chats.entries].map((entry) => [entry.id, entry]),
   );
+  // Only fall back to a saved shortcut while the list can still contain unseen rows.
+  const favorites = shortcuts.favorites.flatMap(({ id, target: saved }) => {
+    const live = loaded.get(id);
+    if (live) return [live];
+    switch (saved.kind) {
+      case "project":
+        return cases.more ? [projectEntry(saved)] : [];
+      case "property":
+        return properties.more ? [properties.propertyEntry(saved)] : [];
+      case "chat":
+        return chats.more ? [chats.chatEntry(saved)] : [];
+    }
+  });
   const overviewLink = (pageTool: string | null | undefined) =>
     pageTool ? (
       <PageRow

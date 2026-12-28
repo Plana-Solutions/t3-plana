@@ -34,6 +34,7 @@ import {
 } from "./projectSidebar.logic";
 import {
   appTool,
+  showMoreItems,
   changeProject,
   saveProperty,
   caseLinks,
@@ -80,6 +81,7 @@ vi.mock(import("./projectSidebarState"), async (original) => {
   return {
     ...actual,
     appTool: vi.fn(),
+    showMoreItems: vi.fn(),
     changeProject: vi.fn(),
     saveProperty: vi.fn(),
     planaCatalog: catalog,
@@ -744,11 +746,12 @@ describe("PlanaProjectSidebar in Chromium", () => {
     document.head.append(style);
     stack.defer(() => style.remove());
     await page.viewport(880, 850);
-    const many = Atom.make(
-      AsyncResult.success({
-        items: Array.from({ length: 12 }, (_, i) => ({ id: String(i), title: "Building " + i })),
-      }),
-    );
+    const items = Array.from({ length: 12 }, (_, i) => ({ id: String(i), title: "Building " + i }));
+    const firstPage = AsyncResult.success({ items: items.slice(0, 6), nextCursor: "second" });
+    const many = Atom.make(firstPage);
+    vi.mocked(showMoreItems).mockImplementationOnce(() => {
+      appAtomRegistry.set(many, AsyncResult.success({ items, nextCursor: "" }));
+    });
     vi.mocked(appTool).mockImplementation((env, tool, name, args) =>
       name === APP_ID + ".properties.list" ? many : fakeAppTool(env, tool, name, args),
     );
@@ -759,27 +762,33 @@ describe("PlanaProjectSidebar in Chromium", () => {
     );
     vi.mocked(useNewThreadHandler).mockReturnValue(vi.fn());
 
-    await using screen = await render(
-      <AppAtomRegistryProvider>
+    const sidebar = (key: string) => (
+      <AppAtomRegistryProvider key={key}>
         <SidebarProvider>
           <div className="w-72 bg-sidebar text-sidebar-foreground">
             <PlanaProjectSidebar target={target} onNavigate={vi.fn()} />
           </div>
         </SidebarProvider>
-      </AppAtomRegistryProvider>,
+      </AppAtomRegistryProvider>
     );
 
+    await using screen = await render(sidebar("initial"));
     await expect.element(screen.getByText("Building 4", { exact: true })).toBeVisible();
     await expect.element(screen.getByText("Building 5", { exact: true })).not.toBeInTheDocument();
     await screen.getByRole("button", { name: "Show all", exact: true }).click();
     const panel = page.getByRole("dialog", { name: "Properties" });
     await expect.element(panel.getByRole("searchbox")).toBeVisible();
+    await panel.getByRole("button", { name: "Show more" }).click();
     await panel.getByRole("searchbox").fill("building 11");
     await expect.element(panel.getByText("Building 4", { exact: true })).not.toBeInTheDocument();
     await panel.getByRole("button", { name: "Add to favorites" }).click();
     await userEvent.keyboard("{Escape}");
     await expect.element(screen.getByRole("heading", { name: "Favorites" })).toBeVisible();
     await expect.element(screen.getByText("Building 11")).toBeVisible();
+    appAtomRegistry.set(many, firstPage);
+    await screen.rerender(sidebar("reload"));
+    await expect.element(screen.getByRole("link", { name: "Building 11" })).toBeVisible();
+    expect(showMoreItems).toHaveBeenCalledTimes(1);
     await screen.getByRole("button", { name: "Remove from favorites" }).click();
     await expect
       .element(screen.getByRole("heading", { name: "Favorites" }))

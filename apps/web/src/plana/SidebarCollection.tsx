@@ -1,3 +1,4 @@
+import { ThreadId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";
 import { ChevronRightIcon, SearchIcon, StarIcon } from "lucide-react";
@@ -11,16 +12,30 @@ import { useLocalStorage } from "../hooks/useLocalStorage";
 
 const LIMIT = 5;
 const ids = Schema.Array(Schema.String);
+const favoriteTarget = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("chat"), id: ThreadId, title: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("property"), id: Schema.String, title: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("project"),
+    desk: Schema.String,
+    key: Schema.String,
+    title: Schema.String,
+    state: Schema.Struct({ name: Schema.String, category: Schema.String }),
+  }),
+]);
+const savedFavorites = Schema.Array(Schema.Struct({ id: Schema.String, target: favoriteTarget }));
 
 export function useSidebarShortcuts(scope: string) {
-  const [favorites, setFavorites] = useLocalStorage("plana:favorites:" + scope, [], ids);
+  const [favorites, setFavorites] = useLocalStorage("plana:favorites:" + scope, [], savedFavorites);
   const [recent, setRecent] = useLocalStorage("plana:recent:" + scope, [], ids);
   return {
     favorites,
     recent,
-    toggle(id: string) {
+    toggle({ id, target }: SidebarEntry) {
       setFavorites((current) =>
-        current.includes(id) ? current.filter((key) => key !== id) : [...current, id],
+        current.some((item) => item.id === id)
+          ? current.filter((item) => item.id !== id)
+          : [...current, { id, target }],
       );
     },
     visit(id: string) {
@@ -30,6 +45,7 @@ export function useSidebarShortcuts(scope: string) {
 }
 
 export interface SidebarEntry {
+  target: typeof favoriteTarget.Type;
   id: string;
   title: string;
   active?: boolean;
@@ -54,7 +70,7 @@ function CollectionRow({
   onVisit?: (() => void) | undefined;
 }) {
   const gt = useGT();
-  const favorite = shortcuts?.favorites.includes(entry.id);
+  const favorite = shortcuts?.favorites.some((item) => item.id === entry.id);
   const star = shortcuts && (
     <div
       className={
@@ -67,7 +83,7 @@ function CollectionRow({
         size="icon-xs"
         variant="ghost"
         aria-label={favorite ? gt`Remove from favorites` : gt`Add to favorites`}
-        onClick={() => shortcuts.toggle(entry.id)}
+        onClick={() => shortcuts.toggle(entry)}
       >
         <StarIcon className="size-3.5" fill={favorite ? "currentColor" : "none"} />
       </Button>

@@ -25,22 +25,31 @@ import { useQuietThreadShells, useServerConfigs } from "../state/entities";
 import { useEnvironmentQuery } from "../state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { makeThreadFixture } from "../test-fixtures";
-import { PlanaProjectSidebar, ProjectTrash } from "./PlanaProjectSidebar";
-import { findPropertyApp, ROOT_VIEW, type ProjectCase } from "./projectSidebar.logic";
+import { PlanaProjectSidebar, ProjectTrash, usePlanaChat } from "./PlanaProjectSidebar";
+import {
+  findPropertyApp,
+  openProjectView,
+  ROOT_VIEW,
+  type ProjectCase,
+} from "./projectSidebar.logic";
 import {
   appTool,
   changeProject,
   saveProperty,
   caseLinks,
   planaSidebarView,
+  type planaCatalog,
   type PendingCaseLink,
 } from "./projectSidebarState";
+
+type PlanaCatalogValue = Atom.Type<typeof planaCatalog>;
 
 const hoisted = vi.hoisted(() => ({
   linkCase: vi.fn(),
   newChatShell: null as null | Atom.Writable<{
     readonly issues?: ReadonlyArray<ThreadIssueLink>;
   } | null>,
+  catalog: null as null | Atom.Writable<PlanaCatalogValue>,
 }));
 
 vi.mock("../state/entities", { spy: true });
@@ -64,13 +73,17 @@ vi.mock(import("./projectSidebarState"), async (original) => {
   const shell = Atom.make<{ readonly issues?: ReadonlyArray<ThreadIssueLink> } | null>(null).pipe(
     Atom.keepAlive,
   );
+  const catalog = Atom.make<PlanaCatalogValue>(null).pipe(Atom.keepAlive);
   hoisted.newChatShell = shell;
+  hoisted.catalog = catalog;
   hoisted.linkCase.mockResolvedValue({ _tag: "Success" });
   return {
     ...actual,
     appTool: vi.fn(),
     changeProject: vi.fn(),
     saveProperty: vi.fn(),
+    planaCatalog: catalog,
+    planaCatalogFor: () => catalog,
     caseLinks: actual.createCaseLinkAtoms({
       threadShellAtom: () => shell,
       linkCase: hoisted.linkCase,
@@ -745,5 +758,104 @@ describe("PlanaProjectSidebar in Chromium", () => {
     expect(screen.getByRole("button", { name: /Fastighetsåtgärder/ }).elements()).toHaveLength(0);
     const links = screen.getByRole("link").elements();
     expect(links.filter((link) => link.getAttribute("href")?.includes("/pages/"))).toEqual([]);
+  });
+
+  it("keeps the active project open when switching to a multi-linked chat and clears on unrelated chats", async () => {
+    using stack = new DisposableStack();
+    stack.defer(() => {
+      appAtomRegistry.set(planaSidebarView(environmentId, APP_ID), ROOT_VIEW);
+      appAtomRegistry.set(hoisted.catalog!, null);
+    });
+
+    const case3Link: ThreadIssueLink = {
+      ...case1Link(),
+      key: "3",
+      url: "https://executor.example/cases/3",
+      displayKey: "#3",
+      title: cases[1]!.title,
+    };
+    const multiLinkedChat = shell(
+      "chat-shared",
+      "Gemensam detaljplanefråga",
+      "2026-12-10T11:30:00.000Z",
+      [case1Link(), case3Link],
+    );
+    const looseChat = shells[0]!;
+
+    appAtomRegistry.set(hoisted.catalog!, {
+      environmentId,
+      pages: { _tag: "ready", server: "executor", apps },
+      hidden: [],
+      shown: apps,
+      app,
+    });
+    vi.mocked(appTool).mockImplementation(fakeAppTool);
+    vi.mocked(useQuietThreadShells).mockReturnValue([looseChat, multiLinkedChat]);
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    vi.mocked(readEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [environmentId, { environment: { capabilities: { issueLinkedThreads: true } } }],
+      ]) as unknown as ReturnType<typeof useServerConfigs>,
+    );
+    vi.mocked(useEnvironmentQuery).mockImplementation(() => ({
+      data: null,
+      dataUpdatedAt: 0,
+      error: null,
+      failure: null,
+      isPending: false,
+      isSuccess: false,
+      refresh: () => {},
+    }));
+    vi.mocked(useNewThreadHandler).mockReturnValue(vi.fn());
+
+    function ChatProbe({ thread }: { readonly thread: EnvironmentThreadShell | undefined }) {
+      const chat = usePlanaChat(thread);
+      return <output data-testid="plana-chat-title">{chat?.title ?? "none"}</output>;
+    }
+
+    const renderView = (thread: EnvironmentThreadShell | undefined) => (
+      <AppAtomRegistryProvider>
+        <ChatProbe thread={thread} />
+        <SidebarProvider>
+          <PlanaProjectSidebar target={target} onNavigate={vi.fn()} />
+        </SidebarProvider>
+      </AppAtomRegistryProvider>
+    );
+
+    await using screen = await render(renderView(undefined));
+
+    await userEvent.click(screen.getByText(cases[0]!.title, { exact: true }));
+    await expect.element(screen.getByRole("button", { name: "All projects" })).toBeVisible();
+
+    await screen.rerender(renderView(multiLinkedChat));
+    expect(appAtomRegistry.get(planaSidebarView(environmentId, APP_ID))).toEqual(
+      openProjectView({ desk: "general", key: "1", title: cases[0]!.title }),
+    );
+    await expect
+      .element(screen.getByTestId("plana-chat-title"))
+      .toHaveTextContent(`${cases[0]!.displayKey} ${cases[0]!.title}`);
+    await expect.element(screen.getByRole("button", { name: "All projects" })).toBeVisible();
+
+    appAtomRegistry.set(
+      planaSidebarView(environmentId, APP_ID),
+      openProjectView({ desk: "general", key: "3", title: cases[1]!.title }),
+    );
+    await screen.rerender(renderView(multiLinkedChat));
+    expect(appAtomRegistry.get(planaSidebarView(environmentId, APP_ID))).toEqual(
+      openProjectView({ desk: "general", key: "3", title: cases[1]!.title }),
+    );
+    await expect
+      .element(screen.getByTestId("plana-chat-title"))
+      .toHaveTextContent(`${cases[1]!.displayKey} ${cases[1]!.title}`);
+
+    await screen.rerender(renderView(looseChat));
+    expect(appAtomRegistry.get(planaSidebarView(environmentId, APP_ID))).toEqual(ROOT_VIEW);
+    await expect.element(screen.getByTestId("plana-chat-title")).toHaveTextContent("none");
+    await expect.element(screen.getByRole("button", { name: "New project" })).toBeVisible();
+
+    await screen.rerender(renderView(multiLinkedChat));
+    expect(appAtomRegistry.get(planaSidebarView(environmentId, APP_ID))).toEqual(ROOT_VIEW);
+    await expect.element(screen.getByTestId("plana-chat-title")).toHaveTextContent("none");
   });
 });

@@ -157,7 +157,19 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       if (size + value.length > limit) throw new PreviewError({ code: "document-too-large" });
       chunks.push({ start: size, blob: new Blob([value]) });
       await checkUtf8(value);
+      // Repeated indexOf calls cost more than scanning very short lines byte by byte.
+      const skipToLf =
+        !delimiter &&
+        !cr &&
+        !value.subarray(0, 8).includes(10) &&
+        !value.includes(13) &&
+        !value.includes(0);
       for (let i = 0; i < value.length; i++) {
+        if (skipToLf) {
+          // Check the last byte even when the record continues in the next chunk.
+          const lf = value.indexOf(10, i);
+          i = lf === -1 ? value.length - 1 : lf;
+        }
         const byte = value[i]!;
         const pos = size + i;
         if (pos === bom && byte === [239, 187, 191][pos]) {

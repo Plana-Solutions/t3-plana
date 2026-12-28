@@ -36,6 +36,7 @@ describe("splitMarkdownBlocks", () => {
     "intro\n\n★ Insight ─────\nfirst\n\n```\n─────\n```\n\n- point\n─────\n\nafter\n\n`★ Insight ─────`\nsecond\n`─────`\n\nend",
     "\\[\nx\n\ny\n\\]",
     "> quote\n★ Insight ───\n\n  ★ Insight ───\n───\n\noutside",
+    "## Report\r\n\r\n[summary](#report-1)\n\r\n> ## Report\r\n\r\nEnd.",
   ])("renders each block as the whole text renders it, at every streamed prefix: %j", (text) => {
     for (let end = 0; end <= text.length; end++) {
       const source = text.slice(0, end);
@@ -62,6 +63,7 @@ describe("splitMarkdownBlocks", () => {
       "f",
     ]);
     expect(splitMarkdownBlocks("a\n\n---\n\nb")).toEqual(["a\n\n", "---\n\n", "b"]);
+    expect(splitMarkdownBlocks("a\r\n\r\nb\n\r\nc")).toEqual(["a\r\n\r\n", "b\n\r\n", "c"]);
   });
 
   it.each(["[ref]\n\n[ref]: /later", "<details>\n\nbody\n\n</details>", "$$\na\n\nb\n$$"])(

@@ -2,6 +2,9 @@ import { githubHeadingSlug } from "./markdownFragments";
 
 // Footnotes, raw HTML, container directives and display math can tie blocks together.
 const DOCUMENT_WIDE_SYNTAX = /^ {0,3}(?:<[A-Za-z!?/]|:::|\$\$|\\\[)|\[\^/m;
+// Only admit paired CRLF alongside LF. Keep ambiguous fences, escapes, raw ids and math whole.
+// Quote and context cards check LF boundaries, and entities can encode their link schemes.
+const CRLF_FALLBACK = /\r(?!\n)|[\u2028\u2029<\\$&]|`{3}|~{3}|★ Insight|t3-(?:citation|context):/;
 // Link definitions apply document-wide, even inside quotes or list items and with multiline labels.
 const REFERENCE_DEFINITION_PATTERN =
   /^[ \t]*(?:(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t]))[ \t]*)*\[(?:\\[\s\S]|[^[\]\\])+\]:/m;
@@ -29,7 +32,7 @@ export function splitMarkdownBlocks(text: string): string[] | null {
   // remark-parse strips a leading BOM before recognizing the first heading.
   if (
     text.startsWith("\ufeff") ||
-    text.includes("\r") ||
+    (text.includes("\r") && CRLF_FALLBACK.test(text)) ||
     DOCUMENT_WIDE_SYNTAX.test(text) ||
     REFERENCE_DEFINITION_PATTERN.test(text)
   )
@@ -57,7 +60,8 @@ export function splitMarkdownBlocks(text: string): string[] | null {
     needsWholeHeading(ATX_HEADING_PATTERN.exec(line)?.[1]);
   // Only a line right after paragraph text can underline it; elsewhere "---" is a thematic break.
   let afterContentLine = false;
-  for (const line of text.split("\n")) {
+  for (const rawLine of text.split("\n")) {
+    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
     const opener = FENCE_PATTERN.exec(line)?.[1];
     const mayUnderline = afterContentLine;
     afterContentLine = false;
@@ -105,7 +109,7 @@ export function splitMarkdownBlocks(text: string): string[] | null {
       fence = opener ?? null;
       if (opener) fenceIndent = line.indexOf(opener);
     }
-    lineStart += line.length + 1;
+    lineStart += rawLine.length + 1;
   }
   blocks.push(text.slice(blockStart));
   return blocks;

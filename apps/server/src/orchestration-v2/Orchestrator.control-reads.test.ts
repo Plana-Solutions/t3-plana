@@ -2537,6 +2537,9 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
     const stopReads: typeof statements = [];
     const observe: Statement.Transformer = (statement) => {
       const compiled = statement.compile();
+      if (/_runtime_requests\b/.test(compiled[0]) && /payload_json/.test(compiled[0])) {
+        statements.push(compiled);
+      }
       // Row reads and the message-ordering pass; a MAX(ordinal) probe reads one index entry.
       if (/_(nodes|turn_items)\b/.test(compiled[0]) && /payload_json|GROUP BY/.test(compiled[0])) {
         statements.push(compiled);
@@ -2565,6 +2568,9 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
               // Partial index holding only failed errors, or the full message-ordering pass.
               !detail.includes("failed_error_idx") &&
               !(detail.includes("message_ordinal_idx") && !query.includes("json_each"))) ||
+            // Sending a message only needs pending requests, even after thousands of approvals.
+            (commandType === "message.dispatch" &&
+              /^SEARCH .*runtime_requests.* \(thread_id=\?\)$/.test(detail)) ||
             // Every active run in the environment, not only this thread's.
             /^SEARCH .*runs.* \(status=\?\)$/.test(detail) ||
             // A status-filtered read that fetches every typed row to check its status.

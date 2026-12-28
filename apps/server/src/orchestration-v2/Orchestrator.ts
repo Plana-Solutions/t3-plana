@@ -2013,7 +2013,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           omitSettledSubagentRecords: true,
           // Commands act on pending forks and merge-backs only; consumed ones stay unread.
           contextTransferStatuses: ["pending"],
-          ...(recent === undefined ? {} : { recentCommandRuns: recent }),
+          // Message dispatch and queued starts only consult pending requests.
+          ...(recent === undefined
+            ? {}
+            : { recentCommandRuns: recent, runtimeRequestStatuses: ["pending"] }),
         },
       )
       .pipe(

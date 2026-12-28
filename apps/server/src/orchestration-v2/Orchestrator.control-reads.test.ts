@@ -2607,6 +2607,33 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
     yield* dispatch("cancelled");
     const cancelledRun = (yield* projections.getThreadProjection(threadId)).runs.at(-1)!;
     assert.equal(cancelledRun.status, "queued");
+    const reorderReads: typeof statements = [];
+    const observeReorder: Statement.Transformer = (statement) => {
+      const compiled = statement.compile();
+      if (
+        /^\s*SELECT payload_json\s+FROM orchestration_v2_projection_(runs|messages)\b/.test(
+          compiled[0],
+        )
+      ) {
+        reorderReads.push(compiled);
+      }
+      return Effect.succeed(statement);
+    };
+    yield* orchestrator
+      .dispatch({
+        type: "queued-run.reorder",
+        commandId: CommandId.make("reorder:long-history-reads"),
+        threadId,
+        runId: cancelledRun.id,
+        beforeRunId: queuedRun.id,
+      })
+      .pipe(Effect.provideService(Statement.CurrentTransformer, observeReorder));
+    for (const [query, params] of reorderReads) {
+      const rows = yield* sql.unsafe<{ payload_json: string }>(query, params);
+      for (const row of rows) {
+        assert.notInclude([oldRun.id, oldRun.userMessageId], JSON.parse(row.payload_json).id);
+      }
+    }
     statements.splice(0);
     yield* observed(
       orchestrator.dispatch({

@@ -81,6 +81,8 @@ export function removeInlineContextReference(
   prompt: string,
   contextId: string,
 ): { prompt: string; cursor: number } {
+  // The editor may have already deleted the chip. Context hrefs carry the ID verbatim.
+  if (!prompt.includes(contextId)) return { prompt, cursor: prompt.length };
   const occurrences = collectComposerContextReferences(prompt).filter(
     (candidate) => candidate.contextId === contextId,
   );
@@ -105,6 +107,7 @@ export function ensureInlineContextReferences(
   prompt: string,
   references: ReadonlyArray<ComposerContextReference>,
 ): string {
+  if (references.length === 0) return prompt;
   const referenced = new Set(collectInlineContextIds(prompt));
   let result = prompt;
   for (const reference of references) {

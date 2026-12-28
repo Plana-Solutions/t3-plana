@@ -53,15 +53,27 @@ const STROKE_LETTERS: Readonly<Record<string, string>> = {
   ı: "i",
 };
 
+// The replacement matches one UTF-16 unit. Cache only unit codes (128 KiB at most),
+// so repeated letters need no normalization and the cache cannot retain messages.
+let foldedUnits: Uint16Array | undefined;
+
 function foldCharacter(character: string): string {
+  const code = character.charCodeAt(0);
+  foldedUnits ??= new Uint16Array(0x10000);
+  const cached = foldedUnits[code]!;
+  if (cached !== 0) return String.fromCharCode(cached);
+
   // A typed straight apostrophe finds a curly one: iOS keyboards type "’".
-  return character
+  const folded = character
     .normalize("NFKD")
     .replace(COMBINING_MARKS, "")
     .toLowerCase()
     .replace("ς", "σ")
     .replace(/[‘’]/, "'")
     .replace(/[łøđðħı]/, (letter) => STROKE_LETTERS[letter]!);
+  const unit = folded.length === 1 ? folded : character;
+  foldedUnits[code] = unit.charCodeAt(0);
+  return unit;
 }
 
 /**
@@ -70,12 +82,7 @@ function foldCharacter(character: string): string {
  * letter that folds to more or less than one unit ("ß", "ﬁ") stays as it is.
  */
 function foldInPlace(text: string): string {
-  return text
-    .replace(/[\u0080-\uffff]/g, (character) => {
-      const folded = foldCharacter(character);
-      return folded.length === 1 ? folded : character;
-    })
-    .toLowerCase();
+  return text.replace(/[\u0080-\uffff]/g, foldCharacter).toLowerCase();
 }
 
 function stripCombiningAccents(word: string): string {

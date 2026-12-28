@@ -579,6 +579,13 @@ function stripPositions(node: ElementContent) {
   if (node.type === "element") node.children.forEach(stripPositions);
 }
 
+interface ListState {
+  readonly node: Root | Element;
+  loose?: boolean;
+}
+
+const hasParagraph = (item: Element) => item.children.some((child) => isElement(child, "p"));
+
 /**
  * remarkNormalizeListItemIndentation: four spaces after a list marker make indented code, but
  * agents mean wide indentation, so code starting on the marker's line is Markdown again. True
@@ -586,7 +593,7 @@ function stripPositions(node: ElementContent) {
  */
 function recoverIndentedCode(
   item: Element,
-  list: Root | Element,
+  list: ListState,
   walk: Walk,
   inLink: boolean,
   inCode: boolean,
@@ -624,7 +631,9 @@ function recoverIndentedCode(
   blocks.forEach(stripPositions);
   let at = item.children.indexOf(code);
   let remove = 1;
-  if (!isLooseList(list, walk.source)) {
+  // Item positions stay fixed, but transforming a block directive can add a paragraph.
+  list.loose ??= isLooseList(list.node, walk.source);
+  if (!list.loose && !hasParagraph(item)) {
     // A tight item shows its text bare, as remark-rehype unwraps its paragraphs.
     blocks = blocks.flatMap((block, index) => [
       ...(index > 0 ? [{ type: "text", value: "\n" } as Text] : []),
@@ -638,6 +647,7 @@ function recoverIndentedCode(
     }
   }
   item.children.splice(at, remove, ...blocks);
+  list.loose ||= hasParagraph(item);
   return true;
 }
 
@@ -648,7 +658,7 @@ function isLooseList(list: Root | Element, source: string): boolean {
   );
   return items.some(
     (item, index) =>
-      item.children.some((child) => isElement(child, "p")) ||
+      hasParagraph(item) ||
       (index > 0 &&
         /(?:\r\n|\r(?!\n)|\n)[ \t>]*[\r\n]/.test(
           source.slice(
@@ -718,6 +728,7 @@ function linkText(value: string, walk: Walk): ElementContent[] | null {
 
 function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: boolean) {
   const children = node.children as ElementContent[];
+  let list: ListState | undefined;
   for (let index = 0; index < children.length; index++) {
     const child = children[index]!;
     if (child.type === "text") {
@@ -799,8 +810,9 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       keepListNumbers(child, walk.source);
     } else if (tagName === "li") {
       const firstBlock = child.children.find(isElementNode);
-      if (isElement(firstBlock, "pre") && recoverIndentedCode(child, node, walk, inLink, inCode)) {
-        continue;
+      if (isElement(firstBlock, "pre")) {
+        list ??= { node };
+        if (recoverIndentedCode(child, list, walk, inLink, inCode)) continue;
       }
       // Tight items put the checkbox directly in `<li>`, loose ones inside its first `<p>`.
       const checkbox = isElement(child.children[0], "input")
@@ -851,6 +863,7 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       inLink || tagName === "a",
       inCode || tagName === "code" || tagName === "pre",
     );
+    if (tagName === "li" && list?.loose === false) list.loose = hasParagraph(child);
   }
 }
 

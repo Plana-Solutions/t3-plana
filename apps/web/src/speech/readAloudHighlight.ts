@@ -230,20 +230,23 @@ function blockElementByText(root: HTMLElement, block: ReadAloudHighlight["block"
   // A block shown only as math has no text to match; its formula is tinted instead.
   const { first: firstCue, last: lastCue } = block;
   if (!firstCue || !lastCue) return null;
-  const candidates = [...root.querySelectorAll<HTMLElement>(SPEECH_BLOCK_SELECTOR)]
-    .filter((element) => !element.querySelector(SPEECH_BLOCK_SELECTOR))
-    .map((element) => ({ element, text: spokenText(element) }));
-  for (const { element, text } of candidates) {
+  const candidates: Array<{ element: HTMLElement; value: string }> = [];
+  for (const element of root.querySelectorAll<HTMLElement>(SPEECH_BLOCK_SELECTOR)) {
+    if (element.querySelector(SPEECH_BLOCK_SELECTOR)) continue;
+    const text = spokenText(element);
     const first = locate(text, firstCue);
-    const last = locate(text, lastCue);
-    if (first && last && first.start <= last.start) return element;
+    if (first) {
+      const last = locate(text, lastCue);
+      if (last && first.start <= last.start) return element;
+    }
+    candidates.push({ element, value: text.value });
   }
   // A chip, footnote mark, or rendered formula can show an end word differently from how it is
   // spoken; the block still starts or ends with the other one.
   const edge = (text: string) => text.trim().replace(/[^\p{L}\p{N}]+$/u, "");
   return (
-    candidates.find(({ text }) => text.value.trimStart().startsWith(firstCue.text))?.element ??
-    candidates.find(({ text }) => edge(text.value).endsWith(edge(lastCue.text)))?.element ??
+    candidates.find(({ value }) => value.trimStart().startsWith(firstCue.text))?.element ??
+    candidates.find(({ value }) => edge(value).endsWith(edge(lastCue.text)))?.element ??
     null
   );
 }

@@ -17204,7 +17204,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         // The completion reaction starts or holds the queue just after a run ends; settling
         // first would cancel an automatic wake it was about to start.
-        const { runs } = yield* loadProjectionForCommand(command, ["runs"]);
+        const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
+          runStatuses: ["queued"],
+          includeLatestExecutedRun: true,
+        });
         const endedAt = latestExecutedRun(runs)?.completedAt;
         if (
           endedAt != null &&

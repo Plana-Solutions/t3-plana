@@ -477,7 +477,7 @@ it.effect("waitForThread follows a restart continuation instead of the cut run",
     yield* putRun({ ...continuation, status: "cancelled" }, "run.updated");
     const lastRun = {
       id: lastRunId,
-      ordinal: historySize + 3,
+      ordinal: historySize + 4,
       restartContinuationOfRunId: continuationId,
       status: "completed",
     } as const;
@@ -491,6 +491,22 @@ it.effect("waitForThread follows a restart continuation instead of the cut run",
       run: { id: lastRunId, status: "completed" },
     });
     expect([initialRows, continuationRows, lastRows]).toEqual([1, 2, 3]);
+
+    // An implicit wait picks the highest ordinal, then follows its retry even at a lower ordinal.
+    yield* putRun({ ...lastRun, status: "failed" }, "run.updated");
+    const retryId = RunId.make("run:thread-management:wait-restart:retry");
+    yield* putRun({
+      id: retryId,
+      ordinal: historySize + 3,
+      restartContinuationOfRunId: lastRunId,
+      status: "completed",
+    });
+    expect(yield* service.waitForThread({ projectId, threadId, timeoutMs: 1_000 })).toMatchObject({
+      timedOut: false,
+      run: { id: retryId, status: "completed" },
+    });
+    expect(yield* Queue.take(reads)).toBe(2);
+
     const statement = queries.find(({ query }) =>
       query.includes("orchestration_v2_projection_runs"),
     );

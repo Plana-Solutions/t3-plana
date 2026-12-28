@@ -487,7 +487,7 @@ export interface ProjectionRecordFilter {
   readonly runIds?: ReadonlyArray<RunId>;
   /** Stop keeps the live queue, latest runs, and older runs with work it still owns. */
   readonly stopRunIds?: ReadonlyArray<RunId>;
-  /** For each run in `runIds`, follows its earliest restart continuation at each hop. */
+  /** For each run selected by `runIds` or `latestRunLimit`, follows its earliest restart continuation at each hop. */
   readonly includeRestartContinuations?: true;
   /** Keeps only the run referenced by this message's current `run_id`. */
   readonly runForMessageId?: MessageId;
@@ -4397,10 +4397,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const runIdsMatch = (
       threadId: ThreadId,
-      ids: ReadonlyArray<RunId>,
+      knownIds: Statement.Fragment,
       includeContinuations?: true,
     ) => {
-      const knownIds = sql`SELECT value FROM json_each(${encodeIdList(ids)})`;
       if (includeContinuations !== true) return sql`AND run_id IN (${knownIds})`;
       // Full run reads are in ordinal order, so the first continuation wins if a run has two.
       // The unary + removes the CTE column's TEXT affinity so SQLite seeks both index keys.
@@ -4945,7 +4944,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     OR run_id IN (SELECT value FROM json_each(${recentRunIds}))
                   )`
               }
-              ${selectedRunIds === undefined ? sql`` : runIdsMatch(threadId, selectedRunIds, filter?.includeRestartContinuations)}
+              ${
+                selectedRunIds === undefined
+                  ? sql``
+                  : runIdsMatch(
+                      threadId,
+                      sql`SELECT value FROM json_each(${encodeIdList(selectedRunIds)})`,
+                      filter?.includeRestartContinuations,
+                    )
+              }
               ${
                 filter?.runForMessageId === undefined
                   ? sql``
@@ -4964,7 +4971,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               }
               ${
                 filter?.latestRunLimit !== undefined
-                  ? sql`AND run_id IN (
+                  ? sql`${runIdsMatch(
+                      threadId,
+                      sql`
                       SELECT run_id FROM (
                         SELECT run_id FROM orchestration_v2_projection_runs
                         WHERE thread_id = ${threadId}
@@ -4979,7 +4988,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       WHERE thread_id = ${threadId}
                         AND status IN (SELECT value FROM json_each(${encodeIdList(filter.runStatuses)}))`
                       }
-                    )
+                    `,
+                      filter.includeRestartContinuations,
+                    )}
                     ORDER BY ordinal ASC`
                   : filter?.runStatuses === undefined
                     ? sql`ORDER BY ordinal ASC`

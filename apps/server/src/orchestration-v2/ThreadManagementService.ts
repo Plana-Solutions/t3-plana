@@ -1121,7 +1121,23 @@ const make = Effect.gen(function* () {
         ? undefined
         : { runIds: [input.runId], includeRestartContinuations: true },
     ).pipe(Effect.map(({ runs }) => runs));
-    const runs = yield* readRuns;
+    // Only the first read selects by ordinal. Later reads must keep the original
+    // target even if a newer run starts or the target is cancelled.
+    const recent =
+      input.runId === undefined
+        ? (yield* getProjectThreadRecords(input, ["runs"], {
+            latestRunLimit: 1,
+            includeRestartContinuations: true,
+          })).runs
+        : undefined;
+    const latest = recent?.at(-1);
+    // A held queue or a cancellation outlived by an earlier run can hide the target.
+    const runs =
+      recent === undefined ||
+      latest?.status === "cancelled" ||
+      (latest?.status === "queued" && latest.queueHeld === true)
+        ? yield* readRuns
+        : recent;
     const selectedRun =
       input.runId === undefined
         ? (latestUnheldRun(runs) ?? undefined)

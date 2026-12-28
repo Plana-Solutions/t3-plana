@@ -6,11 +6,13 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -234,8 +236,8 @@ describe("sandboxBackupSync", () => {
     }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 
-  it.effect.each(["available", "busy"] as const)(
-    "reports a same-size replacement during recovery when the metadata check is %s",
+  it.effect.each(["available", "busy", "reused inode"] as const)(
+    "reports a same-size replacement during recovery (%s)",
     (check) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -268,6 +270,16 @@ describe("sandboxBackupSync", () => {
               if (check === "busy" && path === settings && puts === 1 && !failed) {
                 failed = true;
                 return Effect.fail(busy);
+              }
+              if (check === "reused inode" && path === settings) {
+                return fs.stat(path).pipe(
+                  Effect.map((info) => ({
+                    ...info,
+                    ino: Option.some(1n),
+                    mtime: Option.some(DateTime.toDateUtc(DateTime.makeUnsafe(0))),
+                    birthtime: Option.some(DateTime.toDateUtc(DateTime.makeUnsafe(puts))),
+                  })),
+                );
               }
               return fs.stat(path);
             },

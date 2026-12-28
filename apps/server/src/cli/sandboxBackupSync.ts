@@ -41,9 +41,10 @@ const collectLocalFiles = Effect.fn("SandboxBackupSync.collectLocalFiles")(funct
   path: Path.Path,
   stateDir: string,
   rootStats?: Map<string, FileSystem.File.Info>,
+  retryFiles?: ReadonlyArray<string>,
 ) {
   const results = new Map<string, string>();
-  for (const fileName of ROOT_FILES) {
+  for (const fileName of retryFiles ?? ROOT_FILES) {
     const fullPath = path.join(stateDir, fileName);
     const info = yield* fs.stat(fullPath).pipe(Effect.catchIf(isNotFound, () => Effect.undefined));
     if (info?.type === "File") {
@@ -51,6 +52,7 @@ const collectLocalFiles = Effect.fn("SandboxBackupSync.collectLocalFiles")(funct
       rootStats?.set(fileName, info);
     }
   }
+  if (retryFiles) return results;
   const walk: (dir: string, prefix: string) => Effect.Effect<void, PlatformError.PlatformError> =
     Effect.fn("SandboxBackupSync.walk")(function* (dir, prefix) {
       const entries = yield* fs
@@ -152,6 +154,7 @@ export const makeSandboxBackupSync = Effect.fn("SandboxBackupSync.make")(functio
   const digest = yield* Digest.Digest;
   const sha256Hex = (bytes: Uint8Array) => digest.digestHex(Digest.sha256, bytes);
   let inventory: Map<string, string> | undefined;
+  let replacedRoots: ReadonlyArray<string> | undefined;
   const restore = Effect.fn("SandboxBackupSync.restore")(function* (
     credentials: SandboxBackupCredentials,
   ) {
@@ -193,7 +196,9 @@ export const makeSandboxBackupSync = Effect.fn("SandboxBackupSync.make")(functio
       mode === "recovery" && inventory === undefined
         ? new Map<string, FileSystem.File.Info>()
         : undefined;
-    const localFiles = yield* collectLocalFiles(fs, path, stateDir, rootStats).pipe(
+    const retryFiles = mode === "recovery" ? replacedRoots : undefined;
+    replacedRoots = undefined;
+    const localFiles = yield* collectLocalFiles(fs, path, stateDir, rootStats, retryFiles).pipe(
       Effect.mapError(
         (error) =>
           new SandboxBackupSyncError({
@@ -227,7 +232,8 @@ export const makeSandboxBackupSync = Effect.fn("SandboxBackupSync.make")(functio
     );
 
     yield* Effect.forEach(
-      [...digests.keys()].filter((rel) => {
+      // A targeted retry has no inventory of paths outside the replacement.
+      (retryFiles ? [] : [...digests.keys()]).filter((rel) => {
         if (localFiles.has(rel)) return false;
         // A root file just uploaded may be missing mid-replacement. Leave deletion to normal sync.
         if (mode === "recovery" && digests.get(rel) && ROOT_FILES.some((name) => name === rel))
@@ -247,6 +253,7 @@ export const makeSandboxBackupSync = Effect.fn("SandboxBackupSync.make")(functio
     }
 
     if (rootStats) {
+      const replaced: Array<string> = [];
       for (const [name, before] of rootStats) {
         // A nonempty digest on the initial pass means the PUT succeeded.
         if (!digests.get(name)) continue;
@@ -269,6 +276,16 @@ export const makeSandboxBackupSync = Effect.fn("SandboxBackupSync.make")(functio
             detail: "Local settings or keybindings changed during recovery.",
           });
         }
+        if (after.dev !== before.dev || !Equal.equals(after.birthtime, before.birthtime)) {
+          replaced.push(name);
+        }
+      }
+      if (replaced.length > 0) {
+        replacedRoots = replaced;
+        return yield* new SandboxBackupSyncError({
+          operation: "put",
+          detail: "Local settings or keybindings were replaced during recovery.",
+        });
       }
     }
   });

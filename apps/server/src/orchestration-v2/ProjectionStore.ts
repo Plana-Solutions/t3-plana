@@ -12007,10 +12007,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         limit === 0 || excludeIssue === undefined
           ? sql``
           : sql`AND NOT EXISTS (
-              SELECT 1 FROM json_each(json_extract(t.payload_json, '$.issues')) AS link
-              WHERE json_extract(link.value, '$.tracker') = ${excludeIssue.tracker}
+              SELECT 1 FROM json_each(jsonb_extract(t.payload_json, '$.issues')) AS link
+              WHERE instr(json_extract(link.value, '$.scope'), ${excludeIssue.scopePrefix ?? ""}) = 1
+                AND json_extract(link.value, '$.tracker') = ${excludeIssue.tracker}
                 AND json_extract(link.value, '$.host') = ${excludeIssue.host}
-                AND instr(json_extract(link.value, '$.scope'), ${excludeIssue.scopePrefix ?? ""}) = 1
             )`;
       // ISO strings in one format, so string order is time order.
       const older = sql`

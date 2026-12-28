@@ -2534,7 +2534,7 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
     });
 
     const statements: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = [];
-    const stopReads: typeof statements = [];
+    const controlReads: typeof statements = [];
     const observe: Statement.Transformer = (statement) => {
       const compiled = statement.compile();
       // Row reads and the message-ordering pass; a MAX(ordinal) probe reads one index entry.
@@ -2542,11 +2542,11 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
         statements.push(compiled);
       }
       if (
-        /^\s*SELECT payload_json\s+FROM orchestration_v2_projection_(runs|messages)\b/.test(
+        /^\s*SELECT payload_json\s+FROM orchestration_v2_projection_(runs|messages|turn_items)\b/.test(
           compiled[0],
         )
       ) {
-        stopReads.push(compiled);
+        controlReads.push(compiled);
       }
       return Effect.succeed(statement);
     };
@@ -2575,6 +2575,17 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
           }
         }
       }
+      if (commandType === "queued-run.edit" || commandType === type) {
+        for (const [query, params] of controlReads) {
+          const rows = yield* sql.unsafe<{ payload_json: string }>(query, params);
+          for (const row of rows) {
+            const payload = JSON.parse(row.payload_json);
+            assert.notInclude([oldRun.id, oldRun.userMessageId], payload.id, commandType);
+            assert.notEqual(payload.messageId, oldRun.userMessageId, commandType);
+          }
+        }
+      }
+      controlReads.length = 0;
       return walks;
     });
     const observed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -2617,7 +2628,6 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
       }),
     );
     walks.push(...(yield* historyWalks("queued-run.cancel")));
-    stopReads.length = 0;
     const commandId = CommandId.make(`${type}:long-history-reads`);
     const result = yield* observed(
       orchestrator.dispatch(
@@ -2632,13 +2642,6 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
           event.type === "turn-item.updated" && event.payload.type === "run_interrupt_request",
       ),
     );
-    for (const [query, params] of stopReads) {
-      const rows = yield* sql.unsafe<{ payload_json: string }>(query, params);
-      for (const row of rows) {
-        const payload = JSON.parse(row.payload_json);
-        assert.notInclude([oldRun.id, oldRun.userMessageId], payload.id, type);
-      }
-    }
     walks.push(...(yield* historyWalks(type)));
 
     const after = yield* projections.getThreadProjection(threadId);

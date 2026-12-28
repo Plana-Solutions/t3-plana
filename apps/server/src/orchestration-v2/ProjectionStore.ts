@@ -898,6 +898,10 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     runId: RunId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  readonly getRunPromptRecords: (
+    threadId: ThreadId,
+    runId: RunId,
+  ) => Effect.Effect<ProjectionRecords<"runs" | "messages" | "turnItems">, ProjectionStoreV2Error>;
   /** One run and node with the run's provider thread, active attempt and provider turn, read together. */
   readonly getRunProviderRecords: (
     threadId: ThreadId,
@@ -8373,6 +8377,32 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError(controlReadError(threadId)),
       );
 
+    const getRunPromptRecords: ProjectionStoreV2Shape["getRunPromptRecords"] = Effect.fn(
+      "ProjectionStore.getRunPromptRecords",
+    )(
+      function* (threadId, runId) {
+        const { thread, runs } = yield* readCanonicalProjection(threadId, undefined, ["runs"], {
+          runIds: [runId],
+        });
+        const messageId = runs[0]?.userMessageId;
+        if (messageId === undefined) return { thread, runs, messages: [], turnItems: [] };
+        // A requeued steer can retain a prompt item from a different run.
+        const { messages, turnItems } = yield* readCanonicalProjection(
+          threadId,
+          undefined,
+          ["messages", "turnItems"],
+          {
+            messageIds: [messageId],
+            messageRoles: ["user"],
+            firstUserMessageItemForMessageId: messageId,
+          },
+        );
+        return { thread, runs, messages, turnItems };
+      },
+      (effect, threadId) =>
+        sql.withTransaction(effect).pipe(Effect.mapError(controlReadError(threadId))),
+    );
+
     const getRunProviderRecords: ProjectionStoreV2Shape["getRunProviderRecords"] = Effect.fn(
       "ProjectionStore.getRunProviderRecords",
     )(
@@ -12183,6 +12213,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getPendingNativeUserInputs: readOnReader(getPendingNativeUserInputs),
       hasUnpairedRunInterruptRequest: readOnReader(hasUnpairedRunInterruptRequest),
       hasRunInterruptRequest: readOnReader(hasRunInterruptRequest),
+      getRunPromptRecords: readOnReader(getRunPromptRecords),
       getRunProviderRecords: readOnReader(getRunProviderRecords),
       getRunCardRecords: readOnReader(getRunCardRecords),
       isNodeStored: readOnReader(isNodeStored),

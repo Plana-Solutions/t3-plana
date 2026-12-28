@@ -79,6 +79,7 @@ export interface SandboxBootDeps {
   ) => Effect.Effect<void, SandboxBootStepError>;
   readonly syncFiles: (
     target: SandboxBackupCredentials,
+    mode?: "recovery",
   ) => Effect.Effect<void, SandboxBootStepError>;
   readonly runCommand: (input: CommandSpec) => Effect.Effect<void, SandboxBootStepError>;
   readonly probeServerReady: (port: number) => Effect.Effect<boolean>;
@@ -226,9 +227,9 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
   ) {
     if (managed) yield* Deferred.succeed(replicaTarget, initial);
     else yield* replicate(initial);
-    const syncFiles = (credentials: SandboxBackupCredentials) =>
+    const syncFiles = (credentials: SandboxBackupCredentials, mode?: "recovery") =>
       deps
-        .syncFiles(credentials)
+        .syncFiles(credentials, mode)
         .pipe(
           Effect.tapError((error) =>
             Effect.logWarning("Periodic R2 file sync failed.", { detail: error.detail }),
@@ -243,7 +244,10 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
     const periodic = sync.pipe(Effect.schedule(Schedule.spaced("60 seconds")));
     // If T3 could already accept writes, sync edits from the outage before the first periodic tick.
     const catchUp = booted
-      ? syncFiles(initial).pipe(Effect.retry(Schedule.duration("2 seconds")), Effect.ignore)
+      ? syncFiles(initial, "recovery").pipe(
+          Effect.retry(Schedule.duration("2 seconds")),
+          Effect.ignore,
+        )
       : Effect.void;
     yield* Effect.forkScoped(Effect.andThen(catchUp, periodic));
   });
@@ -365,7 +369,8 @@ const makeLiveDeps = Effect.fn("SandboxBoot.makeLiveDeps")(function* (stateDir: 
       );
     }),
     restoreFiles: (credentials) => backup.restore(credentials).pipe(Effect.mapError(mapSyncError)),
-    syncFiles: (credentials) => backup.sync(credentials).pipe(Effect.mapError(mapSyncError)),
+    syncFiles: (credentials, mode) =>
+      backup.sync(credentials, mode).pipe(Effect.mapError(mapSyncError)),
     runCommand: Effect.fn("SandboxBoot.restore")(function* ({ command, args, env }) {
       const fail = (detail: string) =>
         new SandboxBootStepError({ reason: "backup_restore_failed", detail });

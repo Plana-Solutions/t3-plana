@@ -445,6 +445,10 @@ describe("PlanaProjectSidebar in Chromium", () => {
     expect(screen.getByText(cases[1]!.title).elements()).toHaveLength(0);
     await expect.element(screen.getByText("Projekt · 1 fastighet")).toBeVisible();
     const projectLink = screen.getByRole("link", { name: cases[0]!.title });
+    const overview = screen.getByRole("link", { name: "Översikt", exact: true });
+    await expect
+      .element(overview)
+      .toHaveAttribute("href", projectLink.element().getAttribute("href")!);
     const href = new URL(projectLink.element().getAttribute("href")!, window.location.href);
     expect(JSON.parse(href.searchParams.get("args")!)).toEqual({ desk: "general", key: "1" });
     expect(appTool).not.toHaveBeenCalledWith(

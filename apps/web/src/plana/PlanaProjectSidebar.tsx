@@ -14,8 +14,8 @@ import {
   AuthOrchestrationOperateScope,
   PLANA_SHARED_CHATS,
   PlanaSharedChat,
-  executorDeskScope,
   parseExecutorDeskScope,
+  threadIssueKeysEqual,
   type EnvironmentId,
   type McpAppPagesApp,
   type ScopedProjectRef,
@@ -145,6 +145,7 @@ import {
 } from "./sidebarCache";
 
 const NO_LINKED_THREADS: ReadonlyArray<never> = [];
+const NO_PROJECT_VIEW = Atom.make(ROOT_VIEW);
 const LOOSE_CHAT_LIMIT = 20;
 
 interface PlanaSidebarTarget {
@@ -213,8 +214,19 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
       ? planaCatalogFor(thread.environmentId)
       : planaCatalog,
   );
-  const project =
-    linkedCase(links, catalog?.app?.id ?? null) ?? (draft && { ...draft, ...draft.key });
+  const catalogAppId = catalog?.app?.id ?? null;
+  const resolved = linkedCase(links, catalogAppId);
+  const view = useAtomValue(
+    catalog?.app && !resolved && links && links.length > 1
+      ? planaSidebarView(catalog.environmentId, catalog.app.id)
+      : NO_PROJECT_VIEW,
+  );
+  const selectedKey =
+    view._tag === "project" && catalogAppId
+      ? caseIssueKey(catalogAppId, { desk: view.desk, key: view.caseKey })
+      : undefined;
+  const selected = selectedKey && links?.find((link) => threadIssueKeysEqual(link, selectedKey));
+  const project = resolved ?? selected ?? (draft && { ...draft, ...draft.key });
   const scope = project && parseExecutorDeskScope(project.scope);
   const background = use(BackgroundThreadContext);
   const environmentId =
@@ -229,15 +241,16 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
   const key = project?.key;
   const title = project?.title;
   const starting = useAtomValue(startingProjectChat) > 0;
+  const alreadySelected = selected !== undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- projectSidebarState retains the foreground chat's selection when a property chip leaves the chat route
   useLayoutEffect(() => {
     if (background || !environmentId || !appId || !canOperate) return;
-    if (starting) return;
+    if (starting || alreadySelected) return;
     appAtomRegistry.set(
       planaSidebarView(environmentId, appId),
       desk && key && title !== undefined ? openProjectView({ desk, key, title }) : ROOT_VIEW,
     );
-  }, [background, environmentId, appId, canOperate, desk, key, title, starting]);
+  }, [background, environmentId, appId, canOperate, desk, key, title, starting, alreadySelected]);
   const app =
     scope && catalog?.app && scope.app !== catalog.app.id
       ? findPropertyApp(catalog.shown, scope.app)
@@ -252,9 +265,7 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
     return draft ? { title: draft.title, sendBlock: gt`Unavailable` } : null;
   if (!project) return { title: null };
   const matchesProject = (item: ProjectCase) =>
-    item.key === project.key &&
-    app != null &&
-    executorDeskScope(app.id, item.desk) === project.scope;
+    app != null && threadIssueKeysEqual(project, caseIssueKey(app.id, item));
   const fetched = app
     ? decodeProjectCase(projects.data?.structuredContent).find(matchesProject)
     : undefined;

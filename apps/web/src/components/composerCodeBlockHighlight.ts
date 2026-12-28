@@ -4,6 +4,7 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 
 import type { DiffThemeName } from "~/lib/diffRendering";
+import { codeBlockMapping } from "~/composer-code-block";
 import { languageOfInfoString } from "~/composer-code-languages";
 import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
 import { subscribeToThemeSyntax } from "~/themePalette";
@@ -61,7 +62,7 @@ export function composerCodeBlockHighlight(options: {
             init: (_config, state) =>
               buildDecorations(state, cache, options.resolveTheme(), DecorationSet.empty),
             apply(transaction, value, _oldState, newState) {
-              const mapped = value.map(transaction.mapping, transaction.doc);
+              const mapped = value.map(codeBlockMapping(transaction), transaction.doc);
               if (!transaction.docChanged && !transaction.getMeta(composerCodeBlockHighlightKey)) {
                 return mapped;
               }

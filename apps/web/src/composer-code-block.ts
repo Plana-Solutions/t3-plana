@@ -1,6 +1,7 @@
-import type { ContentMatch, NodeType } from "@tiptap/pm/model";
+import { type ContentMatch, Fragment, type Node, type NodeType, Slice } from "@tiptap/pm/model";
 import type { EditorState, Transaction } from "@tiptap/pm/state";
 import { Selection, TextSelection } from "@tiptap/pm/state";
+import { Mapping, ReplaceStep, StepMap } from "@tiptap/pm/transform";
 import type { EditorView } from "@tiptap/pm/view";
 
 import { isClosingFence, parseOpeningFence, serializeSelection } from "~/composer-rich-text-doc";
@@ -136,6 +137,33 @@ export function exitCodeBlockOnClosingFence(
   return true;
 }
 
+// Tiptap compares changed ranges pairwise. Expose one replacement to it, but keep
+// the prefix edits for selection and syntax colors, including through undo/redo.
+class IndentStep extends ReplaceStep {
+  constructor(
+    from: number,
+    to: number,
+    slice: Slice,
+    readonly prefixes: StepMap,
+  ) {
+    super(from, to, slice);
+  }
+
+  override invert(doc: Node) {
+    const { from, to, slice } = super.invert(doc);
+    return new IndentStep(from, to, slice, this.prefixes.invert());
+  }
+}
+
+export function codeBlockMapping(tr: Transaction): Mapping {
+  if (!tr.steps.some((step) => step instanceof IndentStep)) return tr.mapping;
+  return new Mapping(
+    tr.steps.map((step, index) =>
+      step instanceof IndentStep ? step.prefixes : tr.mapping.maps[index]!,
+    ),
+  );
+}
+
 export function indentCodeBlock(
   state: EditorState,
   direction: "in" | "out",
@@ -143,16 +171,14 @@ export function indentCodeBlock(
 ): boolean {
   const block = codeBlockRange(state);
   if (!block) return false;
+  if (!dispatch) return true;
 
   const { from, to } = state.selection;
   const startOffset = from - block.from;
   const endOffset = to - block.from;
 
   if (from === to && direction === "in") {
-    if (dispatch) {
-      const transaction = state.tr.insertText(CODE_BLOCK_INDENT, from, to);
-      dispatch(transaction.scrollIntoView());
-    }
+    dispatch(state.tr.insertText(CODE_BLOCK_INDENT, from, to).scrollIntoView());
     return true;
   }
 
@@ -160,23 +186,30 @@ export function indentCodeBlock(
   const newlineAfter = block.text.indexOf("\n", Math.max(startOffset, endOffset - 1));
   const lineEnd = newlineAfter === -1 ? block.text.length : newlineAfter;
 
-  const originalLines = block.text.slice(lineStart, lineEnd).split("\n");
-  const nextLines = indentLines(originalLines, direction);
-  if (nextLines.join("\n") === originalLines.join("\n")) return true;
+  const lines = block.text.slice(lineStart, lineEnd).split("\n");
+  const nextLines = indentLines(lines, direction);
+  const start = block.from + lineStart;
+  const ranges: number[] = [];
+  let position = start;
+  lines.forEach((line, index) => {
+    const delta = nextLines[index]!.length - line.length;
+    if (delta !== 0) ranges.push(position, Math.max(0, -delta), Math.max(0, delta));
+    position += line.length + 1;
+  });
+  if (!ranges.length) return true;
 
-  if (dispatch) {
-    const transaction = state.tr;
-    let position = block.from + lineStart;
-    originalLines.forEach((line, index) => {
-      const delta = nextLines[index]!.length - line.length;
-      const start = transaction.mapping.map(position);
-      if (delta > 0) transaction.insertText(CODE_BLOCK_INDENT, start);
-      if (delta < 0) transaction.delete(start, start - delta);
-      position += line.length + 1;
-    });
-    transaction.setSelection(state.selection.map(transaction.doc, transaction.mapping));
-    dispatch(transaction.scrollIntoView());
+  const transaction = state.tr;
+  if (ranges.length === 3) {
+    // A single prefix groups with adjacent typing or deletion in composer history.
+    const at = ranges[0]!;
+    if (direction === "in") transaction.insertText(CODE_BLOCK_INDENT, at);
+    else transaction.delete(at, at + ranges[1]!);
+  } else {
+    const slice = new Slice(Fragment.from(state.schema.text(nextLines.join("\n"))), 0, 0);
+    transaction.step(new IndentStep(start, block.from + lineEnd, slice, new StepMap(ranges)));
   }
+  transaction.setSelection(state.selection.map(transaction.doc, codeBlockMapping(transaction)));
+  dispatch(transaction.scrollIntoView());
   return true;
 }
 

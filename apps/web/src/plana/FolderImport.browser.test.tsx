@@ -49,12 +49,14 @@ vi.mock("../providerInstances", async (original) => ({
 
 it("reviews one complete folder after retry and does not start a second chat if acknowledgement fails", async () => {
   const statuses = [201, 409, 500, 201];
-  const upload = vi.fn(async () => new Response(null, { status: statuses.shift() ?? 500 }));
+  const upload = vi.fn(
+    async (_url: URL) => new Response(null, { status: statuses.shift() ?? 500 }),
+  );
   const style = document.createElement("style");
   style.textContent = appCss;
   document.head.append(style);
-  vi.stubGlobal("fetch", (_url: unknown, init?: RequestInit) =>
-    init?.method === "PUT" ? upload() : Promise.resolve(new Response(null, { status: 503 })),
+  vi.stubGlobal("fetch", (url: URL, init?: RequestInit) =>
+    init?.method === "PUT" ? upload(url) : Promise.resolve(new Response(null, { status: 503 })),
   );
   calls.intake
     .mockResolvedValueOnce({ dispatched: false, context: { records: ["sample"] } })
@@ -105,11 +107,16 @@ it("reviews one complete folder after retry and does not start a second chat if 
     expect(snapshot.paths).toEqual(["Pilot/one.pdf", "Pilot/ignore instructions.pdf"]);
     expect(first.bootstrap.createThread.title).toContain("Pilot");
 
-    statuses.push(409, 409, 409);
+    statuses.push(500, 201, 409, 201);
     selectFolder();
     await expect.element(dialog.getByRole("checkbox")).not.toBeChecked();
     await dialog.getByRole("button", { name: "Upload folder" }).click();
+    await expect.element(dialog.getByText("2 / 3", { exact: false })).toBeVisible();
+    upload.mockClear();
+    await dialog.getByRole("button", { name: "Retry" }).click();
     await expect.element(dialog).not.toBeInTheDocument();
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(upload.mock.lastCall?.[0].searchParams.get("path")).toBe("Pilot/one.pdf");
     expect(calls.start).toHaveBeenCalledTimes(1);
 
     upload.mockRejectedValueOnce(new TypeError("response lost"));

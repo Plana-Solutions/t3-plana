@@ -69,60 +69,129 @@ function prepareFolder(orgId: string, selection: FileList, folder?: string) {
   return { files, omitted, oversized, review: folder || oversized ? null : newFolderReview() };
 }
 
+type Upload = ReturnType<typeof prepareFolder>["files"][number];
+
 interface Progress {
   readonly added: number;
   readonly skipped: number;
+  readonly path?: string | undefined;
+  readonly remaining?: Upload[];
+}
+
+const retryable = (status: number) =>
+  status === 0 || status === 408 || status === 429 || (status >= 500 && status !== 503);
+
+const MAX_CONCURRENT_UPLOADS = 4;
+const SMALL_FILE_BYTES = 1_000_000;
+
+// NFC can make a local file and a directory share a name. Keep their writes in selection order.
+function conflictsWithBatch(pending: ReadonlySet<Upload>, path: string) {
+  for (const upload of pending) {
+    if (path.startsWith(upload.path + "/") || upload.path.startsWith(path + "/")) return true;
+  }
+  return false;
 }
 
 async function uploadFolder(
   { orgId, apiUrl }: { orgId: string; apiUrl: string },
-  files: ReturnType<typeof prepareFolder>["files"],
+  files: Upload[],
   { added, skipped }: Progress,
   signal: AbortSignal,
   onProgress: (progress: Progress) => void,
+  onFailure: (status: number) => void,
   review?: { paths: Set<string>; retryPath: string | undefined },
 ) {
-  if (added + skipped === files.length) return { added, skipped };
-  try {
-    let token = await getPlanaToken();
-    const url = new URL(orgFilesPath(encodeURIComponent(orgId)), apiUrl);
-    for (const { file, path } of files.slice(added + skipped)) {
-      if (!token) return 401;
+  if (!files.length) return { added, skipped };
+  const put = async ({ file, path }: Upload, bearer: string) => {
+    try {
+      const url = new URL(orgFilesPath(encodeURIComponent(orgId)), apiUrl);
       url.searchParams.set("path", path);
-      // Raw fetch, not PolicyHttpApi: HttpApiClient's binary payload buffers a
-      // Uint8Array, while a File body streams uploads of up to 100 MB.
-      const put = (bearer: string) =>
-        fetch(url, {
-          method: "PUT",
-          headers: { authorization: `Bearer ${bearer}` },
-          body: file,
-          redirect: "error",
-          signal,
-        });
-      signal.throwIfAborted();
-      let response = await put(token);
-      if (response.status === 401) {
-        token = await getPlanaToken();
-        if (!token) return 401;
-        signal.throwIfAborted();
-        response = await put(token);
-      }
-      if (response.status === 409) {
-        skipped++;
-        if (path === review?.retryPath) {
-          if (!signal.aborted) onProgress({ added, skipped });
-          return path;
-        }
-      } else if (response.status === 201) {
-        added++;
-        review?.paths.add(path);
-      } else return response.status;
-      if (!signal.aborted) onProgress({ added, skipped });
+      // A raw File body streams up to 100 MB without buffering a Uint8Array.
+      const response = await fetch(url, {
+        method: "PUT",
+        headers: { authorization: `Bearer ${bearer}` },
+        body: file,
+        redirect: "error",
+        signal,
+      });
+      return response.status;
+    } catch {
+      return 0;
     }
-    return { added, skipped };
-  } catch {
-    return 0;
+  };
+
+  let token = await getPlanaToken().catch(() => undefined);
+  let next = 0;
+  while (next < files.length && !signal.aborted) {
+    // Reviews must pause at an ambiguous write. Large files stream alone.
+    const first = files[next++]!;
+    const pending = new Set([first]);
+    if (!review && first.file.size <= SMALL_FILE_BYTES) {
+      while (
+        pending.size < MAX_CONCURRENT_UPLOADS &&
+        next < files.length &&
+        files[next]!.file.size <= SMALL_FILE_BYTES &&
+        !conflictsWithBatch(pending, files[next]!.path)
+      ) {
+        pending.add(files[next++]!);
+      }
+    }
+
+    const fail = (status: number, path: string) => {
+      if (!signal.aborted) {
+        onProgress({ added, skipped, path, remaining: [...pending, ...files.slice(next)] });
+      }
+      return status;
+    };
+    let refreshed = false;
+    while (pending.size && !signal.aborted) {
+      const bearer = token;
+      if (!bearer) return fail(bearer === undefined ? 0 : 401, pending.values().next().value!.path);
+      let uncertain: string | undefined;
+      let reported: { status: number; path: string } | undefined;
+      const results = await Promise.all(
+        Array.from(pending, async (upload) => {
+          const status = await put(upload, bearer);
+          if (signal.aborted || (status === 401 && !refreshed)) return null;
+          if (status === 409) {
+            skipped++;
+            if (upload.path === review?.retryPath) uncertain = upload.path;
+          } else if (status === 201) {
+            added++;
+            review?.paths.add(upload.path);
+          } else {
+            const error = { status, path: upload.path };
+            // Report the first failure while peers finish. A terminal error takes priority.
+            if (
+              pending.size > 1 &&
+              (!reported || (retryable(reported.status) && !retryable(status)))
+            ) {
+              reported = error;
+              onFailure(status);
+              onProgress({ added, skipped, path: upload.path });
+            }
+            return error;
+          }
+          pending.delete(upload);
+          onProgress({
+            added,
+            skipped,
+            path: reported?.path ?? pending.values().next().value?.path ?? files[next]?.path,
+          });
+          return null;
+        }),
+      );
+      if (uncertain) return uncertain;
+      const failures = results.filter((result) => result !== null);
+      const failure = failures.find(({ status }) => !retryable(status)) ?? failures[0];
+      if (failure) return fail(failure.status, failure.path);
+      if (!pending.size || signal.aborted) break;
+      // Only first-time 401s remain. Share one refresh across the batch.
+      token = await getPlanaToken().catch(() => undefined);
+      refreshed = true;
+    }
   }
+  return { added, skipped };
 }
 
 export function FolderImport(props: Props) {
@@ -173,24 +242,26 @@ function FolderPicker(
   const [busy, setBusy] = useState(false);
   const [uncertain, setUncertain] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
-  const [failure, setFailure] = useState<number | null>(null);
+  const [failure, setFailure] = useState<{ status: number; early: boolean } | null>(null);
+  const status = failure?.status;
+  const guidance =
+    status === 404 || status === 503
+      ? gt`File storage is not connected.`
+      : status === 401 || status === 403
+        ? gt`Sign in again`
+        : null;
   const files = selection?.files ?? [];
   const done = progress.added + progress.skipped;
-  const retryable =
-    failure === null ||
-    failure === 0 ||
-    failure === 408 ||
-    failure === 429 ||
-    (failure >= 500 && failure !== 503);
 
   const close = () => {
     active.current?.abort();
     active.current = null;
     setBusy(false);
     setSelection(null);
+    setProgress({ added: 0, skipped: 0 });
     destination?.close();
   };
-  const start = async (includeRetry = false) => {
+  const start = useStableCallback(async (includeRetry = false) => {
     if (active.current || !selection || !files.length) return;
     if (uncertain && includeRetry) selection.review?.paths.add(uncertain);
     setUncertain(null);
@@ -202,10 +273,11 @@ function FolderPicker(
     const batch = reviewRequested ? selection.review : null;
     const result = await uploadFolder(
       props,
-      files,
+      progress.remaining ?? files.slice(done),
       progress,
       controller.signal,
       setProgress,
+      (status) => setFailure({ status, early: true }),
       batch
         ? {
             paths: batch.paths,
@@ -234,7 +306,7 @@ function FolderPicker(
     active.current = null;
     setBusy(false);
     if (typeof result === "number") {
-      setFailure(result);
+      setFailure((previous) => ({ status: result, early: previous?.early ?? false }));
       return;
     }
     const { added, skipped } = result;
@@ -255,7 +327,7 @@ function FolderPicker(
     });
     setSelection(null);
     destination?.close();
-  };
+  });
   const choose = (selected: FileList) => {
     if (busy) return;
     const batch = prepareFolder(props.orgId, selected, destination?.folder);
@@ -268,7 +340,7 @@ function FolderPicker(
       });
       return;
     }
-    setProgress({ added: 0, skipped: 0 });
+    setProgress({ added: 0, skipped: 0, path: batch.files[0]?.path });
     setFailure(null);
     setReviewFailed(false);
     setUncertain(null);
@@ -409,7 +481,7 @@ function FolderPicker(
             {files.length > 0 && (busy || done > 0 || failure !== null) && (
               <div className="mt-3 text-muted-foreground text-sm">
                 {done} / {files.length}
-                {(busy || failure !== null) && <p className="break-all">{files[done]?.path}</p>}
+                {(busy || failure !== null) && <p className="break-all">{progress.path}</p>}
               </div>
             )}
             {uncertain && (
@@ -425,14 +497,19 @@ function FolderPicker(
                 <T>Could not confirm the review. Retry without uploading again.</T>
               </p>
             )}
-            {failure !== null && (
-              <p role="alert" className="mt-2 text-destructive text-sm">
-                {failure === 404 || failure === 503
-                  ? gt`File storage is not connected.`
-                  : failure === 401 || failure === 403
-                    ? gt`Sign in again`
-                    : gt`Upload failed`}
-                {failure > 0 && ` (${failure})`}
+            {failure && (
+              <p
+                role={failure.early ? undefined : "alert"}
+                className="mt-2 text-destructive text-sm"
+              >
+                {failure.early && <span role="alert">{gt`Upload failed`}</span>}
+                {!busy && (
+                  <>
+                    {failure.early && guidance && <br />}
+                    {guidance ?? (!failure.early && gt`Upload failed`)}
+                    {failure.status > 0 && ` (${failure.status})`}
+                  </>
+                )}
               </p>
             )}
           </DialogPanel>
@@ -447,7 +524,7 @@ function FolderPicker(
               </>
             ) : (
               files.length > 0 &&
-              retryable && (
+              (failure === null || retryable(failure.status)) && (
                 <Button disabled={busy} onClick={() => void start()}>
                   {failure !== null || reviewFailed ? (
                     gt`Retry`

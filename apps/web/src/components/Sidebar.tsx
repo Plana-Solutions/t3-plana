@@ -371,6 +371,7 @@ export const sidebarProviderEntriesAtom = Atom.make((get) => {
 }).pipe(Atom.withLabel("sidebar-provider-entries"));
 
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
+const EMPTY_ORDER_KEYS: ReadonlyMap<string, string | null> = new Map();
 const EMPTY_THREADS: readonly EnvironmentThreadShell[] = [];
 const EMPTY_KEYS: readonly string[] = [];
 const EMPTY_DRAFT_IDS: readonly DraftId[] = [];
@@ -462,6 +463,7 @@ function routeThreadOnly(
 
 // Separate hooks cache maps independently of later Sidebar hooks and preserve dnd-kit inputs.
 function useSidebarThreads(input: {
+  readonly showSortableList: boolean;
   readonly projectScopeKey: string | null;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
@@ -673,15 +675,21 @@ function useSidebarThreads(input: {
     sectionByThreadKey,
     pinnedKeys: pinnedThreads.map(threadShellKey),
     activeKeys: activeThreads.map(threadShellKey),
-    pinnedKeysById: new Map(
-      threads.map((thread) => [threadShellKey(thread), thread.pinOrderKey ?? null] as const),
-    ),
-    activeKeysById: new Map([
-      ...threads.map((thread) => [threadShellKey(thread), thread.activeOrderKey ?? null] as const),
-      ...activeThreads.map(
-        (thread) => [threadShellKey(thread), activeThreadSortKey(thread)] as const,
-      ),
-    ]),
+    pinnedKeysById: input.showSortableList
+      ? new Map(
+          threads.map((thread) => [threadShellKey(thread), thread.pinOrderKey ?? null] as const),
+        )
+      : EMPTY_ORDER_KEYS,
+    activeKeysById: input.showSortableList
+      ? new Map([
+          ...threads.map(
+            (thread) => [threadShellKey(thread), thread.activeOrderKey ?? null] as const,
+          ),
+          ...activeThreads.map(
+            (thread) => [threadShellKey(thread), activeThreadSortKey(thread)] as const,
+          ),
+        ])
+      : EMPTY_ORDER_KEYS,
   };
 }
 
@@ -1172,6 +1180,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ),
         );
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
+  const showSortableList = plana === null && !isSearchingThreads;
   const threads = useQuietThreadShells(isSearchingThreads);
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
@@ -1417,6 +1426,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     pinnedKeysById,
     activeKeysById,
   } = useSidebarThreads({
+    showSortableList,
     projectScopeKey,
     scopedProjectKeys: plana && !isSearchingThreads ? null : scopedProjectKeys,
     serverConfigs,
@@ -3659,7 +3669,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               )}
             </div>
           ) : null}
-          {plana === null && !isSearchingThreads ? (
+          {showSortableList ? (
             <DndContext
               sensors={dndSensors}
               autoScroll={isContextDrag ? false : SIDEBAR_AUTO_SCROLL}

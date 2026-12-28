@@ -5262,7 +5262,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = yield* DateTime.now;
     if (toolOverridesChanged) {
       const projection = yield* loadProjectionForCommand(command, ["runs", "runtimeRequests"], {
-        turnItemTypes: [],
+        runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+        runtimeRequestStatuses: ["pending"],
       });
       // A session's tools are fixed when it opens, and replacing it would end the run.
       if (threadHasUnfinishedWork(projection)) {

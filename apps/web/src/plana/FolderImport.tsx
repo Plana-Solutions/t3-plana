@@ -84,6 +84,14 @@ const retryable = (status: number) =>
 const MAX_CONCURRENT_UPLOADS = 4;
 const SMALL_FILE_BYTES = 1_000_000;
 
+// NFC can make a local file and a directory share a name. Keep their writes in selection order.
+function conflictsWithBatch(pending: ReadonlySet<Upload>, path: string) {
+  for (const upload of pending) {
+    if (path.startsWith(upload.path + "/") || upload.path.startsWith(path + "/")) return true;
+  }
+  return false;
+}
+
 async function uploadFolder(
   { orgId, apiUrl }: { orgId: string; apiUrl: string },
   files: Upload[],
@@ -122,7 +130,8 @@ async function uploadFolder(
       while (
         pending.size < MAX_CONCURRENT_UPLOADS &&
         next < files.length &&
-        files[next]!.file.size <= SMALL_FILE_BYTES
+        files[next]!.file.size <= SMALL_FILE_BYTES &&
+        !conflictsWithBatch(pending, files[next]!.path)
       ) {
         pending.add(files[next++]!);
       }

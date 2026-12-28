@@ -1201,6 +1201,16 @@ const CITATION_ENDS_BLOCK = new RegExp(
   String.raw`^[ \t]*(?:$|\n[ \t]*(?:\n|$)|\n[ \t>]*${LIST_MARKER})`,
 );
 
+function citationLeadsBlock(text: string, node: HastElement | undefined) {
+  const before = node?.position?.start.offset;
+  return before !== undefined && CITATION_LEADS_BLOCK.test(text.slice(0, before));
+}
+
+function citationEndsBlock(text: string, node: HastElement | undefined) {
+  const after = node?.position?.end.offset;
+  return after !== undefined && CITATION_ENDS_BLOCK.test(text.slice(after));
+}
+
 function markdownHeadingRenderer(level: 1 | 2 | 3 | 4 | 5 | 6) {
   const Tag = `h${level}` as const;
   return function MarkdownHeading({
@@ -1396,12 +1406,14 @@ const CHAT_MARKDOWN_COMPONENTS = {
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
     const citation = href ? parseAssistantCitationHref(href) : null;
-    const before = node?.position?.start.offset;
-    const after = node?.position?.end.offset;
-    const leading = before !== undefined && CITATION_LEADS_BLOCK.test(text.slice(0, before));
-    const trailing = after !== undefined && CITATION_ENDS_BLOCK.test(text.slice(after));
     if (citation) {
-      return <AssistantCitationEmbed citation={citation} leading={leading} trailing={trailing} />;
+      return (
+        <AssistantCitationEmbed
+          citation={citation}
+          leading={citationLeadsBlock(text, node)}
+          trailing={citationEndsBlock(text, node)}
+        />
+      );
     }
     const threadLink = href ? parseThreadLinkHref(href) : null;
     if (threadLink) {
@@ -1423,7 +1435,12 @@ const CHAT_MARKDOWN_COMPONENTS = {
     if (contextReference) {
       const label = hastPlainTextDeep(node) || contextReference.contextId;
       return renderContextReference ? (
-        renderContextReference({ ...contextReference, label, leading, trailing })
+        renderContextReference({
+          ...contextReference,
+          label,
+          leading: citationLeadsBlock(text, node),
+          trailing: citationEndsBlock(text, node),
+        })
       ) : (
         <span>{label}</span>
       );

@@ -360,6 +360,8 @@ type SpokenText = {
 function spokenText(block: HTMLElement): SpokenText {
   const nodes: Array<{ node: Text; at: number }> = [];
   let value = "";
+  // Testing the growing value for trailing whitespace can flatten it at every cell.
+  let lastChunk = "";
   let previous: Element | null = null;
   const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -369,10 +371,17 @@ function spokenText(block: HTMLElement): SpokenText {
     // Table cells and blocks render apart but hold no whitespace between them, which would run
     // "Edit" and "edit" together into one word no spoken word matches.
     const container = node.parentElement?.closest(`td, th, ${SPEECH_BLOCK_SELECTOR}`) ?? null;
-    if (container !== previous && value && !/\s$/.test(value)) value += "\n";
+    if (container !== previous && lastChunk && !/\s$/.test(lastChunk)) {
+      value += "\n";
+      lastChunk = "\n";
+    }
     previous = container;
     nodes.push({ node, at: value.length });
-    value += node.data;
+    const data = node.data;
+    if (data) {
+      value += data;
+      lastChunk = data;
+    }
   }
   return { value, nodes };
 }

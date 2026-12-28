@@ -252,7 +252,7 @@ function FolderPicker(
     setProgress({ added: 0, skipped: 0 });
     destination?.close();
   };
-  const start = async (includeRetry = false) => {
+  const start = useStableCallback(async (includeRetry = false) => {
     if (active.current || !selection || !files.length) return;
     if (uncertain && includeRetry) selection.review?.paths.add(uncertain);
     setUncertain(null);
@@ -318,7 +318,7 @@ function FolderPicker(
     });
     setSelection(null);
     destination?.close();
-  };
+  });
   const choose = (selected: FileList) => {
     if (busy) return;
     const batch = prepareFolder(props.orgId, selected, destination?.folder);

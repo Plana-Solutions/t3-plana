@@ -12,6 +12,15 @@ export function resolveProtocolRelativeMediaUrl(src: string): string {
   return `${protocol}${src}`;
 }
 
+function decodeBase64Bytes(base64: string) {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+}
+
 // Data URL escapes are raw bytes, not UTF-8, so `%89` must stay one byte.
 function decodePercentBytes(payload: string) {
   const encoder = new TextEncoder();
@@ -39,7 +48,7 @@ function readDataUrlBlob(src: string): Blob {
     const isBase64 = /;\s*base64\s*$/i.test(header);
     // Base64 text is ASCII, so any escape that is not valid UTF-8 is malformed anyway.
     const bytes = isBase64
-      ? Uint8Array.from(atob(decodeURIComponent(payload)), (char) => char.charCodeAt(0))
+      ? decodeBase64Bytes(decodeURIComponent(payload))
       : decodePercentBytes(payload);
     return new Blob([bytes], { type: mimeType || "text/plain" });
   } catch (cause) {

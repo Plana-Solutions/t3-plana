@@ -19,11 +19,25 @@ function replaceDirectives(
   replacement: (directive: CodexDirectiveSource) => string | undefined,
 ): string {
   if (!CODEX_DIRECTIVE.test(markdown)) return markdown;
+  const directives = codexDirectiveSources(markdown);
+  if (directives.every((directive, i) => i === 0 || directives[i - 1]!.end <= directive.start)) {
+    const parts: string[] = [];
+    let offset = 0;
+    for (const directive of directives) {
+      const value = replacement(directive);
+      if (value === undefined) continue;
+      parts.push(markdown.slice(offset, directive.start), value);
+      offset = directive.end;
+    }
+    if (offset === 0) return markdown;
+    parts.push(markdown.slice(offset));
+    return parts.join("");
+  }
+
+  // Nested directives need their children rendered before the parent label is read.
+  directives.sort((left, right) => right.start - left.start);
   let rendered = markdown;
   const changes: Array<{ start: number; delta: number }> = [];
-  const directives = codexDirectiveSources(markdown).sort(
-    (left, right) => right.start - left.start,
-  );
   for (const directive of directives) {
     // Consume child edits so this directive's original end and label still locate the rendered text.
     let delta = 0;

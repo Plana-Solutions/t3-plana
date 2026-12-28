@@ -58,7 +58,7 @@ import { useThreadActions } from "../hooks/useThreadActions";
 import { ThreadRenameInput, useSidebarThreadRename } from "../components/sidebar/SidebarThreadRow";
 import { SidebarSection } from "../components/sidebar/SidebarSection";
 import { SidebarDraftBlock } from "../components/sidebar/SidebarDraftBlock";
-import { useComposerDraftStore } from "../composerDraftStore";
+import { useComposerDraftStore, type ComposerThreadTarget } from "../composerDraftStore";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import type { NewThreadHandler } from "../hooks/useHandleNewThread";
@@ -691,10 +691,6 @@ function PropertyLinks({
       return route.draftId;
     return null;
   });
-  const contexts = useComposerDraftStore(
-    (state) => draft && state.getComposerDraft(draft)?.environmentContexts,
-  );
-  const attached = new Set(contexts?.map((record) => record.contextId));
   const readOnly = isReadOnlyPageTool(target.apps, app.showPropertyTool);
   return properties.map((property) => {
     const ref = propertyReference(target, property);
@@ -702,17 +698,7 @@ function PropertyLinks({
       <RowWithMenu
         key={property.id}
         label={gt`Property actions` + " · " + property.title}
-        menu={
-          draft && (
-            <MenuItem
-              disabled={attached.has(ref.contextId)}
-              onClick={() => {
-                useComposerDraftStore.getState().addEnvironmentContexts(draft, [ref]);
-                onNavigate();
-              }}
-            >{gt`Add to chat`}</MenuItem>
-          )
-        }
+        menu={draft && <AddPropertyToChat draft={draft} record={ref} onNavigate={onNavigate} />}
       >
         <AppPageButton
           target={link(app.showPropertyTool, onNavigate, { args: ref.arguments }, readOnly)}
@@ -723,6 +709,33 @@ function PropertyLinks({
       </RowWithMenu>
     );
   });
+}
+
+function AddPropertyToChat({
+  draft,
+  record,
+  onNavigate,
+}: {
+  readonly draft: ComposerThreadTarget;
+  readonly record: ReturnType<typeof propertyReference>;
+  readonly onNavigate: () => void;
+}) {
+  const gt = useGT();
+  const attached = useComposerDraftStore(
+    (state) =>
+      state
+        .getComposerDraft(draft)
+        ?.environmentContexts.some((item) => item.contextId === record.contextId) ?? false,
+  );
+  return (
+    <MenuItem
+      disabled={attached}
+      onClick={() => {
+        useComposerDraftStore.getState().addEnvironmentContexts(draft, [record]);
+        onNavigate();
+      }}
+    >{gt`Add to chat`}</MenuItem>
+  );
 }
 
 function PropertyRows({ target, onNavigate }: Pick<ProjectSidebarProps, "target" | "onNavigate">) {

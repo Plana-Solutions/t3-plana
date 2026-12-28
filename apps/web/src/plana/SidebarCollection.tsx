@@ -20,7 +20,6 @@ const favoriteTarget = Schema.Union([
     desk: Schema.String,
     key: Schema.String,
     title: Schema.String,
-    state: Schema.Struct({ name: Schema.String, category: Schema.String }),
   }),
 ]);
 const savedFavorites = Schema.Array(Schema.Struct({ id: Schema.String, target: favoriteTarget }));

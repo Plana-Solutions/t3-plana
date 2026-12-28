@@ -739,7 +739,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
     ]);
   });
 
-  it("finds and favorites a property outside the sidebar preview", async () => {
+  it("restores off-page favorites as links without starting a project draft", async () => {
     using stack = new DisposableStack();
     const style = document.createElement("style");
     style.textContent = appCss;
@@ -749,11 +749,16 @@ describe("PlanaProjectSidebar in Chromium", () => {
     const items = Array.from({ length: 12 }, (_, i) => ({ id: String(i), title: "Building " + i }));
     const firstPage = AsyncResult.success({ items: items.slice(0, 6), nextCursor: "second" });
     const many = Atom.make(firstPage);
+    const projects = Atom.make(AsyncResult.success({ items: cases, nextCursor: "" }));
     vi.mocked(showMoreItems).mockImplementationOnce(() => {
       appAtomRegistry.set(many, AsyncResult.success({ items, nextCursor: "" }));
     });
     vi.mocked(appTool).mockImplementation((env, tool, name, args) =>
-      name === APP_ID + ".properties.list" ? many : fakeAppTool(env, tool, name, args),
+      name === APP_ID + ".properties.list"
+        ? many
+        : name === APP_ID + ".cases.list" && args?.["state"] !== "closed"
+          ? projects
+          : fakeAppTool(env, tool, name, args),
     );
     vi.mocked(useQuietThreadShells).mockReturnValue(shells);
     vi.mocked(useEnvironmentScope).mockReturnValue(true);
@@ -793,6 +798,16 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await expect
       .element(screen.getByRole("heading", { name: "Favorites" }))
       .not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Add to favorites" }).first().click();
+    appAtomRegistry.set(
+      projects,
+      AsyncResult.success({ items: cases.slice(1), nextCursor: "second" }),
+    );
+    await screen.rerender(sidebar("missing-project"));
+    await expect
+      .element(screen.getByRole("link", { name: cases[0]!.title }))
+      .toHaveAttribute("href", expect.stringContaining(APP_ID + ".show_case"));
+    await screen.getByRole("button", { name: "Remove from favorites" }).click();
     const withOverview = {
       ...apps[0]!,
       pages: [

@@ -1412,7 +1412,6 @@ function RootView(props: RootProps & { account?: readonly (string | null)[] }) {
       desk: project.desk,
       key: project.key,
       title: project.title,
-      state: { name: project.state.name, category: project.state.category },
     },
     id: JSON.stringify(["project", project.desk, project.key]),
     title: project.title,
@@ -1432,12 +1431,35 @@ function RootView(props: RootProps & { account?: readonly (string | null)[] }) {
     [...projects, ...properties.entries, ...chats.entries].map((entry) => [entry.id, entry]),
   );
   // Only fall back to a saved shortcut while the list can still contain unseen rows.
-  const favorites = shortcuts.favorites.flatMap(({ id, target: saved }) => {
+  const favorites = shortcuts.favorites.flatMap<SidebarEntry>(({ id, target: saved }) => {
     const live = loaded.get(id);
     if (live) return [live];
     switch (saved.kind) {
       case "project":
-        return cases.more ? [projectEntry(saved)] : [];
+        // A saved target cannot prove the project still exists. Only live rows may start drafts.
+        if (!cases.more) return [];
+        return [
+          {
+            id,
+            target: saved,
+            title: saved.title,
+            render: (visit, star) => (
+              <PageRow
+                environmentId={environmentId}
+                pageTool={app.showCaseTool}
+                args={{ desk: saved.desk, key: saved.key }}
+                readOnly={isReadOnlyPageTool(target.apps, app.showCaseTool)}
+                icon={<FolderIcon className="size-4" />}
+                label={saved.title}
+                action={star}
+                onClick={() => {
+                  visit();
+                  props.onNavigate();
+                }}
+              />
+            ),
+          },
+        ];
       case "property":
         return properties.more ? [properties.propertyEntry(saved)] : [];
       case "chat":

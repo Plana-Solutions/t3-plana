@@ -42,7 +42,16 @@ export function parseDelimitedPreview(
   // At the start of a file, skip blank lines so the first nonempty record is the header.
   // Worker pages pass stripBom: false and can start on an interior blank record.
   while (stripBom && (text[rowStart] === "\r" || text[rowStart] === "\n")) rowStart++;
-  const endCell = () => {
+  let start = rowStart;
+  const append = (end: number) => {
+    if (start === end) return;
+    // Keep one extra code unit to detect a surrogate pair across the limit.
+    if (cell.length <= maxCellLength) {
+      cell += text.slice(start, Math.min(end, start + maxCellLength + 1 - cell.length));
+    } else truncated = true;
+  };
+  const endCell = (index: number) => {
+    append(index);
     if (cell.length > maxCellLength) {
       let end = maxCellLength;
       const before = cell.charCodeAt(end - 1);
@@ -55,38 +64,45 @@ export function parseDelimitedPreview(
     else truncated = true;
     cell = "";
   };
+  // Join two nonempty parts so V8 copies the slice instead of retaining the entire input.
+  const copyCell = (value: string) => [value.charAt(0), value.slice(1)].join("");
+  const result = (partial: boolean) => ({
+    rows: partial ? rows.map((fields) => fields.map(copyCell)) : rows,
+    truncated: partial,
+  });
+  const separator = delimiter.charCodeAt(0);
   for (let index = rowStart; index < text.length; index++) {
-    const char = text[index];
-    if (char === '"') {
-      if (quoted && text[index + 1] === '"') {
-        if (cell.length <= maxCellLength) cell += '"';
-        else truncated = true;
-        index++;
-        continue;
-      }
-      if (quoted || cell === "") {
-        quoted = !quoted;
-        continue;
-      }
+    if (quoted) {
+      index = text.indexOf('"', index);
+      if (index === -1) break;
+      quoted = text[index + 1] === '"';
+      if (quoted) index++;
+      append(index);
+      start = index + 1;
+      continue;
     }
-    if (!quoted && (char === delimiter || char === "\n" || char === "\r")) {
-      endCell();
-      if (char !== delimiter) {
+    const char = text.charCodeAt(index);
+    if (char === 34 && cell === "") {
+      append(index);
+      quoted = cell === "";
+      start = quoted ? index + 1 : index;
+    } else if (char === separator || char === 10 || char === 13) {
+      endCell(index);
+      if (char !== separator) {
         rows.push(row);
         row = [];
-        if (char === "\r" && text[index + 1] === "\n") index++;
+        if (char === 13 && text[index + 1] === "\n") index++;
         rowStart = index + 1;
-        if (rows.length === maxRows)
-          return { rows, truncated: truncated || index < text.length - 1 };
+        if (rows.length === maxRows) return result(truncated || rowStart < text.length);
       }
-    } else if (cell.length <= maxCellLength) cell += char;
-    else truncated = true;
+      start = index + 1;
+    }
   }
   if (rowStart < text.length) {
-    endCell();
+    endCell(text.length);
     rows.push(row);
   }
-  return { rows, truncated: truncated || quoted };
+  return result(truncated || quoted);
 }
 
 // Push text until a delimiter is returned, or finish at the end of the sample. Records are

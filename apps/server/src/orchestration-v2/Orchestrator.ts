@@ -4969,12 +4969,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     if (command.type === "thread.settle") {
+      const { turnItems } = yield* loadProjectionForCommand(command, ["turnItems"], {
+        turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
+        turnItemStatuses: ["pending", "running", "waiting"],
+      });
+      const sessionItems = turnItems.filter(
+        (item) => item.type !== "subagent" || item.origin !== "app_owned",
+      );
       const projection = yield* loadProjectionForCommand(
         command,
-        ["runs", "runtimeRequests", "providerThreads", "turnItems"],
+        ["runs", "runtimeRequests", "providerThreads"],
         {
-          turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
-          turnItemStatuses: ["pending", "running", "waiting"],
+          // Stop keeps every queued run and the last non-queued run, so the highest ordinal
+          // survives even for an unstarted cancellation. Item owners may have rolled back.
+          stopRunIds: sessionItems.flatMap((item) => (item.runId === null ? [] : [item.runId])),
+          runtimeRequestStatuses: ["pending"],
+          providerThreadsWithPendingBackgroundTasksOnly: true,
         },
       );
       if (
@@ -5017,9 +5027,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queuedMessageExists = projection.runs.some(
         (run) => run.status === "queued" && !automaticQueuedRuns.includes(run),
       );
-      const pendingRequests = projection.runtimeRequests.filter(
-        (request) => request.status === "pending",
-      );
+      const pendingRequests = projection.runtimeRequests;
       const blockingRequestExists = pendingRequests.some(
         (request) => request.kind !== "user_input" || request.responseCapability.type !== "message",
       );
@@ -5031,9 +5039,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           derivePendingBackgroundWork({
             latestRun: projection.runs.findLast((run) => run.status !== "queued"),
             providerThreads: projection.providerThreads,
-            turnItems: projection.turnItems.filter(
-              (item) => item.type !== "subagent" || item.origin !== "app_owned",
-            ),
+            turnItems: sessionItems,
             activeProviderThreadId: projection.thread.activeProviderThreadId,
             runs: projection.runs,
           }),

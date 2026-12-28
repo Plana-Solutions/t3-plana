@@ -7482,6 +7482,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const settled = yield* orchestrator.getThreadProjection(threadId);
       assert.isNotNull(settled.thread.settledAt);
       assert.isTrue(settled.runs.every((run) => run.status === "cancelled"));
+      // The cancelled schedule still has the highest ordinal even though it never started.
+      assert.isNull(settled.runs.find((run) => run.id === latestRun.id)?.startedAt);
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("settle-automatic-after-cancellation"),
+        threadId,
+        expectedLatestRunId: latestRun.id,
+      });
 
       yield* orchestrator.dispatch({
         type: "thread.unsettle",

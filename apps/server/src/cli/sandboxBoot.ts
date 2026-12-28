@@ -79,6 +79,7 @@ export interface SandboxBootDeps {
   ) => Effect.Effect<void, SandboxBootStepError>;
   readonly syncFiles: (
     target: SandboxBackupCredentials,
+    mode?: "recovery",
   ) => Effect.Effect<void, SandboxBootStepError>;
   readonly runCommand: (input: CommandSpec) => Effect.Effect<void, SandboxBootStepError>;
   readonly probeServerReady: (port: number) => Effect.Effect<boolean>;
@@ -89,6 +90,8 @@ export interface SandboxBootDeps {
 }
 
 const CREDENTIALS_REFRESH_MARGIN_MS = 5 * 60_000;
+const CREDENTIAL_RETRIES = 4;
+const CREDENTIAL_RETRY_DELAY = "2 seconds";
 const SERVER_READY_TIMEOUT = Duration.seconds(30);
 
 const r2Env = (config: SandboxBootConfig): Readonly<Record<string, string>> => ({
@@ -148,12 +151,15 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
     fetchTarget &&
     (yield* fetchTarget.pipe(
       Effect.tapError(() => (needsRestore ? restoring : Effect.void)),
-      Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 4 }),
+      Effect.retry({
+        schedule: Schedule.spaced(CREDENTIAL_RETRY_DELAY),
+        times: needsRestore ? CREDENTIAL_RETRIES : 0,
+      }),
       Effect.catch((error) =>
         needsRestore
           ? Effect.fail(error)
           : Effect.logWarning(
-              "Backup credentials unavailable on boot; continuing with existing database without backups.",
+              "Backup credentials unavailable on boot. Retrying in the background.",
               { detail: error.detail },
             ).pipe(Effect.as(undefined)),
       ),
@@ -214,28 +220,38 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
       "2 seconds",
     );
 
+  let booted = false;
   const startBackups = Effect.fn("SandboxBoot.startBackups")(function* (
     initial: SandboxBackupCredentials,
     refresh: Effect.Effect<SandboxBackupCredentials, SandboxBootStepError>,
   ) {
     if (managed) yield* Deferred.succeed(replicaTarget, initial);
     else yield* replicate(initial);
-    let target = initial;
-    const sync = Effect.gen(function* () {
-      target = yield* refresh.pipe(Effect.orElseSucceed(() => target));
-      yield* deps
-        .syncFiles(target)
+    const syncFiles = (credentials: SandboxBackupCredentials, mode?: "recovery") =>
+      deps
+        .syncFiles(credentials, mode)
         .pipe(
-          Effect.catch((error) =>
+          Effect.tapError((error) =>
             Effect.logWarning("Periodic R2 file sync failed.", { detail: error.detail }),
           ),
         );
+    let target = initial;
+    const sync = Effect.gen(function* () {
+      target = yield* refresh.pipe(Effect.orElseSucceed(() => target));
+      yield* syncFiles(target).pipe(Effect.ignore);
     });
     yield* Effect.addFinalizer(() => sync);
-    yield* sync.pipe(Effect.schedule(Schedule.spaced("60 seconds")), Effect.forkScoped);
+    const periodic = sync.pipe(Effect.schedule(Schedule.spaced("60 seconds")));
+    // If T3 could already accept writes, sync edits from the outage before the first periodic tick.
+    const catchUp = booted
+      ? syncFiles(initial, "recovery").pipe(
+          Effect.retry(Schedule.duration("2 seconds")),
+          Effect.ignore,
+        )
+      : Effect.void;
+    yield* Effect.forkScoped(Effect.andThen(catchUp, periodic));
   });
 
-  let booted = false;
   const serve = Effect.scoped(
     Effect.gen(function* () {
       // Each launcher starts with replication stopped, including recovery of a pending trial.
@@ -285,13 +301,19 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
     if (backupTarget) {
       yield* begin(backupTarget);
     } else {
-      yield* Effect.sleep("30 seconds").pipe(
-        Effect.andThen(fetchTarget),
-        Effect.retry(Schedule.forever),
-        Effect.tap(() =>
-          Effect.logInfo("Backup credentials recovered; starting Litestream and file sync."),
+      // The first request already failed. Finish the boot retry budget before slowing down.
+      const recover = fetchTarget.pipe(
+        Effect.delay(CREDENTIAL_RETRY_DELAY),
+        Effect.retry({ times: CREDENTIAL_RETRIES - 1 }),
+        Effect.catch(() =>
+          fetchTarget.pipe(Effect.delay("30 seconds"), Effect.retry(Schedule.forever)),
         ),
-        Effect.flatMap(begin),
+      );
+      // Requests and sleeps stay interruptible. Register the final sync before announcing recovery.
+      yield* Effect.uninterruptibleMask((restore) =>
+        restore(recover).pipe(Effect.flatMap(begin)),
+      ).pipe(
+        Effect.tap(() => Effect.logInfo("Backup credentials recovered.")),
         Effect.forkScoped,
       );
     }
@@ -347,7 +369,8 @@ const makeLiveDeps = Effect.fn("SandboxBoot.makeLiveDeps")(function* (stateDir: 
       );
     }),
     restoreFiles: (credentials) => backup.restore(credentials).pipe(Effect.mapError(mapSyncError)),
-    syncFiles: (credentials) => backup.sync(credentials).pipe(Effect.mapError(mapSyncError)),
+    syncFiles: (credentials, mode) =>
+      backup.sync(credentials, mode).pipe(Effect.mapError(mapSyncError)),
     runCommand: Effect.fn("SandboxBoot.restore")(function* ({ command, args, env }) {
       const fail = (detail: string) =>
         new SandboxBootStepError({ reason: "backup_restore_failed", detail });

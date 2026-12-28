@@ -1,5 +1,6 @@
 import type { SandboxBootPhase } from "@t3tools/contracts/sandbox";
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -22,6 +23,10 @@ const BASE_CONFIG: SandboxBootConfig = {
   backupToken: "backup-token",
   backupCredentialsUrl: "https://backup.example.test/",
 };
+
+const offline = Effect.fail(
+  new SandboxBootStepError({ reason: "backup_credentials_failed", detail: "offline" }),
+);
 
 const makeDeps = Effect.fn("SandboxBootTest.makeDeps")(function* (
   overrides: Partial<SandboxBootDeps> = {},
@@ -86,30 +91,32 @@ describe("runSandboxBoot", () => {
       }),
   );
 
-  it.effect("skips restore for an existing db, flushes first and unmounts files last", () =>
+  it.effect("serves an existing db during retries, then flushes before unmounting", () =>
     Effect.gen(function* () {
       const harness = yield* makeDeps({ dbExists: () => Effect.succeed(true) });
       const order: Array<string> = [];
-      let attempts = 0;
+      const attempts: Array<number> = [];
       const deps: SandboxBootDeps = {
         ...harness.deps,
         fetchBackupTarget: (url, token) =>
-          Effect.suspend(() =>
-            ++attempts <= 5
-              ? Effect.fail(
-                  new SandboxBootStepError({
-                    reason: "backup_credentials_failed",
-                    detail: "offline",
-                  }),
-                )
-              : harness.deps.fetchBackupTarget(url, token),
-          ),
+          Effect.gen(function* () {
+            attempts.push(yield* Clock.currentTimeMillis);
+            if (attempts.length <= 5) return yield* offline;
+            return yield* harness.deps.fetchBackupTarget(url, token);
+          }),
         startLongLived: ({ command }) =>
           Effect.addFinalizer(() =>
             Effect.sync(() => {
               order.push(command);
             }),
-          ).pipe(Effect.as({ exited: Effect.never })),
+          ).pipe(
+            Effect.andThen(
+              command === "litestream"
+                ? Deferred.succeed(harness.shutdown, undefined)
+                : Effect.void,
+            ),
+            Effect.as({ exited: Effect.never }),
+          ),
         syncFiles: () =>
           Effect.sync(() => {
             order.push("flush");
@@ -118,18 +125,129 @@ describe("runSandboxBoot", () => {
       const fiber = yield* Effect.forkChild(
         runSandboxBoot({ ...BASE_CONFIG, filesCommand: "mount" }, deps),
       );
-      yield* TestClock.adjust("39 seconds");
-      expect(attempts).toBe(6);
-      yield* Deferred.succeed(harness.shutdown, undefined);
-      yield* Fiber.join(fiber);
-      expect(order).toEqual(["t3", "flush", "litestream", "mount"]);
+      yield* TestClock.adjust("1 second");
       expect((yield* Ref.get(harness.phases)).map((entry) => entry.phase)).toEqual([
         "starting",
         "serving",
       ]);
-      expect(
-        (yield* Ref.get(harness.commands)).some((cmd) => cmd.startsWith("litestream restore")),
-      ).toBe(false);
+      expect(attempts).toEqual([0]);
+      yield* TestClock.adjust("37 seconds");
+      expect(attempts).toEqual([0, 2000, 4000, 6000, 8000, 38000]);
+      yield* Fiber.join(fiber);
+      expect(order).toEqual(["t3", "flush", "litestream", "mount"]);
+      expect(yield* Ref.get(harness.restoreCount)).toBe(0);
+      expect(yield* Ref.get(harness.commands)).toEqual([]);
+    }),
+  );
+
+  it.effect("keeps replication paused if credentials recover during a launcher trial", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeDeps({ dbExists: () => Effect.succeed(true) });
+      const launcher = yield* Deferred.make<(enabled: boolean) => Promise<void>>();
+      const started: Array<string> = [];
+      let attempts = 0;
+      const deps: SandboxBootDeps = {
+        ...harness.deps,
+        fetchBackupTarget: (url, token) =>
+          Effect.suspend(() =>
+            ++attempts === 1 ? offline : harness.deps.fetchBackupTarget(url, token),
+          ),
+        startLongLived: (spec) =>
+          Effect.gen(function* () {
+            started.push(spec.command);
+            if (spec.launcher)
+              yield* Deferred.succeed(launcher, spec.launcher.setDatabaseReplication);
+            return yield* harness.deps.startLongLived(spec);
+          }),
+      };
+      const fiber = yield* Effect.forkChild(
+        runSandboxBoot({ ...BASE_CONFIG, serverArgs: [] }, deps),
+      );
+      yield* TestClock.adjust("1 second");
+      expect(started).toEqual(["t3"]);
+      const setReplication = yield* Deferred.await(launcher);
+      yield* Effect.promise(() => setReplication(true));
+      yield* Effect.promise(() => setReplication(false));
+      yield* TestClock.adjust("1 second");
+      expect(attempts).toBe(2);
+      expect(yield* Ref.get(harness.syncCount)).toBe(1);
+      expect(started).toEqual(["t3"]);
+      yield* Effect.promise(() => setReplication(true));
+      yield* TestClock.adjust("60 seconds");
+      expect(started).toEqual(["t3", "litestream"]);
+      expect(yield* Ref.get(harness.syncCount)).toBe(2);
+      yield* Deferred.succeed(harness.shutdown, undefined);
+      yield* Fiber.join(fiber);
+      expect(yield* Ref.get(harness.syncCount)).toBe(3);
+      expect(yield* Ref.get(harness.stopped)).toEqual(["t3", "litestream"]);
+      expect(attempts).toBe(2);
+    }),
+  );
+
+  it.effect("retries a failed recovery sync once without fetching credentials again", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeDeps({ dbExists: () => Effect.succeed(true) });
+      let requests = 0;
+      let writes = 0;
+      const deps: SandboxBootDeps = {
+        ...harness.deps,
+        fetchBackupTarget: (url, token) =>
+          Effect.gen(function* () {
+            if (++requests === 1) return yield* offline;
+            const target = yield* harness.deps.fetchBackupTarget(url, token);
+            // Inside the refresh margin, an accidental refresh would make another request.
+            return { ...target, Expiration: "1970-01-01T00:02:00Z" };
+          }),
+        syncFiles: (target) =>
+          Effect.gen(function* () {
+            if (++writes === 1) {
+              return yield* new SandboxBootStepError({
+                reason: "backup_restore_failed",
+                detail: "upload failed",
+              });
+            }
+            yield* harness.deps.syncFiles(target);
+          }),
+      };
+      const fiber = yield* Effect.forkChild(runSandboxBoot(BASE_CONFIG, deps));
+      yield* TestClock.adjust("2 seconds");
+      expect(writes).toBe(1);
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* Ref.get(harness.syncCount)).toBe(1);
+      expect(requests).toBe(2);
+      yield* Deferred.succeed(harness.shutdown, undefined);
+      yield* Fiber.join(fiber);
+      expect(yield* Ref.get(harness.syncCount)).toBe(2);
+    }),
+  );
+
+  it.effect("interrupts a pending credential retry on shutdown without starting backups", () =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const interrupted = yield* Deferred.make<void>();
+      const harness = yield* makeDeps({
+        dbExists: () => Effect.succeed(true),
+        fetchBackupTarget: () =>
+          Effect.gen(function* () {
+            if (++attempts === 1) return yield* offline;
+            return yield* Effect.never.pipe(
+              Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+            );
+          }),
+      });
+      const fiber = yield* Effect.forkChild(
+        runSandboxBoot({ ...BASE_CONFIG, filesCommand: "mount" }, harness.deps),
+      );
+      yield* TestClock.adjust("10 seconds");
+      expect((yield* Ref.get(harness.phases)).at(-1)?.phase).toBe("serving");
+      expect(attempts).toBe(2);
+      yield* Deferred.succeed(harness.shutdown, undefined);
+      yield* Fiber.join(fiber);
+      expect(yield* Deferred.isDone(interrupted)).toBe(true);
+      yield* TestClock.adjust("1 minute");
+      expect(attempts).toBe(2);
+      expect(yield* Ref.get(harness.syncCount)).toBe(0);
+      expect(yield* Ref.get(harness.stopped)).toEqual(["t3", "mount"]);
     }),
   );
 

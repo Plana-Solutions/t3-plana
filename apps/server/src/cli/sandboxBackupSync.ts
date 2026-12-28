@@ -5,6 +5,7 @@ import type { SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
@@ -39,16 +40,19 @@ const collectLocalFiles = Effect.fn("SandboxBackupSync.collectLocalFiles")(funct
   fs: FileSystem.FileSystem,
   path: Path.Path,
   stateDir: string,
+  rootStats?: Map<string, FileSystem.File.Info>,
+  retryFiles?: ReadonlyArray<string>,
 ) {
   const results = new Map<string, string>();
-  for (const fileName of ROOT_FILES) {
+  for (const fileName of retryFiles ?? ROOT_FILES) {
     const fullPath = path.join(stateDir, fileName);
-    const info = yield* fs.stat(fullPath).pipe(
-      Effect.map((stat) => stat.type),
-      Effect.catchIf(isNotFound, () => Effect.undefined),
-    );
-    if (info === "File") results.set(fileName, fullPath);
+    const info = yield* fs.stat(fullPath).pipe(Effect.catchIf(isNotFound, () => Effect.undefined));
+    if (info?.type === "File") {
+      results.set(fileName, fullPath);
+      rootStats?.set(fileName, info);
+    }
   }
+  if (retryFiles) return results;
   const walk: (dir: string, prefix: string) => Effect.Effect<void, PlatformError.PlatformError> =
     Effect.fn("SandboxBackupSync.walk")(function* (dir, prefix) {
       const entries = yield* fs
@@ -149,8 +153,8 @@ export const makeSandboxBackupSync = Effect.fn("SandboxBackupSync.make")(functio
   const http = yield* HttpClient.HttpClient;
   const digest = yield* Digest.Digest;
   const sha256Hex = (bytes: Uint8Array) => digest.digestHex(Digest.sha256, bytes);
-  const local = collectLocalFiles(fs, path, stateDir);
   let inventory: Map<string, string> | undefined;
+  let replacedRoots: ReadonlyArray<string> | undefined;
   const restore = Effect.fn("SandboxBackupSync.restore")(function* (
     credentials: SandboxBackupCredentials,
   ) {
@@ -184,9 +188,17 @@ export const makeSandboxBackupSync = Effect.fn("SandboxBackupSync.make")(functio
 
   const sync = Effect.fn("SandboxBackupSync.sync")(function* (
     credentials: SandboxBackupCredentials,
+    mode?: "recovery",
   ) {
     const store = backupStore(path, stateDir, http, credentials);
-    const localFiles = yield* local.pipe(
+    // Only the two root files already have metadata from enumeration.
+    const rootStats =
+      mode === "recovery" && inventory === undefined
+        ? new Map<string, FileSystem.File.Info>()
+        : undefined;
+    const retryFiles = mode === "recovery" ? replacedRoots : undefined;
+    replacedRoots = undefined;
+    const localFiles = yield* collectLocalFiles(fs, path, stateDir, rootStats, retryFiles).pipe(
       Effect.mapError(
         (error) =>
           new SandboxBackupSyncError({
@@ -199,11 +211,17 @@ export const makeSandboxBackupSync = Effect.fn("SandboxBackupSync.make")(functio
     const digests = (inventory ??= new Map(
       (yield* store.list).map(({ relPath }) => [relPath, ""]),
     ));
+    let unreadable = 0;
     yield* Effect.forEach(
       localFiles,
       ([relPath, fullPath]) =>
         Effect.gen(function* () {
-          const bytes = yield* fs.readFile(fullPath).pipe(Effect.orElseSucceed(() => null));
+          const bytes = yield* fs.readFile(fullPath).pipe(
+            Effect.orElseSucceed((error) => {
+              if (!isNotFound(error)) unreadable++;
+              return null;
+            }),
+          );
           if (bytes === null) return;
           const digest = yield* sha256Hex(bytes);
           if (digests.get(relPath) === digest) return;
@@ -214,10 +232,62 @@ export const makeSandboxBackupSync = Effect.fn("SandboxBackupSync.make")(functio
     );
 
     yield* Effect.forEach(
-      [...digests.keys()].filter((rel) => !localFiles.has(rel)),
+      // A targeted retry has no inventory of paths outside the replacement.
+      (retryFiles ? [] : [...digests.keys()]).filter((rel) => {
+        if (localFiles.has(rel)) return false;
+        // A root file just uploaded may be missing mid-replacement. Leave deletion to normal sync.
+        if (mode === "recovery" && digests.get(rel) && ROOT_FILES.some((name) => name === rel))
+          return false;
+        return true;
+      }),
       (rel) => store.remove(rel).pipe(Effect.andThen(Effect.sync(() => digests.delete(rel)))),
       { concurrency: SYNC_CONCURRENCY, discard: true },
     );
+
+    // Finish reconciling other files before allowing the recovery worker to retry this pass.
+    if (unreadable > 0) {
+      return yield* new SandboxBackupSyncError({
+        operation: "put",
+        detail: `Backup skipped unreadable local files (count=${unreadable}).`,
+      });
+    }
+
+    if (rootStats) {
+      const replaced: Array<string> = [];
+      for (const [name, before] of rootStats) {
+        // A nonempty digest on the initial pass means the PUT succeeded.
+        if (!digests.get(name)) continue;
+        const after = yield* fs.stat(path.join(stateDir, name)).pipe(
+          Effect.mapError(
+            () =>
+              new SandboxBackupSyncError({
+                operation: "put",
+                detail: "Could not verify local settings or keybindings during recovery.",
+              }),
+          ),
+        );
+        if (
+          after.size !== before.size ||
+          !Equal.equals(after.ino, before.ino) ||
+          !Equal.equals(after.mtime, before.mtime)
+        ) {
+          return yield* new SandboxBackupSyncError({
+            operation: "put",
+            detail: "Local settings or keybindings changed during recovery.",
+          });
+        }
+        if (after.dev !== before.dev || !Equal.equals(after.birthtime, before.birthtime)) {
+          replaced.push(name);
+        }
+      }
+      if (replaced.length > 0) {
+        replacedRoots = replaced;
+        return yield* new SandboxBackupSyncError({
+          operation: "put",
+          detail: "Local settings or keybindings were replaced during recovery.",
+        });
+      }
+    }
   });
   return { restore, sync };
 });

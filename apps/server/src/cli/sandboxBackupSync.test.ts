@@ -6,12 +6,19 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as PlatformError from "effect/PlatformError";
+import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { makeSandboxBackupSync } from "./sandboxBackupSync.ts";
+import { runSandboxBoot, SandboxBootStepError } from "./sandboxBoot.ts";
 
 const TestLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest);
 
@@ -192,5 +199,195 @@ describe("sandboxBackupSync", () => {
         expect(r2.objects.has("env-1/files/secrets/key.json")).toBe(false);
         expect(r2.objects.has("env-1/files/attachments/doc.tmp")).toBe(true);
       }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+  );
+
+  it.effect("reports an unreadable file after backing up its readable siblings", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const stateDir = yield* fs.makeTempDirectoryScoped();
+      const settings = NodePath.join(stateDir, "settings.json");
+      yield* fs.writeFileString(settings, "new");
+      yield* fs.writeFileString(NodePath.join(stateDir, "keybindings.json"), "keys");
+      const r2 = makeFakeR2({ "env-1/files/settings.json": "old" });
+      const busy = PlatformError.systemError({
+        _tag: "Busy",
+        module: "FileSystem",
+        method: "readFile",
+      });
+      let blocked = true;
+      const backup = yield* makeSandboxBackupSync(stateDir).pipe(
+        Effect.provideService(HttpClient.HttpClient, r2.httpClient),
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          readFile: (path) =>
+            path === settings && blocked ? Effect.fail(busy) : fs.readFile(path),
+        }),
+      );
+
+      const error = yield* Effect.flip(backup.sync(TEST_CREDS));
+      expect(error.operation).toBe("put");
+      expect(new TextDecoder().decode(r2.objects.get("env-1/files/keybindings.json"))).toBe("keys");
+      expect(new TextDecoder().decode(r2.objects.get("env-1/files/settings.json"))).toBe("old");
+
+      blocked = false;
+      yield* backup.sync(TEST_CREDS);
+      expect(new TextDecoder().decode(r2.objects.get("env-1/files/settings.json"))).toBe("new");
+      expect(r2.requests.filter((r) => r.method === "PUT")).toHaveLength(2);
+    }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+  );
+
+  it.effect.each(["available", "busy", "reused inode"] as const)(
+    "reports a same-size replacement during recovery (%s)",
+    (check) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const settings = NodePath.join(stateDir, "settings.json");
+        const replacement = NodePath.join(stateDir, "replacement");
+        yield* fs.writeFileString(settings, "v1");
+        yield* fs.writeFileString(replacement, "v2");
+        const r2 = makeFakeR2();
+        let puts = 0;
+        const httpClient = HttpClient.make((request) => {
+          if (request.method === "PUT" && ++puts === 1) {
+            return fs
+              .rename(replacement, settings)
+              .pipe(Effect.orDie, Effect.andThen(r2.httpClient.execute(request)));
+          }
+          return r2.httpClient.execute(request);
+        });
+        const busy = PlatformError.systemError({
+          _tag: "Busy",
+          module: "FileSystem",
+          method: "stat",
+        });
+        let failed = false;
+        const backup = yield* makeSandboxBackupSync(stateDir).pipe(
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            stat: (path) => {
+              if (check === "busy" && path === settings && puts === 1 && !failed) {
+                failed = true;
+                return Effect.fail(busy);
+              }
+              if (check === "reused inode" && path === settings) {
+                return fs.stat(path).pipe(
+                  Effect.map((info) => ({
+                    ...info,
+                    ino: Option.some(1n),
+                    mtime: Option.some(DateTime.toDateUtc(DateTime.makeUnsafe(0))),
+                    birthtime: Option.some(DateTime.toDateUtc(DateTime.makeUnsafe(puts))),
+                  })),
+                );
+              }
+              return fs.stat(path);
+            },
+          }),
+        );
+        const remote = () => new TextDecoder().decode(r2.objects.get("env-1/files/settings.json"));
+
+        expect(yield* Effect.isFailure(backup.sync(TEST_CREDS, "recovery"))).toBe(true);
+        expect(failed).toBe(check === "busy");
+        expect(remote()).toBe("v1");
+        yield* backup.sync(TEST_CREDS, "recovery");
+        expect(remote()).toBe("v2");
+        expect(puts).toBe(2);
+      }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "keeps a just-uploaded root file through a recovery retry while its path is missing",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const settings = NodePath.join(stateDir, "settings.json");
+        yield* fs.writeFileString(settings, "v1");
+        const r2 = makeFakeR2({ "env-1/files/keybindings.json": "stale" });
+        const httpClient = HttpClient.make((request) =>
+          request.method === "PUT"
+            ? fs.remove(settings).pipe(Effect.orDie, Effect.andThen(r2.httpClient.execute(request)))
+            : r2.httpClient.execute(request),
+        );
+        const backup = yield* makeSandboxBackupSync(stateDir).pipe(
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+        );
+
+        expect(yield* Effect.isFailure(backup.sync(TEST_CREDS, "recovery"))).toBe(true);
+        expect(r2.objects.has("env-1/files/keybindings.json")).toBe(false);
+        yield* backup.sync(TEST_CREDS, "recovery");
+        expect(new TextDecoder().decode(r2.objects.get("env-1/files/settings.json"))).toBe("v1");
+
+        yield* backup.sync(TEST_CREDS);
+        expect(r2.objects.has("env-1/files/settings.json")).toBe(false);
+      }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+  );
+
+  it.effect("flushes the latest edit after interrupting a recovery upload on shutdown", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const stateDir = yield* fs.makeTempDirectoryScoped();
+      const settings = NodePath.join(stateDir, "settings.json");
+      const r2 = makeFakeR2();
+      const uploading = yield* Deferred.make<string>();
+      const shutdown = yield* Deferred.make<void>();
+      const interrupted = yield* Deferred.make<void>();
+      let puts = 0;
+      const httpClient = HttpClient.make((request) => {
+        if (request.method === "PUT" && ++puts === 1) {
+          const body =
+            request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
+          return Deferred.succeed(uploading, body).pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+          );
+        }
+        return r2.httpClient.execute(request);
+      });
+      const backup = yield* makeSandboxBackupSync(stateDir).pipe(
+        Effect.provideService(HttpClient.HttpClient, httpClient),
+      );
+      const offline = new SandboxBootStepError({
+        reason: "backup_credentials_failed",
+        detail: "offline",
+      });
+      let attempts = 0;
+      const fiber = yield* Effect.forkChild(
+        runSandboxBoot(
+          {
+            stateDir,
+            statusPath: NodePath.join(stateDir, "status.json"),
+            serverArgs: ["--port", "3773"],
+            serverPort: 3773,
+            backupToken: "test",
+            backupCredentialsUrl: "https://backup.example.test",
+          },
+          {
+            dbExists: () => Effect.succeed(true),
+            writeStatus: () => Effect.void,
+            fetchBackupTarget: () =>
+              Effect.suspend(() =>
+                ++attempts === 1 ? Effect.fail(offline) : Effect.succeed(TEST_CREDS),
+              ),
+            restoreFiles: () => Effect.die("unexpected restore"),
+            runCommand: () => Effect.die("unexpected restore command"),
+            probeServerReady: () => Effect.succeed(true),
+            startLongLived: () => Effect.succeed({ exited: Effect.never }),
+            syncFiles: (target) => backup.sync(target).pipe(Effect.orDie),
+            awaitShutdownSignal: Deferred.await(shutdown),
+          },
+        ),
+      );
+      yield* fs.writeFileString(settings, '{"v":1}');
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* Deferred.await(uploading)).toBe('{"v":1}');
+      yield* fs.writeFileString(settings, '{"v":2}');
+      yield* Deferred.succeed(shutdown, undefined);
+      yield* Fiber.join(fiber);
+      expect(yield* Deferred.isDone(interrupted)).toBe(true);
+      expect(puts).toBe(2);
+      expect(new TextDecoder().decode(r2.objects.get("env-1/files/settings.json"))).toBe('{"v":2}');
+    }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 });

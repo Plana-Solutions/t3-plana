@@ -166,6 +166,7 @@ function layerProjectionStore(
       hasRunInterruptRequest: () => Effect.die("unused stop read"),
       getRunProviderRecords: () => Effect.die("unused run provider read"),
       getRunCardRecords: () => Effect.die("unused run card read"),
+      getQueuedRunCancellationRecords: () => Effect.die("unused queued cancellation read"),
       getThreadAttachmentIds: () => Effect.die("Unused attachment lookup"),
       searchThread: () => Effect.die("unused"),
       searchThreadStream: () => Stream.empty,

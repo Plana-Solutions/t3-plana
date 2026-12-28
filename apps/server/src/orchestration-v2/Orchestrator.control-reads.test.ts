@@ -2538,7 +2538,10 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
     const observe: Statement.Transformer = (statement) => {
       const compiled = statement.compile();
       // Row reads and the message-ordering pass; a MAX(ordinal) probe reads one index entry.
-      if (/_(nodes|turn_items)\b/.test(compiled[0]) && /payload_json|GROUP BY/.test(compiled[0])) {
+      if (
+        /_(runs|run_attempts|nodes|turn_items)\b/.test(compiled[0]) &&
+        /payload_json|GROUP BY/.test(compiled[0])
+      ) {
         statements.push(compiled);
       }
       if (
@@ -2553,6 +2556,16 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
     const historyWalks = Effect.fnUntraced(function* (commandType: string) {
       const walks: Array<string> = [];
       for (const [query, params] of statements.splice(0)) {
+        if (commandType === "queued-run.cancel" && /^\s*SELECT payload_json\b/.test(query)) {
+          const rows = yield* sql.unsafe<{ payload_json: string }>(query, params);
+          for (const row of rows) {
+            assert.notInclude(
+              [oldRun.id, oldRun.rootNodeId, oldRun.activeAttemptId],
+              JSON.parse(row.payload_json).id,
+              commandType,
+            );
+          }
+        }
         const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params);
         for (const { detail } of plan) {
           // A history-sized read: an ordering pass over every message item for a narrowed

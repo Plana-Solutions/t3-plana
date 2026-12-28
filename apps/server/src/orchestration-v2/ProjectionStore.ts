@@ -919,6 +919,13 @@ export interface ProjectionStoreV2Shape {
     >,
     ProjectionStoreV2Error
   >;
+  readonly getQueuedRunCancellationRecords: (
+    threadId: ThreadId,
+    runId: RunId,
+  ) => Effect.Effect<
+    ProjectionRecords<"runs" | "messages" | "nodes" | "attempts" | "subagents">,
+    ProjectionStoreV2Error
+  >;
   readonly isNodeStored: (
     node: OrchestrationV2ExecutionNode,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
@@ -8419,6 +8426,43 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         sql.withTransaction(effect).pipe(Effect.mapError(controlReadError(threadId))),
     );
 
+    const getQueuedRunCancellationRecords: ProjectionStoreV2Shape["getQueuedRunCancellationRecords"] =
+      Effect.fn("ProjectionStore.getQueuedRunCancellationRecords")(
+        function* (threadId, runId) {
+          const queued = yield* readCanonicalProjection(threadId, undefined, ["runs", "messages"], {
+            runIds: [runId],
+            messageRoles: ["user"],
+            messageRunIds: [runId],
+          });
+          const run = queued.runs[0];
+          if (run?.status !== "queued") return queued;
+          const message = queued.messages.find((candidate) => candidate.id === run.userMessageId);
+          if (message?.delegatedCompletion === undefined) {
+            const { nodes, attempts } = yield* readCanonicalProjection(
+              threadId,
+              undefined,
+              ["nodes", "attempts"],
+              {
+                nodeIds: run.rootNodeId === null ? [] : [run.rootNodeId],
+                attemptIds: run.activeAttemptId === null ? [] : [run.activeAttemptId],
+              },
+            );
+            if (nodes.every((node) => node.runId === runId)) return { ...queued, nodes, attempts };
+          }
+          // A delegated wake needs its parent's cohort. A stale root reference must still
+          // exclude settled leaves of other runs.
+          const { runs, nodes, attempts, subagents } = yield* readCanonicalProjection(
+            threadId,
+            undefined,
+            ["runs", "nodes", "attempts", "subagents"],
+            { omitSettledLeafNodes: true },
+          );
+          return { ...queued, runs, nodes, attempts, subagents };
+        },
+        (effect, threadId) =>
+          sql.withTransaction(effect).pipe(Effect.mapError(controlReadError(threadId))),
+      );
+
     const getThreadSnapshot: ProjectionStoreV2Shape["getThreadSnapshot"] = (threadId) =>
       sql
         .withTransaction(
@@ -12185,6 +12229,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       hasRunInterruptRequest: readOnReader(hasRunInterruptRequest),
       getRunProviderRecords: readOnReader(getRunProviderRecords),
       getRunCardRecords: readOnReader(getRunCardRecords),
+      getQueuedRunCancellationRecords: readOnReader(getQueuedRunCancellationRecords),
       isNodeStored: readOnReader(isNodeStored),
       getMessageCount: readOnReader(getMessageCount),
       getTranscriptByteFloor: readOnReader(getTranscriptByteFloor),

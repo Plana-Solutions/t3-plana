@@ -244,9 +244,17 @@ export const makeSandboxBackupSync = Effect.fn("SandboxBackupSync.make")(functio
       for (const [name, before] of rootStats) {
         // A nonempty digest on the initial pass means the PUT succeeded.
         if (!digests.get(name)) continue;
-        const after = yield* fs
-          .stat(path.join(stateDir, name))
-          .pipe(Effect.orElseSucceed(() => undefined));
+        const after = yield* fs.stat(path.join(stateDir, name)).pipe(
+          // A rescan during a temporary absence could delete the uploaded copy.
+          Effect.catchIf(isNotFound, () => Effect.undefined),
+          Effect.mapError(
+            () =>
+              new SandboxBackupSyncError({
+                operation: "put",
+                detail: "Could not verify local settings or keybindings during recovery.",
+              }),
+          ),
+        );
         if (
           after &&
           (after.size !== before.size ||

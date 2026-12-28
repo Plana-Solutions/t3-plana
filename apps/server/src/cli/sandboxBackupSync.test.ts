@@ -234,35 +234,54 @@ describe("sandboxBackupSync", () => {
     }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 
-  it.effect("detects a same-size replacement during a successful recovery upload", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const stateDir = yield* fs.makeTempDirectoryScoped();
-      const settings = NodePath.join(stateDir, "settings.json");
-      const replacement = NodePath.join(stateDir, "replacement");
-      yield* fs.writeFileString(settings, "v1");
-      yield* fs.writeFileString(replacement, "v2");
-      const r2 = makeFakeR2();
-      let puts = 0;
-      const httpClient = HttpClient.make((request) => {
-        if (request.method === "PUT" && ++puts === 1) {
-          return fs
-            .rename(replacement, settings)
-            .pipe(Effect.orDie, Effect.andThen(r2.httpClient.execute(request)));
-        }
-        return r2.httpClient.execute(request);
-      });
-      const backup = yield* makeSandboxBackupSync(stateDir).pipe(
-        Effect.provideService(HttpClient.HttpClient, httpClient),
-      );
-      const remote = () => new TextDecoder().decode(r2.objects.get("env-1/files/settings.json"));
+  it.effect.each(["available", "busy"] as const)(
+    "reports a same-size replacement during recovery when the metadata check is %s",
+    (check) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const settings = NodePath.join(stateDir, "settings.json");
+        const replacement = NodePath.join(stateDir, "replacement");
+        yield* fs.writeFileString(settings, "v1");
+        yield* fs.writeFileString(replacement, "v2");
+        const r2 = makeFakeR2();
+        let puts = 0;
+        const httpClient = HttpClient.make((request) => {
+          if (request.method === "PUT" && ++puts === 1) {
+            return fs
+              .rename(replacement, settings)
+              .pipe(Effect.orDie, Effect.andThen(r2.httpClient.execute(request)));
+          }
+          return r2.httpClient.execute(request);
+        });
+        const busy = PlatformError.systemError({
+          _tag: "Busy",
+          module: "FileSystem",
+          method: "stat",
+        });
+        let failed = false;
+        const backup = yield* makeSandboxBackupSync(stateDir).pipe(
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            stat: (path) => {
+              if (check === "busy" && path === settings && puts === 1 && !failed) {
+                failed = true;
+                return Effect.fail(busy);
+              }
+              return fs.stat(path);
+            },
+          }),
+        );
+        const remote = () => new TextDecoder().decode(r2.objects.get("env-1/files/settings.json"));
 
-      expect(yield* Effect.isFailure(backup.sync(TEST_CREDS, "recovery"))).toBe(true);
-      expect(remote()).toBe("v1");
-      yield* backup.sync(TEST_CREDS, "recovery");
-      expect(remote()).toBe("v2");
-      expect(puts).toBe(2);
-    }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+        expect(yield* Effect.isFailure(backup.sync(TEST_CREDS, "recovery"))).toBe(true);
+        expect(failed).toBe(check === "busy");
+        expect(remote()).toBe("v1");
+        yield* backup.sync(TEST_CREDS, "recovery");
+        expect(remote()).toBe("v2");
+        expect(puts).toBe(2);
+      }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 
   it.effect("flushes the latest edit after interrupting a recovery upload on shutdown", () =>

@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
@@ -196,6 +197,41 @@ describe("sandboxBackupSync", () => {
         expect(r2.objects.has("env-1/files/secrets/key.json")).toBe(false);
         expect(r2.objects.has("env-1/files/attachments/doc.tmp")).toBe(true);
       }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+  );
+
+  it.effect("reports an unreadable file after backing up its readable siblings", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const stateDir = yield* fs.makeTempDirectoryScoped();
+      const settings = NodePath.join(stateDir, "settings.json");
+      yield* fs.writeFileString(settings, "new");
+      yield* fs.writeFileString(NodePath.join(stateDir, "keybindings.json"), "keys");
+      const r2 = makeFakeR2({ "env-1/files/settings.json": "old" });
+      const busy = PlatformError.systemError({
+        _tag: "Busy",
+        module: "FileSystem",
+        method: "readFile",
+      });
+      let blocked = true;
+      const backup = yield* makeSandboxBackupSync(stateDir).pipe(
+        Effect.provideService(HttpClient.HttpClient, r2.httpClient),
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          readFile: (path) =>
+            path === settings && blocked ? Effect.fail(busy) : fs.readFile(path),
+        }),
+      );
+
+      const error = yield* Effect.flip(backup.sync(TEST_CREDS));
+      expect(error.operation).toBe("put");
+      expect(new TextDecoder().decode(r2.objects.get("env-1/files/keybindings.json"))).toBe("keys");
+      expect(new TextDecoder().decode(r2.objects.get("env-1/files/settings.json"))).toBe("old");
+
+      blocked = false;
+      yield* backup.sync(TEST_CREDS);
+      expect(new TextDecoder().decode(r2.objects.get("env-1/files/settings.json"))).toBe("new");
+      expect(r2.requests.filter((r) => r.method === "PUT")).toHaveLength(2);
+    }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 
   it.effect("flushes the latest edit after interrupting a recovery upload on shutdown", () =>

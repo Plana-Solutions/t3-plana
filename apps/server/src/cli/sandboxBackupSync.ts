@@ -199,11 +199,17 @@ export const makeSandboxBackupSync = Effect.fn("SandboxBackupSync.make")(functio
     const digests = (inventory ??= new Map(
       (yield* store.list).map(({ relPath }) => [relPath, ""]),
     ));
+    let unreadable = 0;
     yield* Effect.forEach(
       localFiles,
       ([relPath, fullPath]) =>
         Effect.gen(function* () {
-          const bytes = yield* fs.readFile(fullPath).pipe(Effect.orElseSucceed(() => null));
+          const bytes = yield* fs.readFile(fullPath).pipe(
+            Effect.orElseSucceed((error) => {
+              if (!isNotFound(error)) unreadable++;
+              return null;
+            }),
+          );
           if (bytes === null) return;
           const digest = yield* sha256Hex(bytes);
           if (digests.get(relPath) === digest) return;
@@ -218,6 +224,14 @@ export const makeSandboxBackupSync = Effect.fn("SandboxBackupSync.make")(functio
       (rel) => store.remove(rel).pipe(Effect.andThen(Effect.sync(() => digests.delete(rel)))),
       { concurrency: SYNC_CONCURRENCY, discard: true },
     );
+
+    // Finish reconciling other files before allowing the recovery worker to retry this pass.
+    if (unreadable > 0) {
+      return yield* new SandboxBackupSyncError({
+        operation: "put",
+        detail: `Backup skipped unreadable local files (count=${unreadable}).`,
+      });
+    }
   });
   return { restore, sync };
 });

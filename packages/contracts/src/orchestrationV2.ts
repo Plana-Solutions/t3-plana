@@ -4762,6 +4762,14 @@ export const OrchestrationV2GetOlderSettledThreadsInput = Schema.Struct({
   before: OrchestrationV2OlderSettledCursor,
   /** Every project when absent. */
   projectIds: Schema.optionalKey(Schema.Array(ProjectId)),
+  /** Skip threads with any matching link on pages only. Older servers ignore this hint. */
+  excludeIssue: Schema.optionalKey(
+    Schema.Struct({
+      tracker: ThreadIssueKey.fields.tracker,
+      host: ThreadIssueKey.fields.host,
+      scopePrefix: Schema.optionalKey(Schema.String),
+    }),
+  ),
   /** 0 reads only the counts. */
   limit: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 50 })),
   compactShell: Schema.optionalKey(Schema.Boolean),

@@ -43,6 +43,7 @@ import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2ContextTransfer,
   OrchestrationV2DomainEvent,
+  OrchestrationV2GetOlderSettledThreadsInput,
   OrchestrationV2OlderSettledCount,
   OrchestrationV2OlderSettledCursor,
   OrchestrationV2ProjectedTurnItem,
@@ -112,6 +113,7 @@ import type * as Statement from "effect/sql/Statement";
 
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
+import { satisfiesSemverRange } from "@t3tools/shared/semver";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
@@ -643,6 +645,7 @@ export type ActiveThreadListEntry = Pick<
 export interface OlderSettledThreadsQuery {
   readonly before: OrchestrationV2OlderSettledCursor;
   readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
+  readonly excludeIssue?: OrchestrationV2GetOlderSettledThreadsInput["excludeIssue"];
   readonly limit: number;
 }
 
@@ -11998,9 +12001,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return rows[0] === undefined ? null : ThreadId.make(rows[0].thread_id);
     }, Effect.mapError(shellSnapshotReadError));
 
+    // SQLite 3.51+ can pass each issue to json_extract without a round trip through text.
+    const eachIssue = sql.literal(
+      satisfiesSemverRange(process.versions.sqlite ?? "", ">=3.51.0") ? "jsonb_each" : "json_each",
+    );
     const listOlderSettledThreads: ProjectionStoreV2Shape["listOlderSettledThreads"] = Effect.fn(
       "ProjectionStore.listOlderSettledThreads",
-    )(function* ({ before, projectIds, limit }) {
+    )(function* ({ before, projectIds, excludeIssue, limit }) {
+      const issueFilter =
+        limit === 0 || excludeIssue === undefined
+          ? sql``
+          : sql`AND NOT EXISTS (
+              SELECT 1 FROM ${eachIssue}(jsonb_extract(t.payload_json, '$.issues')) AS link
+              WHERE instr(json_extract(link.value, '$.scope'), ${excludeIssue.scopePrefix ?? ""}) = 1
+                AND json_extract(link.value, '$.tracker') = ${excludeIssue.tracker}
+                AND json_extract(link.value, '$.host') = ${excludeIssue.host}
+            )`;
       // ISO strings in one format, so string order is time order.
       const older = sql`
         SELECT t.thread_id, t.project_id,
@@ -12015,6 +12031,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND json_extract(t.payload_json, '$.settledAt') IS NOT NULL${
             projectIds === undefined ? sql`` : sql` AND t.project_id IN ${sql.in(projectIds)}`
           }
+          ${issueFilter}
       `;
       const belowCursor =
         before.threadId === undefined

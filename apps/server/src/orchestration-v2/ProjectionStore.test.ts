@@ -10,6 +10,7 @@ import {
   CheckpointRef,
   CheckpointScopeId,
   ContextHandoffId,
+  IssueTrackerKind,
   MessageId,
   type ModelSelection,
   type OrchestrationV2TurnItem,
@@ -3113,9 +3114,23 @@ it.effect("SQL list older settled threads below a cursor", () =>
     const now = yield* DateTime.now;
     const id = (name: string) => ThreadId.make(`thread:older:${name}`);
     const at = (day: number) => DateTime.makeUnsafe(Date.UTC(2026, 9, day));
+    const tracker = IssueTrackerKind.make("jira");
+    const issue = (scope: string) => ({
+      tracker,
+      host: "issues.example",
+      scope,
+      key: "1",
+      projectId: ProjectId.make("project:a"),
+      url: "https://issues.example/1",
+      source: "manual" as const,
+      linkedAt: DateTime.formatIso(now),
+      displayKey: "#1",
+      title: "Issue",
+    });
     const createThread = (input: {
       readonly name: string;
       readonly settledDay: number | null;
+      readonly scopes?: ReadonlyArray<string>;
       readonly project?: string;
       readonly subagent?: boolean;
       readonly archived?: boolean;
@@ -3130,6 +3145,7 @@ it.effect("SQL list older settled threads below a cursor", () =>
           createdBy: "user",
           creationSource: "web",
           id: id(input.name),
+          issues: input.scopes?.map(issue),
           projectId: ProjectId.make(input.project ?? "project:a"),
           title: input.name,
           providerInstanceId,
@@ -3155,8 +3171,8 @@ it.effect("SQL list older settled threads below a cursor", () =>
           deletedAt: null,
         },
       });
-    yield* createThread({ name: "a", settledDay: 5 });
-    yield* createThread({ name: "b", settledDay: 4 });
+    yield* createThread({ name: "a", settledDay: 5, scopes: ["other/a", "a_b/desk"] });
+    yield* createThread({ name: "b", settledDay: 4, scopes: ["axb/desk"] });
     yield* createThread({ name: "c", settledDay: 4 });
     yield* createThread({ name: "d", settledDay: 3, project: "project:b" });
     yield* createThread({ name: "snoozed", settledDay: 2, snoozedUntilDay: 30 });
@@ -3173,6 +3189,13 @@ it.effect("SQL list older settled threads below a cursor", () =>
     const before = { settledAt: DateTime.formatIso(at(10)) };
     const first = yield* list(before, 2);
     assert.deepEqual(first, { threadIds: [id("a"), id("b")], counts: [] });
+    const excludeIssue = { tracker, host: "issues.example", scopePrefix: "a_b/" };
+    const filtered = yield* store.listOlderSettledThreads({ before, limit: 2, excludeIssue });
+    assert.deepEqual(filtered.threadIds, [id("b"), id("c")]);
+    assert.deepEqual(
+      yield* store.listOlderSettledThreads({ before, limit: 0, excludeIssue }),
+      yield* list(before, 0),
+    );
     assert.sameDeepMembers(
       [...(yield* list(before, 0)).counts],
       [

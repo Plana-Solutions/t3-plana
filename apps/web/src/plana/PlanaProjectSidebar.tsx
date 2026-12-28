@@ -96,6 +96,7 @@ import {
   useProjectChatActions,
 } from "./projectChat";
 import {
+  executorAppIssueFilter,
   isExecutorAppLink,
   linkedCase,
   caseIssueKey,
@@ -627,7 +628,13 @@ function LooseChats(props: {
   const chatLimit = requested ?? LOOSE_CHAT_LIMIT;
   const chats = looseChats(props.threads, appId);
   const shelf = useOlderSettledShelf({
-    scopes: [{ environmentId, projectIds: null }],
+    scopes: [
+      {
+        environmentId,
+        projectIds: null,
+        excludeIssue: appId === undefined ? undefined : executorAppIssueFilter(appId),
+      },
+    ],
     expanded: requested !== null,
     visibleCount: chatLimit,
   });

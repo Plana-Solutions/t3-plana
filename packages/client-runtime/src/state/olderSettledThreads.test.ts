@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  IssueTrackerKind,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetShellSnapshotError,
   ProjectId,
@@ -36,6 +37,7 @@ import {
   createOlderSettledThreadAtoms,
   isListedSettledThread,
   settledShelfFrontier,
+  sortOlderSettledScopes,
   unloadedOlderSettledCount,
   wantedOlderSettledPages,
   type OlderSettled,
@@ -387,6 +389,25 @@ describe("createOlderSettledThreadAtoms", () => {
       const retried = yield* until(onePage, (pages) => pages.status === "ready");
       expect(retried.reads).toHaveLength(1);
       expect(retried.frontier).toBeNull();
+
+      // Another shelf at the same cursor must neither reuse nor refresh the unfiltered read.
+      const excludeIssue = { tracker: IssueTrackerKind.make("jira"), host: "issues.example" };
+      const filtered = sortOlderSettledScopes([{ ...scope, excludeIssue }])[0]!;
+      const filteredPage = atoms.pagesAtom(filtered, 1);
+      registry.mount(filteredPage);
+      yield* Queue.offer(
+        replies,
+        Effect.fail(new OrchestrationV2GetShellSnapshotError({ message: "read failed" })),
+      );
+      yield* until(filteredPage, (pages) => pages.status === "failed");
+      atoms.retryPages(registry, filtered, 1);
+      yield* Queue.offer(replies, Effect.succeed({ snapshotSequence: 3, threads: [], counts: [] }));
+      yield* until(filteredPage, (pages) => pages.status === "ready");
+      expect(requests.slice(-2)).toEqual([
+        expect.objectContaining({ excludeIssue }),
+        expect.objectContaining({ excludeIssue }),
+      ]);
+      expect(registry.get(onePage)).toBe(retried);
     }),
   );
 

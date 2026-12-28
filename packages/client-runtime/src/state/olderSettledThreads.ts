@@ -3,6 +3,7 @@ import {
   isOlderSettledThreadShell,
   ORCHESTRATION_V2_WS_METHODS,
   type EnvironmentId,
+  type OrchestrationV2GetOlderSettledThreadsInput,
   type OrchestrationV2OlderSettledCursor,
   type OrchestrationV2OlderSettledThreadsPage,
   type OrchestrationV2SearchThreadsInput,
@@ -38,12 +39,14 @@ export interface OlderSettled {
 export interface OlderSettledScope {
   readonly environmentId: EnvironmentId;
   readonly projectIds: ReadonlyArray<ProjectId> | null;
+  /** Narrows pages only. Counts still describe the entire shell cut. */
+  readonly excludeIssue?: OrchestrationV2GetOlderSettledThreadsInput["excludeIssue"];
 }
 
 /**
  * The pages read below an environment's cut. Everything at or above `frontier` is local: pages
  * hold the rows that were there when read, and shell deltas keep that range current. A null
- * frontier means no more can load: every older thread is loaded, or this session has no snapshot.
+ * frontier means no more can load: every matching thread is loaded, or this session has no snapshot.
  */
 export interface OlderSettledPages {
   readonly reads: ReadonlyArray<OrchestrationV2ThreadFamily>;
@@ -63,6 +66,12 @@ export interface OlderSettledShelfEnvironment {
   readonly pages: OlderSettledPages;
 }
 
+const sortedScope = (scope: OlderSettledScope) => ({
+  environmentId: scope.environmentId,
+  excludeIssue: scope.excludeIssue,
+  projectIds: scope.projectIds === null ? null : [...scope.projectIds].sort(),
+});
+
 /**
  * Scopes in one order, so a shelf keyed on them keeps its pages when the caller's project order
  * changes. Loading a page can reorder the sidebar's projects, which would otherwise drop the page.
@@ -71,10 +80,7 @@ export function sortOlderSettledScopes(
   scopes: ReadonlyArray<OlderSettledScope>,
 ): ReadonlyArray<OlderSettledScope> {
   return scopes
-    .map((scope) => ({
-      environmentId: scope.environmentId,
-      projectIds: scope.projectIds === null ? null : [...scope.projectIds].sort(),
-    }))
+    .map(sortedScope)
     .sort((left, right) => left.environmentId.localeCompare(right.environmentId));
 }
 
@@ -257,12 +263,14 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     idleTtlMs: 0,
     execute: Effect.fn("OlderSettledThreads.readPage")(function* (input: {
       readonly generation: number;
-      readonly projectIds: ReadonlyArray<ProjectId> | null;
+      readonly projectIds: OlderSettledScope["projectIds"];
+      readonly excludeIssue?: OlderSettledScope["excludeIssue"];
       readonly before: OrchestrationV2OlderSettledCursor;
     }) {
       return yield* request(ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads, {
         before: input.before,
         ...(input.projectIds === null ? {} : { projectIds: input.projectIds }),
+        ...(input.excludeIssue === undefined ? {} : { excludeIssue: input.excludeIssue }),
         limit: OLDER_SETTLED_PAGE_SIZE,
         compactShell: true,
         compactIds: true,
@@ -324,18 +332,16 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
   });
 
   const pagesKey = (scope: OlderSettledScope, pages: number) =>
-    JSON.stringify([
-      scope.environmentId,
-      scope.projectIds === null ? null : [...scope.projectIds].sort(),
-      pages,
-    ]);
+    JSON.stringify([sortedScope(scope), pages]);
+
+  const pageQuery = (
+    { environmentId, projectIds, excludeIssue }: OlderSettledScope,
+    generation: number,
+    before: OrchestrationV2OlderSettledCursor,
+  ) => pageReadAtom({ environmentId, input: { generation, projectIds, excludeIssue, before } });
 
   const pagesAtom = Atom.family((key: string) => {
-    const [environmentId, projectIds, pages] = JSON.parse(key) as [
-      EnvironmentId,
-      ReadonlyArray<ProjectId> | null,
-      number,
-    ];
+    const [scope, pages] = JSON.parse(key) as [OlderSettledScope, number];
     let previous = NO_PAGES;
     const keep = (next: OlderSettledPages): OlderSettledPages => {
       const same =
@@ -349,7 +355,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       return previous;
     };
     return Atom.make((get) => {
-      const state = shellStateValue(get(shellStateAtom(environmentId)));
+      const state = shellStateValue(get(shellStateAtom(scope.environmentId)));
       const cut = state === null ? undefined : Option.getOrNull(state.snapshot)?.olderSettled;
       // A cached shell (an environment not connected yet, or offline) must not hold the shelf
       // back for other environments, so it lists what it holds until its first snapshot.
@@ -358,12 +364,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       if (pages === 0) return keep({ reads: [], frontier, status: "ready" });
       const reads: OrchestrationV2ThreadFamily[] = [];
       for (let index = 0; index < pages; index += 1) {
-        const result = get(
-          pageReadAtom({
-            environmentId,
-            input: { generation: state.generation, projectIds, before: frontier },
-          }),
-        );
+        const result = get(pageQuery(scope, state.generation, frontier));
         const page = selectEnvironmentQueryData(result);
         if (page === null) {
           return keep({
@@ -452,16 +453,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     const state = shellStateValue(registry.get(shellStateAtom(scope.environmentId)));
     const result = registry.get(pagesAtom(pagesKey(scope, pages)));
     if (state === null || result.status !== "failed" || result.frontier === null) return;
-    registry.refresh(
-      pageReadAtom({
-        environmentId: scope.environmentId,
-        input: {
-          generation: state.generation,
-          projectIds: scope.projectIds === null ? null : [...scope.projectIds].sort(),
-          before: result.frontier,
-        },
-      }),
-    );
+    registry.refresh(pageQuery(sortedScope(scope), state.generation, result.frontier));
   };
 
   return {

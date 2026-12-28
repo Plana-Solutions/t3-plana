@@ -6185,11 +6185,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     if (command.type === "thread.archive") {
-      const projection = yield* loadProjectionForCommand(
-        command,
-        ["runs", "attempts", "nodes", "subagents", "messages"],
-        { turnItemTypes: [], messageRoles: ["user"] },
-      );
+      const projection = yield* loadProjectionForCommand(command, ["runs", "attempts", "nodes"], {
+        omitSettledLeafNodes: true,
+      });
       const emitEvent = emit(events, command);
       const activeRunIds = new Set(
         projection.runs

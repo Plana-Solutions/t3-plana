@@ -35,6 +35,7 @@ import {
   PlusIcon,
 } from "lucide-react";
 import {
+  memo,
   use,
   useEffect,
   useLayoutEffect,
@@ -296,61 +297,89 @@ function ChatRows({
   readonly chats: ReadonlyArray<Chat>;
   readonly onNavigate: () => void;
 }) {
-  const gt = useGT();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const { confirmAndDeleteThread } = useThreadActions();
   const rename = useSidebarThreadRename({ showErrorDetails: false });
-  return chats.map((chat) => {
-    const ref = scopeThreadRef(environmentId, chat.id);
-    if (rename.key === scopedThreadKey(ref) && rename.input) {
+  return chats.map(({ id, title }) => {
+    if (rename.input && rename.key === scopedThreadKey(scopeThreadRef(environmentId, id))) {
       return (
-        <SidebarMenuItem key={chat.id} className="flex h-7 items-center">
+        <SidebarMenuItem key={id} className="flex h-7 items-center">
           <ThreadRenameInput {...rename.input} />
         </SidebarMenuItem>
       );
     }
-    const remove = async () => {
-      const result = await confirmAndDeleteThread(ref, chat.title, { alwaysConfirm: true });
-      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-        toastManager.add({ type: "error", title: gt`Failed to delete thread` });
-      }
-    };
     return (
-      <RowWithMenu
-        key={chat.id}
-        label={gt`Thread actions for ${{ title: chat.title }}`}
-        menu={
-          canOperate && (
-            <>
-              <MenuItem onClick={() => rename.start(ref, chat.title)}>{gt`Rename`}</MenuItem>
-              <MenuSeparator />
-              <MenuItem variant="destructive" onClick={() => void remove()}>{gt({
-                context: "verb, delete the thread",
-              })`Delete`}</MenuItem>
-            </>
-          )
-        }
-      >
-        <SidebarMenuButton
-          size="sm"
-          render={
-            <Link
-              to="/$environmentId/$threadId"
-              params={ref}
-              preload="intent"
-              activeOptions={{ exact: true, includeSearch: false }}
-              activeProps={{ "data-active": true }}
-              onClick={onNavigate}
-            />
-          }
-        >
-          <MessageSquareIcon className="size-4" />
-          <span className="min-w-0 flex-1 truncate">{chat.title}</span>
-        </SidebarMenuButton>
-      </RowWithMenu>
+      <ChatRow
+        key={id}
+        environmentId={environmentId}
+        id={id}
+        title={title}
+        canOperate={canOperate}
+        onNavigate={onNavigate}
+        onRename={rename.start}
+        confirmAndDeleteThread={confirmAndDeleteThread}
+      />
     );
   });
 }
+
+const ChatRow = memo(function ChatRow({
+  environmentId,
+  id,
+  title,
+  canOperate,
+  onNavigate,
+  onRename,
+  confirmAndDeleteThread,
+}: Chat & {
+  readonly environmentId: EnvironmentId;
+  readonly canOperate: boolean;
+  readonly onNavigate: () => void;
+  readonly onRename: ReturnType<typeof useSidebarThreadRename>["start"];
+  readonly confirmAndDeleteThread: ReturnType<typeof useThreadActions>["confirmAndDeleteThread"];
+}) {
+  const gt = useGT();
+  const ref = scopeThreadRef(environmentId, id);
+  const remove = async () => {
+    const result = await confirmAndDeleteThread(ref, title, { alwaysConfirm: true });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      toastManager.add({ type: "error", title: gt`Failed to delete thread` });
+    }
+  };
+  return (
+    <RowWithMenu
+      label={gt`Thread actions for ${{ title }}`}
+      menu={
+        canOperate && (
+          <>
+            <MenuItem onClick={() => onRename(ref, title)}>{gt`Rename`}</MenuItem>
+            <MenuSeparator />
+            <MenuItem variant="destructive" onClick={() => void remove()}>{gt({
+              context: "verb, delete the thread",
+            })`Delete`}</MenuItem>
+          </>
+        )
+      }
+    >
+      <SidebarMenuButton
+        size="sm"
+        render={
+          <Link
+            to="/$environmentId/$threadId"
+            params={ref}
+            preload="intent"
+            activeOptions={{ exact: true, includeSearch: false }}
+            activeProps={{ "data-active": true }}
+            onClick={onNavigate}
+          />
+        }
+      >
+        <MessageSquareIcon className="size-4" />
+        <span className="min-w-0 flex-1 truncate">{title}</span>
+      </SidebarMenuButton>
+    </RowWithMenu>
+  );
+});
 
 function ActionRow(props: {
   readonly icon: ReactNode;

@@ -268,18 +268,20 @@ export function readAloudSpeech(
       const newline = run.text.indexOf("\n", lineStart);
       const lineEnd = newline === -1 ? run.text.length : newline;
       const line: Run = { text: "", sources: [] };
+      let previousSpace = false;
       for (let index = lineStart; index < lineEnd; index++) {
         const character = run.text.charAt(index);
         const space = SPACE.test(character);
-        if (space && line.text.endsWith(" ")) continue;
+        if (space && previousSpace) continue;
         // Words put in for an emoji or address are padded with spaces; none goes before a comma.
         const next = index + 1 < lineEnd ? run.text.charAt(index + 1) : " ";
-        if (PAUSE.test(character) && SPACE.test(next) && line.text.endsWith(" ")) {
+        if (PAUSE.test(character) && SPACE.test(next) && previousSpace) {
           line.text = line.text.slice(0, -1);
           line.sources.pop();
         }
         line.text += space ? " " : character;
         line.sources.push(run.sources[index] ?? ADDED);
+        previousSpace = space;
       }
       const sentence = trim(line);
       if (sentence.text) {

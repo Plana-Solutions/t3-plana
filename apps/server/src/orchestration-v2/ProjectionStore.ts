@@ -113,6 +113,7 @@ import type * as Statement from "effect/sql/Statement";
 
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
+import { satisfiesSemverRange } from "@t3tools/shared/semver";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
@@ -12000,6 +12001,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return rows[0] === undefined ? null : ThreadId.make(rows[0].thread_id);
     }, Effect.mapError(shellSnapshotReadError));
 
+    // SQLite 3.51+ can pass each issue to json_extract without a round trip through text.
+    const eachIssue = sql.literal(
+      satisfiesSemverRange(process.versions.sqlite ?? "", ">=3.51.0") ? "jsonb_each" : "json_each",
+    );
     const listOlderSettledThreads: ProjectionStoreV2Shape["listOlderSettledThreads"] = Effect.fn(
       "ProjectionStore.listOlderSettledThreads",
     )(function* ({ before, projectIds, excludeIssue, limit }) {
@@ -12007,7 +12012,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         limit === 0 || excludeIssue === undefined
           ? sql``
           : sql`AND NOT EXISTS (
-              SELECT 1 FROM json_each(jsonb_extract(t.payload_json, '$.issues')) AS link
+              SELECT 1 FROM ${eachIssue}(jsonb_extract(t.payload_json, '$.issues')) AS link
               WHERE instr(json_extract(link.value, '$.scope'), ${excludeIssue.scopePrefix ?? ""}) = 1
                 AND json_extract(link.value, '$.tracker') = ${excludeIssue.tracker}
                 AND json_extract(link.value, '$.host') = ${excludeIssue.host}

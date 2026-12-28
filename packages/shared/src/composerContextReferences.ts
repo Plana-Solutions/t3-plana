@@ -252,16 +252,21 @@ export function collectComposerContextReferences(
 ): ComposerContextReferenceOccurrence[] {
   const occurrences: ComposerContextReferenceOccurrence[] = [];
   if (!text.includes("](t3-context:")) return occurrences;
+  let firstMarker: number | undefined;
   let fences: ReturnType<typeof codeRanges> | undefined;
   let fenceIndex = 0;
   for (const match of text.matchAll(CONTEXT_LINK)) {
     const start = match.index;
     const end = start + match[0].length;
-    // Only spaces and tabs can follow a closing marker on its line. If no marker remains
-    // from the first link's start, neither it nor any later link can overlap a closed fence.
-    fences ??= text.includes("```", start) || text.includes("~~~", start) ? codeRanges(text) : [];
-    while (fenceIndex < fences.length && fences[fenceIndex]!.end <= start) fenceIndex += 1;
-    if (fences[fenceIndex] !== undefined && end > fences[fenceIndex]!.start) continue;
+    // Only spaces and tabs can trail a closer, so a fence overlapping any link needs a
+    // marker after the first link starts. Links ending before the first marker are safe.
+    firstMarker ??=
+      text.includes("```", start) || text.includes("~~~", start) ? text.search(/```|~~~/) : -1;
+    if (firstMarker !== -1 && end > firstMarker) {
+      fences ??= codeRanges(text);
+      while (fenceIndex < fences.length && fences[fenceIndex]!.end <= start) fenceIndex += 1;
+      if (fences[fenceIndex] !== undefined && end > fences[fenceIndex]!.start) continue;
+    }
     const parsed = parseComposerContextHref(match[3]!);
     if (!parsed) continue;
     occurrences.push({

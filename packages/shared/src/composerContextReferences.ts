@@ -252,11 +252,14 @@ export function collectComposerContextReferences(
 ): ComposerContextReferenceOccurrence[] {
   const occurrences: ComposerContextReferenceOccurrence[] = [];
   if (!text.includes("](t3-context:")) return occurrences;
-  const fences = codeRanges(text);
+  let fences: ReturnType<typeof codeRanges> | undefined;
   let fenceIndex = 0;
   for (const match of text.matchAll(CONTEXT_LINK)) {
     const start = match.index;
     const end = start + match[0].length;
+    // Only spaces and tabs can follow a closing marker on its line. If no marker remains
+    // from the first link's start, neither it nor any later link can overlap a closed fence.
+    fences ??= text.includes("```", start) || text.includes("~~~", start) ? codeRanges(text) : [];
     while (fenceIndex < fences.length && fences[fenceIndex]!.end <= start) fenceIndex += 1;
     if (fences[fenceIndex] !== undefined && end > fences[fenceIndex]!.start) continue;
     const parsed = parseComposerContextHref(match[3]!);

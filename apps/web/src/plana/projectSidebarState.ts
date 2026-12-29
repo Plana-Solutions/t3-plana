@@ -40,6 +40,7 @@ import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import {
   decodeProjectFileAccess,
   decodeProjectCase,
+  type ProjectCase,
   findPropertyApp,
   isExecutorAppLink,
   linkedCase,
@@ -400,8 +401,9 @@ const appToolResult = Atom.family((request: PageRequest) =>
       environmentId,
       input: { pageTool, name, arguments: args },
     } = request;
-    const files = name === pageAppId(pageTool) + ".show_files";
-    if (files) get(mcpAppPages.catalogChanges(environmentId));
+    const guarded =
+      name === pageAppId(pageTool) + ".show_files" || name.endsWith(".artifacts.library");
+    if (guarded) get(mcpAppPages.catalogChanges(environmentId));
     get(mcpAppPages.changesFor(environmentId));
     get(mcpAppPages.changesFor(environmentId, pageAppId(pageTool)));
     get(pagesConnection(environmentId));
@@ -409,7 +411,7 @@ const appToolResult = Atom.family((request: PageRequest) =>
     return Effect.promise(() =>
       invoke(
         get.registry,
-        files
+        guarded
           ? { environmentId, input: { pageTool, readOnlyName: name, arguments: args } }
           : request,
       ),
@@ -538,13 +540,18 @@ export function showMoreItems(
   else registry.update(pageLimits(key), (count) => count + 1);
 }
 
+export const localDocumentsEnabled =
+  import.meta.env.DEV &&
+  !!import.meta.env.VITE_HOSTED_APP_CHANNEL &&
+  typeof location !== "undefined" &&
+  ["localhost", "127.0.0.1"].includes(location.hostname);
+
+export const sharedDocumentAppId = "cpamp-trial";
 const stagingOrigin = "https://staging.dashboard.planasolutions.ai";
-export const stagingDocumentAppId =
+export const stagingDocumentsEnabled =
   import.meta.env.VITE_HOSTED_APP_URL === stagingOrigin &&
   typeof location !== "undefined" &&
-  location.origin === stagingOrigin
-    ? "cpamp-trial"
-    : null;
+  location.origin === stagingOrigin;
 
 export const documentLibraryTool = (app: Pick<McpAppPagesApp, "id">) =>
   app.id + ".artifacts.library";
@@ -554,13 +561,19 @@ export function hasDocumentLibrary(app: McpAppPagesApp) {
   return app.pages.some((page) => page.sidebar && page.pageTool === tool);
 }
 
-export function documentApp(apps: ReadonlyArray<McpAppPagesApp>) {
-  return apps.find(
-    (app) =>
-      app.id === (stagingDocumentAppId ?? "arbetsdokument-local") &&
-      hasDocumentLibrary(app) &&
-      app.pages.some((page) => page.pageTool === app.id + ".artifacts.open" && page.readOnly),
-  );
+export function documentApp(apps: ReadonlyArray<McpAppPagesApp>, primaryAppId: string) {
+  const library = (id: string) =>
+    apps.find(
+      (app) =>
+        app.id === id &&
+        hasDocumentLibrary(app) &&
+        app.pages.some((page) => page.pageTool === app.id + ".artifacts.open" && page.readOnly),
+    );
+  const shared =
+    primaryAppId === sharedDocumentAppId && (stagingDocumentsEnabled || localDocumentsEnabled)
+      ? library(sharedDocumentAppId)
+      : undefined;
+  return stagingDocumentsEnabled ? shared : (shared ?? library("arbetsdokument-local"));
 }
 
 function refreshApp(
@@ -620,8 +633,7 @@ export async function saveAnswer(
   if (
     !catalog?.app ||
     catalog.environmentId !== environmentId ||
-    (stagingDocumentAppId !== null && catalog.app.id !== stagingDocumentAppId) ||
-    documentApp(catalog.shown)?.id !== app.id
+    documentApp(catalog.shown, catalog.app.id)?.id !== app.id
   )
     return false;
   const result = await invoke(registry, {
@@ -630,7 +642,7 @@ export async function saveAnswer(
       pageTool: documentLibraryTool(app),
       name: app.id + ".artifacts.save_answer",
       arguments:
-        app.id === stagingDocumentAppId ? { ...answer, visibility: "Organisation" } : answer,
+        app.id === sharedDocumentAppId ? { ...answer, visibility: "Organisation" } : answer,
     },
   });
   const doc = result?.structuredContent;
@@ -688,7 +700,12 @@ export async function changeProject(
   project: { readonly desk: string; readonly key: string },
   change:
     | ProjectLifecycleChange
-    | { readonly action: "update"; readonly title: string }
+    | {
+        readonly action: "update";
+        readonly title?: string;
+        readonly body?: string;
+        readonly projectDetails?: ProjectCase["projectDetails"];
+      }
     | {
         readonly action: "linkProperties" | "unlinkProperties";
         readonly properties: readonly string[];

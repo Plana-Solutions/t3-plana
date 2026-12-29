@@ -23461,5 +23461,13 @@
   "048211f148cc6062": "Gäste können einen Thread verfolgen und Nachrichten senden, die du freigibst. Beim Ausschalten werden alle Gastlinks ungültig.",
   "98c886715336e9cd": "Lass Agenten auf verknüpften Computern arbeiten. Beim Ausschalten werden keine neuen Aufgaben gestartet. Laufende Aufgaben werden abgeschlossen.",
   "3d5b8dde6a4bee39": "Nutze deinen eigenen Simlock-Pool für Simulatoren und Emulatoren. Diese experimentelle Funktion installiert Simlock nicht.",
-  "d50bfefe9b7076c2": "Das MCP-Gateway ist aus. Du kannst dich hier nicht anmelden und Agenten können diese Anmeldungen nicht nutzen."
+  "d50bfefe9b7076c2": "Das MCP-Gateway ist aus. Du kannst dich hier nicht anmelden und Agenten können diese Anmeldungen nicht nutzen.",
+  "c70050765266a99d": "Woran möchtest du arbeiten?",
+  "3268e3e16b93c9d4": "Alle Immobilien",
+  "1d6faa61b1e6368a": "Gemeinsame Dateien",
+  "a387cc8ed95dee35": "Alle Arbeitsdokumente",
+  "d70cee3818ac564c": "Projekt bearbeiten",
+  "7a2e953eb8e90cb4": "Projektleitung",
+  "f08dc2b1caeacd78": "Startdatum",
+  "30bd9995bafafbf8": "Enddatum"
 }

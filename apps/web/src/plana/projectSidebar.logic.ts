@@ -89,6 +89,16 @@ const ProjectCase = Schema.Struct({
     Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
   ),
   supportsPropertyLinks: Schema.optional(Schema.Boolean),
+  supportsCompactView: Schema.optional(Schema.Boolean),
+  body: Schema.optional(Schema.String),
+  projectDetails: Schema.optional(
+    Schema.Struct({
+      revision: Schema.Int,
+      lead: Schema.String,
+      start: Schema.String,
+      end: Schema.String,
+    }),
+  ),
   supportsProjectDeletion: Schema.optional(Schema.Boolean),
   deletedAt: Text,
 });

@@ -220,8 +220,9 @@ function PageMessageDialog({
   );
 }
 
-function PooledPage({
+export function McpAppPageFrame({
   entry,
+  inline = false,
   actions,
   active,
   managedPropertyAppId,
@@ -229,7 +230,8 @@ function PooledPage({
   state,
   hidden,
 }: {
-  readonly entry: PooledPageFrame;
+  readonly entry: Omit<PooledPageFrame, "lastUsed">;
+  readonly inline?: boolean;
   readonly actions: HTMLDivElement | null;
   readonly active: boolean;
   readonly managedPropertyAppId: string | undefined;
@@ -522,6 +524,7 @@ function PooledPage({
         />
       )}
       <McpAppFrameView
+        fitContent={inline}
         environmentId={environmentId}
         target={{ pageTool }}
         app={entry.document}
@@ -718,8 +721,12 @@ export function McpAppPageView({
   const reopen = () => {
     mcpAppPages.reopen(appAtomRegistry, environmentId, wantKey);
   };
+  const isFilesPage = hosted && found && findPropertyApp([found.app])?.filesTool === pageTool;
   const heading = formatAppPageHeading({
-    pageTitle: found?.page.title,
+    pageTitle:
+      isFilesPage && isContext(sidebarArguments) && sidebarArguments.caseKey
+        ? gt`Files`
+        : found?.page.title,
     pageTool,
     rowTitle: row?.title,
   });
@@ -828,13 +835,12 @@ export function McpAppPageView({
             {heading}
           </h1>
           {!background &&
-          hosted &&
+          isFilesPage &&
           canOperate &&
           shown &&
           found &&
           openArguments &&
-          Object.keys(openArguments).length === 0 &&
-          findPropertyApp([found.app])?.filesTool === pageTool ? (
+          Object.keys(openArguments).length === 0 ? (
             <FolderImport header environmentId={environmentId} app={found.app.id} />
           ) : null}
           {displayedProject?.supportsPropertyLinks && (
@@ -891,7 +897,7 @@ export function McpAppPageView({
                 visible && switchingInPlace && "opacity-70 transition-opacity duration-150",
               )}
             >
-              <PooledPage
+              <McpAppPageFrame
                 actions={
                   visible && canOperate && (activeMatches || outcome?._tag === "Ready")
                     ? actions

@@ -150,7 +150,9 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
+  lazy,
   type SetStateAction,
+  Suspense,
   use,
   useEffect,
   useLayoutEffect,
@@ -334,7 +336,10 @@ import {
 } from "./chat/composerPromptHistory";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ProjectDetailsCard } from "../plana/ProjectDetailsCard";
+import { ProjectPageFilePanel } from "../plana/ProjectPageFilePanel";
+import { projectPageFile } from "../plana/projectSidebarState";
 import { usePlanaChat } from "../plana/PlanaProjectSidebar";
+import { ChatShortcuts } from "../plana/ChatShortcuts";
 import { useUiSurfaces } from "../uiSurfaces";
 import { withoutHiddenKeybindings } from "../uiSurfaces.logic";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
@@ -458,6 +463,7 @@ import {
   makeThreadErrorSetter,
 } from "./ChatView.logic";
 
+const CompactProject = lazy(() => import("../plana/CompactProject"));
 const EMPTY_PROVIDERS: ServerProvider[] = [];
 const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
   "preparing",
@@ -993,8 +999,6 @@ export default function ChatView(props: ChatViewProps) {
   const isServerThread = serverThread !== null;
   const activeThread = isServerThread ? serverThread : localDraftThread;
   const planaChat = usePlanaChat(activeThread);
-  const projectDetails = workspaceDetailsVisible ? null : planaChat?.details;
-  const detailsVisible = workspaceDetailsVisible || !!projectDetails;
   const serverLatestRun =
     serverProjection === null ? null : deriveLatestThreadRun(serverProjection);
   const serverActivityRun =
@@ -2289,6 +2293,29 @@ export default function ChatView(props: ChatViewProps) {
       : null;
   const canvasPreview = useThreadPreviewCanvasSource(activeThreadRef, shownPreviewMiniPlayer);
   const detailsCardThread = embedded ? null : activeThreadRef;
+  const projectHome =
+    isDraftHeroState &&
+    !embedded &&
+    !planaChat?.sendBlock &&
+    planaChat?.details?.project.supportsCompactView
+      ? planaChat.details
+      : null;
+  const shortcuts = isDraftHeroState && !embedded ? planaChat?.shortcuts : null;
+  const hasChatHome = !!projectHome || !!shortcuts;
+  const showChatHome = useComposerDraftStore(
+    (store) =>
+      hasChatHome && !composerDraftHasUserContent(store.getComposerDraft(composerDraftTarget)),
+  );
+  const projectFile = useAtomValue(projectPageFile);
+  const projectFileOpen =
+    projectHome &&
+    projectFile &&
+    projectFile.environmentId === detailsCardThread?.environmentId &&
+    projectFile.appId === projectHome.app.id &&
+    projectFile.desk === projectHome.project.desk &&
+    projectFile.caseKey === projectHome.project.key;
+  const projectDetails = workspaceDetailsVisible || projectFileOpen ? null : planaChat?.details;
+  const detailsVisible = workspaceDetailsVisible || !!projectDetails;
   const threadPanelInlineOpen = useRightPanelStore((state) =>
     selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, detailsCardThread, "inline"),
   );
@@ -3903,7 +3930,8 @@ export default function ChatView(props: ChatViewProps) {
                 className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
               />
             ) : null}
-            {!rightPanelControlsAtRoot &&
+            {!projectFileOpen &&
+            !rightPanelControlsAtRoot &&
             !rightPanelControlsInPanel &&
             (devVisible || detailsVisible)
               ? panelLayoutControls
@@ -4117,11 +4145,14 @@ export default function ChatView(props: ChatViewProps) {
               }}
               inert={isRevertingCheckpoint}
               data-chat-composer-overlay="true"
-              className={
-                isDraftHeroState
-                  ? "pointer-events-none absolute inset-0 z-20 flex flex-col before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
-                  : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2"
-              }
+              className={cn(
+                "scrollbar-gutter-both",
+                hasChatHome
+                  ? "absolute inset-0 z-20 flex flex-col overflow-y-auto pt-24 before:shrink-0 before:basis-[max(0px,calc(38%-11rem))] *:shrink-0"
+                  : isDraftHeroState
+                    ? "pointer-events-none absolute inset-0 z-20 flex flex-col before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
+                    : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2",
+              )}
             >
               <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">
                 <div
@@ -4140,7 +4171,9 @@ export default function ChatView(props: ChatViewProps) {
                       >
                         {planaChat ? (
                           <h1 className="text-center text-2xl font-medium text-foreground">
-                            {planaChat.title ?? gt`New chat`}
+                            {shortcuts
+                              ? gt`What would you like to work on?`
+                              : (planaChat.title ?? gt`New chat`)}
                           </h1>
                         ) : (
                           <DraftHeroHeadline
@@ -4457,6 +4490,14 @@ export default function ChatView(props: ChatViewProps) {
                     />
                   </div>
                 </div>
+                {showChatHome && shortcuts && !composerBannerItems.length ? (
+                  <ChatShortcuts {...shortcuts} />
+                ) : null}
+                {showChatHome && projectHome && detailsCardThread && !composerBannerItems.length ? (
+                  <Suspense fallback={null}>
+                    <CompactProject {...projectHome} threadRef={detailsCardThread} />
+                  </Suspense>
+                ) : null}
               </div>
             </div>
 
@@ -4599,6 +4640,12 @@ export default function ChatView(props: ChatViewProps) {
         ) : null}
       </div>
 
+      {projectHome && detailsCardThread ? (
+        <ProjectPageFilePanel
+          environmentId={detailsCardThread.environmentId}
+          appId={projectHome.app.id}
+        />
+      ) : null}
       {rightPanelPresent && activeThreadRef && !embedded && devVisible ? (
         <ChatRightPanel
           ref={rightPanelTabsRef}

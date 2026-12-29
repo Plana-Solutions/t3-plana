@@ -73,6 +73,10 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
           hover(section);
           hover(section);
           expect(executeOpenPage).toHaveBeenCalledTimes(2);
+          expect(executeOpenPage.mock.lastCall?.[1].input).toHaveProperty(
+            "reuseCatalog",
+            "fresh-read-only",
+          );
           expect(registry.get(atoms.framePool)).toBe(before);
           yield* AtomRegistry.getResult(
             registry,
@@ -89,6 +93,18 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
             atoms.openedPage({ ...descriptor, arguments: next }),
           );
           expect(executeOpenPage).toHaveBeenCalledTimes(4);
+          const afterNavigation = registry.get(atoms.framePool);
+          const inline = {
+            ...descriptor,
+            inline: true,
+            arguments: { ...args, presentation: "compact" },
+          };
+          const embedded = yield* AtomRegistry.getResult(registry, atoms.openedPage(inline));
+          expect(embedded._tag).toBe("Ready");
+          const input = executeOpenPage.mock.lastCall?.[1].input;
+          expect(input?.arguments).toEqual(inline.arguments);
+          expect(input).not.toHaveProperty("reuseCatalog");
+          expect(registry.get(atoms.framePool)).toBe(afterNavigation);
         } finally {
           registry.dispose();
         }

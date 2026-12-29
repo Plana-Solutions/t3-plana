@@ -27,6 +27,7 @@ import { serverEnvironment } from "../state/server";
 import { nextFramePool, poolKey, type PooledPageFrame } from "./framePool";
 
 interface McpAppPageOpenDescriptor {
+  readonly inline?: boolean;
   readonly environmentId: EnvironmentId;
   readonly connection: string;
   readonly pageTool: string;
@@ -279,10 +280,13 @@ export function createMcpAppPagesAtoms<R, E>(
         const keyForPool = poolKey(descriptor);
         const owner = latestOpen(keyForPool);
         const request = Symbol();
-        get.registry.set(owner, request);
-        const pooled = get.registry.get(framePool).some((entry) => poolKey(entry) === keyForPool);
+        // Inline reads must not claim or replace the route's frame, even for the same tool.
+        if (!descriptor.inline) get.registry.set(owner, request);
+        const pooled =
+          !descriptor.inline &&
+          get.registry.get(framePool).some((entry) => poolKey(entry) === keyForPool);
         const pKey = descriptorKey(descriptor);
-        const pending = previews.get(pKey);
+        const pending = descriptor.inline ? undefined : previews.get(pKey);
         if (pending) previews.delete(pKey);
         const cachedEntry =
           pending &&
@@ -301,7 +305,11 @@ export function createMcpAppPagesAtoms<R, E>(
               input: {
                 pageTool: descriptor.pageTool,
                 arguments: descriptor.arguments,
-                ...(pooled || descriptor.refreshGeneration === 0 ? { reuseCatalog: true } : {}),
+                // Inline pages are visible opens. Omit the catalog hint for fresh discovery
+                // on hosts that only accept a boolean. Hover prefetch stays read-only.
+                ...(!descriptor.inline && (pooled || descriptor.refreshGeneration === 0)
+                  ? { reuseCatalog: true }
+                  : {}),
                 ...(freshDocumentId === undefined ? {} : { documentId: freshDocumentId }),
               },
             });
@@ -337,6 +345,7 @@ export function createMcpAppPagesAtoms<R, E>(
           refreshGeneration: descriptor.refreshGeneration,
         };
         if (
+          !descriptor.inline &&
           get.registry.get(owner) === request &&
           descriptor.refreshGeneration === get.registry.get(refreshGeneration(keyForPool))
         ) {

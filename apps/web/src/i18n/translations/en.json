@@ -23085,5 +23085,13 @@
   "048211f148cc6062": "Guests can follow a thread and send messages you approve. Turning this off stops every guest link.",
   "98c886715336e9cd": "Let agents work across linked machines. Turning this off prevents new tasks but lets running tasks finish.",
   "3d5b8dde6a4bee39": "Use your own Simlock pool for simulators and emulators. This experimental feature does not install Simlock.",
-  "d50bfefe9b7076c2": "The MCP gateway is off. You can't sign in here, and agents can't use these sign-ins."
+  "d50bfefe9b7076c2": "The MCP gateway is off. You can't sign in here, and agents can't use these sign-ins.",
+  "c70050765266a99d": "What would you like to work on?",
+  "3268e3e16b93c9d4": "All properties",
+  "1d6faa61b1e6368a": "Shared files",
+  "a387cc8ed95dee35": "All working documents",
+  "d70cee3818ac564c": "Edit project",
+  "7a2e953eb8e90cb4": "Project lead",
+  "f08dc2b1caeacd78": "Start date",
+  "30bd9995bafafbf8": "End date"
 }

@@ -17,7 +17,9 @@ import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   planaCatalog,
-  stagingDocumentAppId,
+  sharedDocumentAppId,
+  stagingDocumentsEnabled,
+  localDocumentsEnabled,
   documentApp,
   documentLibraryTool,
   hasDocumentLibrary,
@@ -35,13 +37,9 @@ import {
   type Part,
 } from "./files";
 
-export const localDocumentsEnabled =
-  import.meta.env.DEV &&
-  !!import.meta.env.VITE_HOSTED_APP_CHANNEL &&
-  typeof location !== "undefined" &&
-  ["localhost", "127.0.0.1"].includes(location.hostname);
+export { localDocumentsEnabled };
 
-export const documentSaveEnabled = localDocumentsEnabled || stagingDocumentAppId !== null;
+export const documentSaveEnabled = localDocumentsEnabled || stagingDocumentsEnabled;
 
 export type Source = {
   environmentId: EnvironmentId;
@@ -56,8 +54,8 @@ export function useDocumentTarget(environmentId: EnvironmentId) {
   const { orgId, userId } = usePlanaAuth();
   const catalog = useAtomValue(planaCatalog);
   if (!userId || !orgId || catalog?.environmentId !== environmentId || !catalog.app) return null;
-  const app = documentApp(catalog.shown);
-  if (stagingDocumentAppId && (!app || catalog.app.id !== stagingDocumentAppId)) return null;
+  const app = documentApp(catalog.shown, catalog.app.id);
+  if (stagingDocumentsEnabled && !app) return null;
   if (
     !app &&
     catalog.pages.apps.some(
@@ -171,11 +169,12 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
     }
     setSaving(false);
   };
+  const shared = app?.id === sharedDocumentAppId;
   const label = saving
     ? gt`Saving…`
     : saved === id
       ? gt`Saved`
-      : stagingDocumentAppId
+      : shared
         ? gt`Share with colleagues`
         : gt`Save`;
   const html = source.kind === "html";
@@ -185,8 +184,8 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
       render={
         <Button
           type="button"
-          aria-label={stagingDocumentAppId ? undefined : label}
-          size={html && !stagingDocumentAppId ? "icon-xs" : "xs"}
+          aria-label={shared ? undefined : label}
+          size={html && !shared ? "icon-xs" : "xs"}
           variant={html ? "glass" : "ghost-muted"}
           disabled={saving || saved === id}
           onClick={() => void save()}
@@ -198,7 +197,7 @@ export function LocalDocumentsButton({ source }: { source: Source }) {
       ) : (
         <BookmarkIcon className={html ? "size-3.5" : "size-3"} />
       )}
-      {stagingDocumentAppId && (
+      {shared && (
         <span>
           {label} · {gt`Working documents`}
         </span>

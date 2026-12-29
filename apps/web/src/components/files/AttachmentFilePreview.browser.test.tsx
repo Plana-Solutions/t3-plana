@@ -702,6 +702,28 @@ it("keeps a workspace PDF open across URL renewals and reloads it when the file 
   }
 });
 
+it("renders signed HTML by default and reads the original file for source mode", async () => {
+  const preview = "data:text/html,preview";
+  const resolveUrl = vi.fn(async (disposition?: "attachment") =>
+    disposition ? "data:text/plain,original-source" : preview,
+  );
+  await using screen = await render(
+    <AttachmentFilePreview
+      name="report.html"
+      mimeType="application/octet-stream"
+      sizeBytes={0}
+      resolveUrl={resolveUrl}
+    />,
+  );
+  const frame = () => screen.container.querySelector("iframe")?.getAttribute("src");
+  await vi.waitFor(() => expect(frame()).toBe(preview));
+  await screen.getByRole("button", { name: "Show HTML source" }).click();
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("original-source"));
+  expect(resolveUrl).toHaveBeenLastCalledWith("attachment");
+  await screen.getByRole("button", { name: "Show rendered page" }).click();
+  await vi.waitFor(() => expect(frame()).toBe(preview));
+});
+
 it("keeps an unchanged workspace HTML page loaded across commands and renews its grant", async () => {
   const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
   const preview = (mutation: string) => (

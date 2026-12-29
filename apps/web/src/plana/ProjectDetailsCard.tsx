@@ -29,6 +29,16 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
   const library = documents?.projectTool;
   const browserLibrary = localDocumentsEnabled && documents !== null && !documents.app;
   const params = { environmentId, pageTool: app.showCaseTool };
+  const filePage =
+    app.filesTool && project.supportsCompactView
+      ? { pageTool: app.filesTool, args: { desk, caseKey: key } }
+      : { pageTool: app.showCaseTool, args: { desk, key, section: "files" } };
+  const prefetchFiles = () =>
+    prefetchAppPage(isReadOnlyPageTool(shown, filePage.pageTool), {
+      environmentId,
+      pageTool: filePage.pageTool,
+      arguments: filePage.args,
+    });
   const to = "/$environmentId/pages/$pageTool";
   const closePopover = () =>
     useRightPanelStore.getState().setThreadPanelOpen(card.threadRef, "popover", false);
@@ -82,24 +92,12 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
               <Link
                 className={row}
                 onClick={closePopover}
-                onPointerEnter={() =>
-                  prefetchAppPage(isReadOnlyPageTool(shown, app.showCaseTool), {
-                    environmentId,
-                    pageTool: app.showCaseTool,
-                    arguments: { desk, key, section: files.id },
-                  })
-                }
-                onFocus={() =>
-                  prefetchAppPage(isReadOnlyPageTool(shown, app.showCaseTool), {
-                    environmentId,
-                    pageTool: app.showCaseTool,
-                    arguments: { desk, key, section: files.id },
-                  })
-                }
+                onPointerEnter={prefetchFiles}
+                onFocus={prefetchFiles}
                 preload="intent"
                 to={to}
-                params={params}
-                search={{ args: { desk, key, section: files.id } }}
+                params={{ environmentId, pageTool: filePage.pageTool }}
+                search={{ args: filePage.args }}
               >
                 <FilesIcon />
                 <span className="truncate">{files.label}</span>
@@ -144,31 +142,33 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
                 <span className="truncate">{gt`Working documents`}</span>
               </Link>
             )}
-            <Link
-              className={row}
-              to={to}
-              params={params}
-              search={{ args: { desk, key } }}
-              onClick={closePopover}
-              onPointerEnter={() =>
-                prefetchAppPage(isReadOnlyPageTool(shown, app.showCaseTool), {
-                  environmentId,
-                  pageTool: app.showCaseTool,
-                  arguments: { desk, key },
-                })
-              }
-              onFocus={() =>
-                prefetchAppPage(isReadOnlyPageTool(shown, app.showCaseTool), {
-                  environmentId,
-                  pageTool: app.showCaseTool,
-                  arguments: { desk, key },
-                })
-              }
-              preload="intent"
-            >
-              <LayoutDashboardIcon />
-              {gt`Overview`}
-            </Link>
+            {!project.supportsCompactView && (
+              <Link
+                className={row}
+                to={to}
+                params={params}
+                search={{ args: { desk, key } }}
+                onClick={closePopover}
+                onPointerEnter={() =>
+                  prefetchAppPage(isReadOnlyPageTool(shown, app.showCaseTool), {
+                    environmentId,
+                    pageTool: app.showCaseTool,
+                    arguments: { desk, key },
+                  })
+                }
+                onFocus={() =>
+                  prefetchAppPage(isReadOnlyPageTool(shown, app.showCaseTool), {
+                    environmentId,
+                    pageTool: app.showCaseTool,
+                    arguments: { desk, key },
+                  })
+                }
+                preload="intent"
+              >
+                <LayoutDashboardIcon />
+                {gt`Overview`}
+              </Link>
+            )}
           </div>
         </div>
       )}

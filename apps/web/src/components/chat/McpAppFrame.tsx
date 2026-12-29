@@ -208,11 +208,13 @@ export function McpAppFrameView(props: {
   readonly handlers: McpAppFrameHandlers;
   readonly hostControlsCss?: string;
   readonly documentCss?: string | undefined;
+  readonly fitContent?: boolean;
   readonly awaitingUser?: boolean;
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
 }) {
   const { app, toolCall } = props;
   const page = isMcpAppPageTarget(props.target);
+  const fillPage = page && !props.fitContent;
   const canFullscreen = fullscreenSupported && !page;
   const gt = useGT();
   const theme = useHtmlRenderTheme();
@@ -232,7 +234,7 @@ export function McpAppFrameView(props: {
     boxRef.current = box;
     if (readLive().props.active || box.clientWidth > 0 || box.clientHeight > 0) {
       setWidth(box.clientWidth);
-      if (page) setBoxHeight(box.clientHeight);
+      if (fillPage) setBoxHeight(box.clientHeight);
     }
     const stopResize = observeResize(box, ([entry]) => {
       if (entry) {
@@ -242,7 +244,7 @@ export function McpAppFrameView(props: {
         if (!readLive().props.active && nextWidth === 0 && nextHeight === 0) return;
         setWidth(nextWidth);
         // A page fills its container, so the app sizes itself to the box.
-        if (page) setBoxHeight(nextHeight);
+        if (fillPage) setBoxHeight(nextHeight);
       }
       // Full screen reports the viewport, which can change height alone.
       if (canFullscreen && box.matches(":popover-open")) {
@@ -392,7 +394,7 @@ export function McpAppFrameView(props: {
                 width: frameRef.current?.clientWidth || window.innerWidth,
                 height: frameRef.current?.clientHeight || window.innerHeight,
               }
-            : page
+            : fillPage
               ? { width: current.width, height: current.boxHeight }
               : { width: current.width, maxHeight: MCP_APP_MAX_HEIGHT },
         platform: isElectron ? "desktop" : "web",
@@ -717,9 +719,9 @@ export function McpAppFrameView(props: {
         app.prefersBorder === true && !page
           ? "box-content overflow-hidden rounded-lg border border-border"
           : undefined,
-        page && "flex min-h-0 flex-1 flex-col",
+        fillPage && "flex min-h-0 flex-1 flex-col",
       )}
-      style={page ? undefined : { height }}
+      style={fillPage ? undefined : { height }}
     >
       <div
         ref={attachBox}

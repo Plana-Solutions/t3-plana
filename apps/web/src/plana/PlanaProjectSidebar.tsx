@@ -50,6 +50,7 @@ import {
   DialogPanel,
 } from "../components/ui/dialog";
 import { Input } from "../components/ui/input";
+import { Textarea } from "../components/ui/textarea";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../components/ui/menu";
 import { requestConfirmDialog } from "../confirmDialog";
 import { toastManager } from "../components/ui/toast";
@@ -254,7 +255,15 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
 
   if (!catalog || !thread || catalog.environmentId !== thread.environmentId)
     return draft ? { title: draft.title, sendBlock: gt`Unavailable` } : null;
-  if (!project) return { title: null };
+  if (!project) {
+    return {
+      title: null,
+      shortcuts:
+        canOperate && catalog.app && !links?.length
+          ? { environmentId: catalog.environmentId, app: catalog.app, shown: catalog.shown }
+          : null,
+    };
+  }
   const matchesProject = (item: ProjectCase) =>
     app != null && threadIssueKeysEqual(project, caseIssueKey(app.id, item));
   const fetched = app
@@ -503,7 +512,7 @@ function browserDocuments(
   onNavigate: () => void,
   project?: Pick<ProjectCase, "desk" | "key" | "title">,
 ) {
-  if (!localDocumentsEnabled || !canOpen || documentApp(target.apps)) return null;
+  if (!localDocumentsEnabled || !canOpen || documentApp(target.apps, target.app.id)) return null;
   const library = target.apps.find(hasDocumentLibrary);
   if (library && target.hidden.includes(library.id)) return null;
   return {
@@ -1146,13 +1155,29 @@ function ItemDialog(
   const formId = useId();
   const existing = props.kind === "property" ? props.property : props.project;
   const [name, setName] = useState(existing?.title ?? "");
+  const project = props.kind === "project" ? props.project : undefined;
+  const [initial] = useState(() => ({
+    name: existing?.title,
+    body: project?.body ?? "",
+    details: project?.projectDetails,
+  }));
+  const [body, setBody] = useState(initial.body);
+  const [details, setDetails] = useState(initial.details);
   const [saving, setSaving] = useState(false);
+  const detailsChanged =
+    details?.lead !== initial.details?.lead ||
+    details?.start !== initial.details?.start ||
+    details?.end !== initial.details?.end;
+  const disabled =
+    saving ||
+    !name.trim() ||
+    (name.trim() === initial.name && body === initial.body && !detailsChanged);
   const [error, setError] = useState<string | null>(null);
   const property = props.kind === "property";
   const label = property ? gt`Property name or designation` : gt`Project name`;
   const { environmentId, app } = props.target;
   const submit = async () => {
-    if (saving || !name.trim() || name.trim() === existing?.title) return;
+    if (disabled) return;
     setSaving(true);
     setError(null);
     if (props.kind === "property") {
@@ -1167,7 +1192,12 @@ function ItemDialog(
         return props.onClose();
       setError(existing ? gt`Could not update property.` : gt`Could not create property.`);
     } else if (props.project) {
-      const change = { action: "update", title: name.trim() } as const;
+      const change = {
+        action: "update",
+        ...(name.trim() !== initial.name && { title: name.trim() }),
+        ...(body !== initial.body && { body }),
+        ...(detailsChanged && details && { projectDetails: details }),
+      } as const;
       if (await changeProject(appAtomRegistry, environmentId, app.id, props.project, change))
         return props.onClose();
       setError(gt`Could not update project.`);
@@ -1192,18 +1222,27 @@ function ItemDialog(
       <DialogPopup showCloseButton={!saving}>
         <DialogHeader>
           <DialogTitle>
-            {existing ? gt`Rename` : property ? gt`New property` : gt`New project`}
+            {details
+              ? gt`Edit project`
+              : existing
+                ? gt`Rename`
+                : property
+                  ? gt`New property`
+                  : gt`New project`}
           </DialogTitle>
         </DialogHeader>
         <DialogPanel>
           <form
             id={formId}
+            className="grid gap-3"
             onSubmit={(event) => {
               event.preventDefault();
               void submit();
             }}
           >
+            {details && <label htmlFor={formId + "-name"}>{label}</label>}
             <Input
+              id={formId + "-name"}
               aria-label={label}
               placeholder={label}
               value={name}
@@ -1214,6 +1253,49 @@ function ItemDialog(
               disabled={saving}
               required
             />
+            {details && (
+              <>
+                <label className="grid gap-1.5">
+                  {gt`Description`}
+                  <Textarea
+                    rows={4}
+                    disabled={saving}
+                    value={body}
+                    onChange={(event) => setBody(event.target.value)}
+                  />
+                </label>
+                <label className="grid gap-1.5">
+                  {gt`Project lead`}
+                  <Input
+                    disabled={saving}
+                    maxLength={160}
+                    value={details.lead}
+                    onChange={(event) => setDetails({ ...details, lead: event.target.value })}
+                  />
+                </label>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="grid gap-1.5">
+                    {gt`Start date`}
+                    <Input
+                      type="date"
+                      disabled={saving}
+                      value={details.start}
+                      onChange={(event) => setDetails({ ...details, start: event.target.value })}
+                    />
+                  </label>
+                  <label className="grid gap-1.5">
+                    {gt`End date`}
+                    <Input
+                      type="date"
+                      min={details.start || undefined}
+                      disabled={saving}
+                      value={details.end}
+                      onChange={(event) => setDetails({ ...details, end: event.target.value })}
+                    />
+                  </label>
+                </div>
+              </>
+            )}
           </form>
           {error ? (
             <Alert variant="error">
@@ -1225,11 +1307,7 @@ function ItemDialog(
           <Button type="button" variant="outline" disabled={saving} onClick={props.onClose}>
             <T>Cancel</T>
           </Button>
-          <Button
-            type="submit"
-            form={formId}
-            disabled={saving || !name.trim() || name.trim() === existing?.title}
-          >
+          <Button type="submit" form={formId} disabled={disabled}>
             {existing ? <T>Save changes</T> : <T>Create</T>}
           </Button>
         </DialogFooter>
@@ -1639,7 +1717,7 @@ function ProjectActions({
     <>
       <RowMenu menu={menu} label={gt`Project actions`} disabled={saving}>
         <MenuItem onClick={() => setRenaming(true)}>
-          <T>Rename</T>
+          {project.projectDetails ? gt`Edit project` : <T>Rename</T>}
         </MenuItem>
         {next && (
           <MenuItem onClick={() => void update({ action: "setState", state: next.name })}>
@@ -1777,7 +1855,15 @@ function ProjectView(props: {
             className="group/menu-item flex w-full items-start justify-between gap-1"
             onContextMenu={row.onContextMenu}
           >
-            {canOperate ? (
+            {canOperate && project?.supportsCompactView && chat ? (
+              <button
+                type="button"
+                className="wrap-anywhere min-w-0 pointer-coarse:py-2 rounded-sm text-left font-semibold text-sm leading-tight outline-hidden ring-ring hover:underline focus-visible:ring-2 focus-visible:ring-inset"
+                onClick={() => void startChat()}
+              >
+                {project.title}
+              </button>
+            ) : canOperate ? (
               <Link
                 to="/$environmentId/pages/$pageTool"
                 params={{ environmentId, pageTool: app.showCaseTool }}
@@ -1835,17 +1921,19 @@ function ProjectView(props: {
             </Badge>
           )}
         </div>
-        <SidebarMenu>
-          <PageRow
-            environmentId={environmentId}
-            pageTool={app.showCaseTool}
-            args={caseArgs}
-            readOnly={caseReadOnly}
-            icon={<LayoutDashboardIcon className="size-4" />}
-            label={gt`Overview`}
-            onClick={props.onNavigate}
-          />
-        </SidebarMenu>
+        {project && !project.supportsCompactView && (
+          <SidebarMenu>
+            <PageRow
+              environmentId={environmentId}
+              pageTool={app.showCaseTool}
+              args={caseArgs}
+              readOnly={caseReadOnly}
+              icon={<LayoutDashboardIcon className="size-4" />}
+              label={gt`Overview`}
+              onClick={props.onNavigate}
+            />
+          </SidebarMenu>
+        )}
       </SidebarGroup>
       <ProjectApps
         title={project?.title ?? props.title}

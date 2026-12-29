@@ -23234,5 +23234,13 @@
   "048211f148cc6062": "Gäster kan följa en tråd och skicka meddelanden som du godkänner. När du stänger av funktionen slutar alla gästlänkar att fungera.",
   "98c886715336e9cd": "Låt agenter arbeta på länkade datorer. När du stänger av funktionen kan inga nya uppgifter startas, men pågående uppgifter slutförs.",
   "3d5b8dde6a4bee39": "Använd din egen Simlock-pool för simulatorer och emulatorer. Den här experimentella funktionen installerar inte Simlock.",
-  "d50bfefe9b7076c2": "MCP-gatewayen är avstängd. Du kan inte logga in här och agenter kan inte använda de här inloggningarna."
+  "d50bfefe9b7076c2": "MCP-gatewayen är avstängd. Du kan inte logga in här och agenter kan inte använda de här inloggningarna.",
+  "c70050765266a99d": "Vad vill du arbeta med?",
+  "3268e3e16b93c9d4": "Alla fastigheter",
+  "1d6faa61b1e6368a": "Gemensamma filer",
+  "a387cc8ed95dee35": "Alla arbetsdokument",
+  "d70cee3818ac564c": "Redigera projekt",
+  "7a2e953eb8e90cb4": "Projektledare",
+  "f08dc2b1caeacd78": "Startdatum",
+  "30bd9995bafafbf8": "Slutdatum"
 }

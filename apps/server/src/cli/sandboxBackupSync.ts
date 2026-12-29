@@ -205,7 +205,7 @@ function backupStore({ credentials, httpClient, stateDir }: BackupTarget) {
 }
 
 export interface SandboxBackupSyncState {
-  readonly digests: Map<string, string>;
+  readonly digests: Map<string, { readonly digest: string; readonly version?: string | undefined }>;
   remoteInventoryLoaded: boolean;
 }
 
@@ -221,6 +221,26 @@ const readFileOrNull = (filePath: string): Uint8Array | null => {
     return null;
   }
 };
+
+function attachmentVersion(path: string, cutoffNs: bigint) {
+  try {
+    const stat = NodeFS.lstatSync(path, { bigint: true });
+    // A rewrite in the same filesystem tick can retain both timestamps. Only trust
+    // older change times, and fall back to hashing on coarse or missing metadata.
+    if (
+      !stat.isFile() ||
+      stat.dev === 0n ||
+      stat.ino === 0n ||
+      stat.ctimeNs <= 0n ||
+      stat.ctimeNs >= cutoffNs ||
+      stat.ctimeNs % 1_000_000_000n === 0n
+    )
+      return undefined;
+    return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+  } catch {
+    return undefined;
+  }
+}
 
 export const restoreSandboxFiles = Effect.fn("SandboxBackupSync.restore")(function* (
   input: BackupTarget & {
@@ -238,7 +258,7 @@ export const restoreSandboxFiles = Effect.fn("SandboxBackupSync.restore")(functi
           const tmp = `${destPath}.tmp.${process.pid}`;
           NodeFS.writeFileSync(tmp, bytes, { mode: 0o600 });
           NodeFS.renameSync(tmp, destPath);
-          input.syncState?.digests.set(relPath, sha256Hex(bytes));
+          input.syncState?.digests.set(relPath, { digest: sha256Hex(bytes) });
         });
       }),
     { concurrency: SYNC_CONCURRENCY, discard: true },
@@ -249,6 +269,7 @@ export const restoreSandboxFiles = Effect.fn("SandboxBackupSync.restore")(functi
 export const syncSandboxFiles = Effect.fn("SandboxBackupSync.sync")(function* (
   input: BackupTarget & {
     readonly syncState: SandboxBackupSyncState;
+    readonly mode?: "periodic" | "shutdown";
   },
 ) {
   const store = backupStore(input);
@@ -264,21 +285,32 @@ export const syncSandboxFiles = Effect.fn("SandboxBackupSync.sync")(function* (
 
   if (!input.syncState.remoteInventoryLoaded) {
     for (const { relPath } of yield* store.list) {
-      if (!input.syncState.digests.has(relPath)) input.syncState.digests.set(relPath, "");
+      if (!input.syncState.digests.has(relPath))
+        input.syncState.digests.set(relPath, { digest: "" });
     }
     input.syncState.remoteInventoryLoaded = true;
   }
 
+  const cutoffNs = BigInt((yield* Clock.currentTimeMillis) - 2_000) * 1_000_000n;
   yield* Effect.forEach(
     localFiles,
     (file) =>
       Effect.gen(function* () {
+        const previous = input.syncState.digests.get(file.relPath);
+        const before =
+          input.mode !== "shutdown" && file.relPath.startsWith("attachments/")
+            ? attachmentVersion(file.fullPath, cutoffNs)
+            : undefined;
+        if (before !== undefined && before === previous?.version) return;
         const bytes = readFileOrNull(file.fullPath);
         if (bytes === null) return;
+        const version =
+          before !== undefined && before === attachmentVersion(file.fullPath, cutoffNs)
+            ? before
+            : undefined;
         const digest = sha256Hex(bytes);
-        if (input.syncState.digests.get(file.relPath) === digest) return;
-        yield* store.put(file.relPath, bytes);
-        input.syncState.digests.set(file.relPath, digest);
+        if (previous?.digest !== digest) yield* store.put(file.relPath, bytes);
+        input.syncState.digests.set(file.relPath, { digest, version });
       }),
     { concurrency: SYNC_CONCURRENCY, discard: true },
   );

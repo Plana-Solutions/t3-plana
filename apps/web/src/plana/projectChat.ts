@@ -21,6 +21,7 @@ import {
   caseDisplayKey,
   caseIssueKey,
   ROOT_VIEW,
+  casePageArgs,
   decodeProjectCase,
   decodeProjectCases,
   type ProjectCase,
@@ -240,7 +241,7 @@ export async function startProjectChat(
           router.buildLocation({
             to: "/$environmentId/pages/$pageTool",
             params: { environmentId, pageTool: app.showCaseTool },
-            search: { args: { desk: project.desk, key: project.key } },
+            search: { args: casePageArgs(app, project.desk, project.key) },
           }).href,
           window.location.origin,
         ).href,

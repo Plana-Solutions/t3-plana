@@ -44,6 +44,7 @@ import {
   findPropertyApp,
   isExecutorAppLink,
   linkedCase,
+  findProjectApp,
   ROOT_VIEW,
   type PlanaSidebarView,
   type ProjectFileTarget,
@@ -252,13 +253,16 @@ const isPageProject = Schema.is(
   }),
 );
 
-export function caseResultForPage(environmentId: EnvironmentId, pageTool: string, input: unknown) {
+export function casePageIdentity(pageTool: string, input: unknown) {
   const app = pageAppId(pageTool);
-  if (pageTool !== `${app}.show_case` || !isPageArguments(input)) return null;
-  const { desk, key } = input;
-  return typeof desk === "string" && typeof key === "string"
-    ? activeCaseResult(environmentId, app, desk, key)
-    : null;
+  if (pageTool !== app + ".show_case" || !isPageArguments(input)) return null;
+  const project = "project" in input ? input.project : { app, desk: input.desk, key: input.key };
+  return isPageProject(project) && project.app === app ? project : null;
+}
+
+export function caseResultForPage(environmentId: EnvironmentId, pageTool: string, input: unknown) {
+  const project = casePageIdentity(pageTool, input);
+  return project ? activeCaseResult(environmentId, project.app, project.desk, project.key) : null;
 }
 
 export function enterPlanaPage(
@@ -271,7 +275,7 @@ export function enterPlanaPage(
   const owner = pageAppId(pageTool);
   const isCase = pageTool === `${owner}.show_case`;
   const project = isCase
-    ? { app: owner, desk: args?.desk, key: args?.key }
+    ? casePageIdentity(pageTool, args)
     : pageTool === `${owner}.show_files`
       ? { app: owner, desk: args?.desk, key: args?.caseKey }
       : args?.project;
@@ -305,7 +309,7 @@ function readPlanaCatalog(get: Atom.AtomContext, environmentId: EnvironmentId | 
     if (!only || other) return null;
     const cached = readCachedSidebarCatalog(only);
     if (cached) {
-      const app = findPropertyApp(cached.apps);
+      const app = findProjectApp(cached.apps);
       if (app) return { environmentId: only, pages: cached, hidden: [], shown: cached.apps, app };
     }
     return { environmentId: only, app: null, loading: true };
@@ -330,7 +334,7 @@ function readPlanaCatalog(get: Atom.AtomContext, environmentId: EnvironmentId | 
       if (cached) {
         const hidden = settings?.mcpAppPages.hidden ?? [];
         const visible = cached.apps.filter((entry) => !hidden.includes(entry.id));
-        const app = findPropertyApp(visible);
+        const app = findProjectApp(visible);
         if (app) return { environmentId, pages: cached, hidden, shown: visible, app };
       }
     }
@@ -345,7 +349,7 @@ function readPlanaCatalog(get: Atom.AtomContext, environmentId: EnvironmentId | 
   const hidden = settings?.mcpAppPages.hidden ?? [];
   const visible = pages.apps.filter((app) => !hidden.includes(app.id));
   const livePages = hosted && settings ? pages : undefined;
-  const app = findPropertyApp(visible);
+  const app = findProjectApp(visible);
   if (!app)
     return hosted
       ? { environmentId, app: null, loading: false, catalogOnly: false, livePages, hidden }
@@ -655,12 +659,13 @@ export async function saveAnswer(
 export async function saveProperty(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
-  app: { readonly id: string; readonly showPropertyTool: string },
+  app: { readonly id: string; readonly showPropertyTool: string | null },
   change:
     | { readonly title: string }
     | { readonly id: string; readonly title: string }
     | { readonly id: string; readonly archived: boolean },
 ) {
+  if (!app.showPropertyTool) return false;
   const result = await invoke(registry, {
     environmentId,
     input: {

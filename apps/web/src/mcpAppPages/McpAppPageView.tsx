@@ -50,14 +50,18 @@ import { Spinner } from "../components/ui/spinner";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { isElectron } from "../env";
-import { cn } from "../lib/utils";
+import { cn, randomUUID } from "../lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { MunicipalIntake } from "../plana/MunicipalIntake";
 import { FolderImport } from "../plana/FolderImport";
+import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
+import { resolvePolicyApiUrl } from "../plana/policyApiUrl";
 import {
   enterPlanaPage,
+  casePageIdentity,
   caseResultForPage,
   projectFilesRead,
   projectPageFile,
@@ -77,6 +81,7 @@ import {
 } from "../plana/projectChat";
 import {
   decodeProjectCase,
+  findProjectApp,
   findPropertyApp,
   type ProjectCase,
   type PropertyApp,
@@ -97,12 +102,15 @@ import {
 import { formatAppPageHeading, formatAppPageTitle } from "./pageLabels";
 import { resolveMcpAppPageLink } from "./pageLinks";
 import { MCP_APP_HOST_CONTROLS_CSS } from "./hostControls";
-import { PLANA_PAGE_CSS } from "~/plana/mcpPageStyles";
+import { PLANA_FONT_CSS, PLANA_LAYOUT_CSS, PLANA_PAGE_CSS } from "~/plana/mcpPageStyles";
 import { mcpAppPages, mcpAppPagesConnectionKey } from "./state";
 
 const NO_ARGUMENTS = {};
 const NO_HIDDEN_APPS: ReadonlyArray<string> = [];
 const MODEL_CONTEXT_MAX_BYTES = 16 * 1024;
+const hostCss = { controls: MCP_APP_HOST_CONTROLS_CSS, fonts: PLANA_FONT_CSS };
+const caseHostCss = { ...hostCss, controls: MCP_APP_HOST_CONTROLS_CSS + "\n" + PLANA_LAYOUT_CSS };
+
 const isPropertyPage = Schema.is(
   Schema.Struct({
     view: Schema.Literal("property"),
@@ -226,6 +234,7 @@ export function McpAppPageFrame({
   actions,
   active,
   managedPropertyAppId,
+  intakePage,
   propertyAppId,
   state,
   hidden,
@@ -235,6 +244,7 @@ export function McpAppPageFrame({
   readonly actions: HTMLDivElement | null;
   readonly active: boolean;
   readonly managedPropertyAppId: string | undefined;
+  readonly intakePage?: string | undefined;
   readonly propertyAppId: string | undefined;
   readonly state: McpAppPagesState | null;
   readonly hidden: ReadonlyArray<string>;
@@ -258,6 +268,9 @@ export function McpAppPageFrame({
   } | null>(null);
   const [messageRequest, setMessageRequest] = useState<PageMessageRequest | null>(null);
   const pendingAnswerRef = useRef<((target: PageMessageTarget | null) => void) | null>(null);
+  const [intakeFolder, setIntakeFolder] = useState<string | null>(null);
+  const canCreateCase = intakePage === pageTool && entry.document.server === "executor";
+  if (intakeFolder && (!active || !canCreateCase)) setIntakeFolder(null);
   const readScope = useStableCallback(() => ({ active, rowId, toolCall }));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes any portaled message dialog when a pooled page moves to the background or unmounts
@@ -299,6 +312,7 @@ export function McpAppPageFrame({
       entry.document.server === "executor" &&
       appId === managedPropertyAppId &&
       isOrdinaryPropertyAction(appId, name, args),
+    ...(canCreateCase ? { experimentalCapabilities: { "plana/new-case": {} } } : {}),
     ...(projectFiles ? { experimentalCapabilities: { "plana/project-file-preview": {} } } : {}),
     sendMessage: async (text, stillCurrent) => {
       if (pendingAnswerRef.current) {
@@ -408,6 +422,10 @@ export function McpAppPageFrame({
           throw new McpAppHostRefusal({ message: "The app is in the background." });
         }
       };
+      if (url === "ui://plana/new-case" && canCreateCase && active) {
+        setIntakeFolder((previous) => previous ?? "Projects/" + randomUUID());
+        return;
+      }
       if (property && url === "ui://plana/upload/" + encodeURIComponent(property.id)) {
         setUpload({ id: property.id, folder: property.sourceFolder, title: property.title });
         return;
@@ -523,8 +541,18 @@ export function McpAppPageFrame({
           destination={{ ...upload, close: () => setUpload(null) }}
         />
       )}
+      {active && canCreateCase && intakeFolder && (
+        <MunicipalIntake
+          environmentId={environmentId}
+          app={appId}
+          pageTool={pageTool}
+          folder={intakeFolder}
+          close={() => setIntakeFolder(null)}
+        />
+      )}
       <McpAppFrameView
         fitContent={inline}
+        key={canCreateCase ? "intake" : "default"}
         environmentId={environmentId}
         target={{ pageTool }}
         app={entry.document}
@@ -533,7 +561,13 @@ export function McpAppPageFrame({
         toolCall={toolCall}
         active={active}
         handlers={handlers}
-        hostControlsCss={MCP_APP_HOST_CONTROLS_CSS}
+        hostCss={
+          entry.document.server === "executor" &&
+          !managedPropertyAppId &&
+          intakePage === appId + ".overview"
+            ? caseHostCss
+            : hostCss
+        }
         documentCss={
           entry.document.server !== "executor" || state?._tag !== "ready"
             ? undefined
@@ -632,16 +666,21 @@ export function McpAppPageView({
   );
   const state = pagesQuery.data;
   const policy = useManagedPolicy(environmentId);
-  const managedPropertyAppId =
+  const hidden = settings?.mcpAppPages.hidden ?? NO_HIDDEN_APPS;
+  const managedApp =
     hosted &&
     canOperate &&
     state?._tag === "ready" &&
     state.server === "executor" &&
     isManagedExecutor(settings, policy)
-      ? findPropertyApp(state.apps)?.id
+      ? findProjectApp(state.apps.filter((entry) => !hidden.includes(entry.id)))
+      : undefined;
+  const managedPropertyAppId = managedApp?.showPropertyTool ? managedApp.id : undefined;
+  const intakePage =
+    !managedPropertyAppId && isPlanaAuthConfigured() && resolvePolicyApiUrl()
+      ? (managedApp?.overviewTool ?? undefined)
       : undefined;
   const connection = settings === null ? null : mcpAppPagesConnectionKey(settings);
-  const hidden = settings?.mcpAppPages.hidden ?? NO_HIDDEN_APPS;
   const propertyAppId =
     canOperate && state?._tag === "ready" && state.server === "executor"
       ? findPropertyApp(state.apps.filter((entry) => !hidden.includes(entry.id)))?.id
@@ -697,27 +736,23 @@ export function McpAppPageView({
   const resolvedActive =
     outcome?._tag === "Ready" ? outcome.frame : sameRecord ? active : undefined;
   const pageResult = resolvedActive?.toolCall.result;
+  const identity = casePageIdentity(pageTool, sidebarArguments);
   const caseResult =
     background || appHidden ? null : caseResultForPage(environmentId, pageTool, sidebarArguments);
+  const content = pageResult?.structuredContent;
+  const data = content && typeof content === "object" && "case" in content ? content.case : content;
+  const candidate = caseResult && identity ? decodeProjectCase(data)[0] : undefined;
+  const project =
+    candidate && candidate.desk === identity?.desk && candidate.key === identity.key
+      ? candidate
+      : null;
+  const currentCase = project ? data : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- projectSidebarState shares the visible frame result with the sidebar, independently of navigation
   useLayoutEffect(() => {
     if (!caseResult || (!pageResult && !failureMessage)) return;
-    const data = pageResult?.structuredContent;
-    appAtomRegistry.set(caseResult, {
-      case: data && typeof data === "object" && "case" in data ? data.case : null,
-    });
+    appAtomRegistry.set(caseResult, { case: currentCase });
     return () => appAtomRegistry.set(caseResult, null);
-  }, [caseResult, pageResult, failureMessage]);
-  const content = pageResult?.structuredContent;
-  const project =
-    hosted &&
-    canOperate &&
-    caseResult &&
-    content &&
-    typeof content === "object" &&
-    "case" in content
-      ? decodeProjectCase(content.case)[0]
-      : undefined;
+  }, [caseResult, pageResult, failureMessage, currentCase]);
   const reopen = () => {
     mcpAppPages.reopen(appAtomRegistry, environmentId, wantKey);
   };
@@ -732,17 +767,10 @@ export function McpAppPageView({
   });
   const shown = displayActive !== undefined && failureMessage === null;
   const displayedProject =
-    shown &&
-    project &&
-    !project.deletedAt &&
-    isContext(sidebarArguments) &&
-    project.key === sidebarArguments.key &&
-    project.desk === sidebarArguments.desk
-      ? project
-      : null;
+    hosted && canOperate && shown && project && !project.deletedAt ? project : null;
   const projectApp =
-    hosted && found && state?._tag === "ready" && state.server === "executor"
-      ? findPropertyApp([found.app])
+    hosted && !appHidden && found && state?._tag === "ready" && state.server === "executor"
+      ? findProjectApp([found.app])
       : null;
   const [visit] = useState(createPageVisitTracker);
   const visibleCall =
@@ -906,6 +934,7 @@ export function McpAppPageView({
                 entry={entry}
                 active={visible && !switchingInPlace}
                 managedPropertyAppId={managedPropertyAppId}
+                intakePage={intakePage}
                 propertyAppId={propertyAppId}
                 state={state}
                 hidden={hidden}

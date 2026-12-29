@@ -97,6 +97,12 @@ import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/older
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
 import { ProjectPropertyAction, PropertyDialog } from "./ProjectPropertyAction";
+import { randomUUID } from "../lib/utils";
+import { useManagedPolicy } from "../state/managedPolicy";
+import { serverEnvironment } from "../state/server";
+import { MunicipalIntake } from "./MunicipalIntake";
+import { isManagedExecutor } from "./pageConfirmation";
+import { resolvePolicyApiUrl } from "./policyApiUrl";
 import { FolderImport } from "./FolderImport";
 import {
   OPEN_PROJECTS,
@@ -111,6 +117,7 @@ import {
   isExecutorAppLink,
   linkedCase,
   caseIssueKey,
+  casePageArgs,
   decodeProjectCase,
   decodeProjectCases,
   decodeProperties,
@@ -616,7 +623,9 @@ function AppsSection(props: {
     pages: app.pages.filter((page) => !links.includes(page)),
   }));
   const showUpload =
-    canOpenPages && !links.some((page) => page.pageTool === props.target.app.filesTool);
+    canOpenPages &&
+    !!props.target.app.showPropertyTool &&
+    !links.some((page) => page.pageTool === props.target.app.filesTool);
   if (
     !showUpload &&
     !apps.some((app) => app.rows.length || app.pages.some((page) => page.sidebar)) &&
@@ -644,18 +653,22 @@ function AppsSection(props: {
   );
 }
 
+const noItems = Atom.make(AsyncResult.success({ items: [] }));
 function useAppItems<A>(
   target: PlanaSidebarTarget,
   name: string,
   args: Readonly<Record<string, unknown>>,
   decode: (structured: unknown) => ReadonlyArray<A>,
+  enabled = true,
 ) {
   const gt = useGT();
-  const result = useAtomValue(appTool(target.environmentId, target.app.showCaseTool, name, args));
+  const result = useAtomValue(
+    enabled ? appTool(target.environmentId, target.app.showCaseTool, name, args) : noItems,
+  );
   const livePage = AsyncResult.getOrElse(result, () => null);
   const loading = AsyncResult.isInitial(result) || result.waiting;
   const cacheKey = sidebarCacheKey(target.environmentId, name, args);
-  useCacheSidebarValue(cacheKey, livePage);
+  useCacheSidebarValue(enabled ? cacheKey : undefined, livePage);
   const page = livePage ?? (loading ? readCachedSidebarTool(cacheKey) : null);
   const more = page && typeof page === "object" && "nextCursor" in page && page.nextCursor;
   return {
@@ -694,15 +707,17 @@ function ProjectRow(props: {
       <SidebarMenuButton size="sm" onClick={() => props.onOpen(project)}>
         <FolderIcon className="size-4" />
         <span className="min-w-0 flex-1 truncate">{project.title}</span>
-        <span className="sr-only">
-          {gt`${plural(
-            { count },
-            {
-              one: part`${{ count }} property`,
-              other: part`${{ count }} properties`,
-            },
-          )}`}
-        </span>
+        {project.properties && (
+          <span className="sr-only">
+            {gt`${plural(
+              { count },
+              {
+                one: part`${{ count }} property`,
+                other: part`${{ count }} properties`,
+              },
+            )}`}
+          </span>
+        )}
       </SidebarMenuButton>
       {props.star}
     </SidebarMenuItem>
@@ -775,7 +790,7 @@ function useOpenProject(
     await router.navigate({
       to: "/$environmentId/pages/$pageTool",
       params: { environmentId, pageTool: app.showCaseTool },
-      search: { args: { desk: project.desk, key: project.key } },
+      search: { args: casePageArgs(app, project.desk, project.key) },
     });
   };
 }
@@ -791,6 +806,7 @@ function usePropertyList(target: PlanaSidebarTarget, includeArchived = false) {
     `${target.app.id}.properties.list`,
     includeArchived ? { includeArchived: true } : {},
     decodeProperties,
+    !!target.app.showPropertyTool,
   );
   // Older property apps expose the archive state on records instead of a list flag.
   const supportsUpdates =
@@ -1005,6 +1021,7 @@ function propertyReference(
   { environmentId, app }: PlanaSidebarTarget,
   property: PropertySelection,
 ) {
+  if (!app.showPropertyTool) throw new Error("Missing property page");
   return mcpAppResourceContextRecord(
     {
       environmentId,
@@ -1064,9 +1081,9 @@ function PropertyRow({
     <>
       <PageRow
         environmentId={environmentId}
-        pageTool={app.showPropertyTool}
+        pageTool={ref.pageTool}
         args={ref.arguments}
-        readOnly={isReadOnlyPageTool(target.apps, app.showPropertyTool)}
+        readOnly={isReadOnlyPageTool(target.apps, ref.pageTool)}
         icon={<Building2Icon className="size-4" />}
         label={property.title}
         detail={property.subtitle ?? undefined}
@@ -1459,7 +1476,9 @@ function usePropertyEntries(props: RootProps) {
     target: { kind: "property", id: property.id, title: property.title },
     id: "property:" + property.id,
     title: [property.title, property.subtitle].join(" "),
-    active: link(app.showPropertyTool, undefined, { args: { id: property.id } }).isActive,
+    active:
+      !!app.showPropertyTool &&
+      link(app.showPropertyTool, undefined, { args: { id: property.id } }).isActive,
     render: (visit, star) => (
       <PropertyRow
         supportsUpdates={properties.supportsUpdates}
@@ -1490,7 +1509,40 @@ function usePropertyEntries(props: RootProps) {
 
 function SignedInRoot(props: RootProps) {
   const { userId, orgId } = usePlanaAuth();
-  return <RootView {...props} account={[userId, orgId]} />;
+  return <RootView key={JSON.stringify([userId, orgId])} {...props} account={[userId, orgId]} />;
+}
+
+function NewCaseAction({ target, pageTool }: { target: PlanaSidebarTarget; pageTool: string }) {
+  const { environmentId, app } = target;
+  const gt = useGT();
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+  const policy = useManagedPolicy(environmentId);
+  const [folder, setFolder] = useState<string | null>(null);
+  if (!isManagedExecutor(settings, policy) || !isPlanaAuthConfigured() || !resolvePolicyApiUrl())
+    return null;
+  const label = gt`New case`;
+  return (
+    <>
+      <Button
+        aria-label={label}
+        title={label}
+        size="icon-xs"
+        variant="ghost"
+        onClick={() => setFolder("Projects/" + randomUUID())}
+      >
+        <PlusIcon className="size-3.5" />
+      </Button>
+      {folder && (
+        <MunicipalIntake
+          environmentId={environmentId}
+          app={app.id}
+          pageTool={pageTool}
+          folder={folder}
+          close={() => setFolder(null)}
+        />
+      )}
+    </>
+  );
 }
 
 function RootView(props: RootProps & { account?: readonly (string | null)[] }) {
@@ -1547,7 +1599,7 @@ function RootView(props: RootProps & { account?: readonly (string | null)[] }) {
               <PageRow
                 environmentId={environmentId}
                 pageTool={app.showCaseTool}
-                args={{ desk: saved.desk, key: saved.key }}
+                args={casePageArgs(app, saved.desk, saved.key)}
                 readOnly={isReadOnlyPageTool(target.apps, app.showCaseTool)}
                 icon={<FolderIcon className="size-4" />}
                 label={saved.title}
@@ -1587,6 +1639,20 @@ function RootView(props: RootProps & { account?: readonly (string | null)[] }) {
           onCreate={openProject}
         />
       ) : null}
+      {!app.showPropertyTool && app.overviewTool && (
+        <SidebarGroup>
+          <SidebarMenu>
+            <PageRow
+              environmentId={environmentId}
+              pageTool={app.overviewTool}
+              readOnly={isReadOnlyPageTool(target.apps, app.overviewTool)}
+              icon={<LayoutDashboardIcon className="size-4" />}
+              label={gt`Case dashboard`}
+              onClick={props.onNavigate}
+            />
+          </SidebarMenu>
+        </SidebarGroup>
+      )}
       {favorites.length > 0 && (
         <SidebarCollection
           section="favorites"
@@ -1597,52 +1663,57 @@ function RootView(props: RootProps & { account?: readonly (string | null)[] }) {
       )}
       <SidebarCollection
         section="projects"
-        title={gt`Projects`}
+        title={app.showPropertyTool ? gt`Projects` : gt`Cases`}
         shortcuts={shortcuts}
         entries={projects}
         action={
-          <Button
-            aria-label={gt`New project`}
-            size="icon-xs"
-            variant="ghost"
-            disabled={!canOperate}
-            onClick={() => setCreating("project")}
-          >
-            <PlusIcon className="size-3.5" />
-          </Button>
+          app.showPropertyTool ? (
+            <Button
+              aria-label={gt`New project`}
+              size="icon-xs"
+              variant="ghost"
+              disabled={!canOperate}
+              onClick={() => setCreating("project")}
+            >
+              <PlusIcon className="size-3.5" />
+            </Button>
+          ) : canOperate && target.server === "executor" && app.overviewTool ? (
+            <NewCaseAction key={app.id} target={target} pageTool={app.overviewTool} />
+          ) : null
         }
-
-        showAll={overviewLink(app.overviewTool)}
+        showAll={app.showPropertyTool ? overviewLink(app.overviewTool) : undefined}
         more={cases.more && <ActionRow {...cases.more} />}
         empty={
           cases.loading ? (
             <LoadingRows />
           ) : (
             <EmptyRow>
-              <T>No open projects.</T>
+              {app.showPropertyTool ? <T>No open projects.</T> : <T>No open cases.</T>}
             </EmptyRow>
           )
         }
         after={<ClosedProjects target={target} onOpen={openProject} />}
       />
-      <SidebarCollection
-        section="properties"
-        {...properties}
-        shortcuts={shortcuts}
-        showAll={overviewLink(app.propertyOverviewTool)}
-        action={
-          <Button
-            aria-label={gt`New property`}
-            title={gt`New property`}
-            size="icon-xs"
-            variant="ghost"
-            disabled={!canOperate}
-            onClick={() => setCreating("property")}
-          >
-            <PlusIcon className="size-3.5" />
-          </Button>
-        }
-      />
+      {app.showPropertyTool && (
+        <SidebarCollection
+          section="properties"
+          {...properties}
+          shortcuts={shortcuts}
+          showAll={overviewLink(app.propertyOverviewTool)}
+          action={
+            <Button
+              aria-label={gt`New property`}
+              title={gt`New property`}
+              size="icon-xs"
+              variant="ghost"
+              disabled={!canOperate}
+              onClick={() => setCreating("property")}
+            >
+              <PlusIcon className="size-3.5" />
+            </Button>
+          }
+        />
+      )}
       <AppsSection target={target} onNavigate={props.onNavigate} />
       <PlanaSharedChats />
       <SidebarCollection {...chats} shortcuts={shortcuts} />
@@ -1824,7 +1895,7 @@ function ProjectView(props: {
     }
   };
 
-  const caseArgs = { desk: props.desk, key: props.caseKey };
+  const caseArgs = casePageArgs(app, props.desk, props.caseKey);
   const caseReadOnly = isReadOnlyPageTool(target.apps, app.showCaseTool);
   const prefetchCase = () =>
     prefetchAppPage(caseReadOnly, {
@@ -1845,7 +1916,7 @@ function ProjectView(props: {
         <SidebarMenu>
           <ActionRow
             icon={<ArrowLeftIcon className="size-4" />}
-            label={gt`All projects`}
+            label={app.showPropertyTool ? gt`All projects` : gt`Case dashboard`}
             onClick={backToProjects}
             onPrefetch={prefetchOverview}
           />
@@ -1881,7 +1952,7 @@ function ProjectView(props: {
                 {project?.title ?? props.title}
               </span>
             )}
-            {project && canOperate && !project.deletedAt && (
+            {project && app.showPropertyTool && canOperate && !project.deletedAt && (
               <ProjectActions
                 menu={row.menu}
                 project={project}
@@ -1890,7 +1961,7 @@ function ProjectView(props: {
               />
             )}
           </div>
-          {project && (
+          {project && app.showPropertyTool && (
             <span className="text-muted-foreground text-xs">
               {gt`${plural(
                 { count: properties.length },
@@ -1968,39 +2039,41 @@ function ProjectView(props: {
           ))}
         </SidebarMenu>
       </SidebarSection>
-      <SidebarSection
-        section="project-properties"
-        title={<T>Properties</T>}
-        action={properties.length > 0 ? linkProperty : null}
-      >
-        {properties.length === 0 && linkProperty ? (
-          <div className="px-2 py-1">{linkProperty}</div>
-        ) : null}
-        <SidebarMenu>
-          {properties.map((property) => (
-            <PropertyRow
-              supportsUpdates={supportsUpdates}
-              key={property.id}
-              target={target}
-              property={property}
-              project={project}
-              onNavigate={() => {
-                if (project)
-                  appAtomRegistry.set(
-                    planaSidebarView(environmentId, app.id),
-                    openProjectView(project),
-                  );
-                props.onNavigate();
-              }}
-            />
-          ))}
-          {project && properties.length === 0 && !linkProperty ? (
-            <EmptyRow>
-              <T>No linked properties.</T>
-            </EmptyRow>
+      {app.showPropertyTool && (
+        <SidebarSection
+          section="project-properties"
+          title={<T>Properties</T>}
+          action={properties.length > 0 ? linkProperty : null}
+        >
+          {properties.length === 0 && linkProperty ? (
+            <div className="px-2 py-1">{linkProperty}</div>
           ) : null}
-        </SidebarMenu>
-      </SidebarSection>
+          <SidebarMenu>
+            {properties.map((property) => (
+              <PropertyRow
+                supportsUpdates={supportsUpdates}
+                key={property.id}
+                target={target}
+                property={property}
+                project={project}
+                onNavigate={() => {
+                  if (project)
+                    appAtomRegistry.set(
+                      planaSidebarView(environmentId, app.id),
+                      openProjectView(project),
+                    );
+                  props.onNavigate();
+                }}
+              />
+            ))}
+            {project && properties.length === 0 && !linkProperty ? (
+              <EmptyRow>
+                <T>No linked properties.</T>
+              </EmptyRow>
+            ) : null}
+          </SidebarMenu>
+        </SidebarSection>
+      )}
     </>
   );
 }

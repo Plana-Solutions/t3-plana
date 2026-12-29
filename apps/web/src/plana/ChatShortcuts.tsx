@@ -25,7 +25,7 @@ export function ChatShortcuts({
   const shortcuts = [
     {
       pageTool: app.overviewTool,
-      label: gt`All projects`,
+      label: app.showPropertyTool ? gt`All projects` : gt`Case dashboard`,
       tint: "text-attention",
       drawing: (
         <>

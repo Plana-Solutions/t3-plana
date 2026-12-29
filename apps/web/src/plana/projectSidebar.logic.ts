@@ -18,7 +18,30 @@ export interface PropertyApp {
   readonly propertyOverviewTool?: string;
   readonly showCaseTool: string;
   readonly filesTool?: string;
-  readonly showPropertyTool: string;
+  readonly showPropertyTool: string | null;
+}
+
+export function findProjectApp(apps: ReadonlyArray<McpAppPagesApp>): PropertyApp | null {
+  const propertyApp = findPropertyApp(apps);
+  if (propertyApp) return propertyApp;
+  for (const app of apps) {
+    const showCaseTool = `${app.id}.show_case`;
+    const overviewTool = `${app.id}.overview`;
+    if (
+      app.projectTool === showCaseTool &&
+      app.pages.some((page) => page.pageTool === showCaseTool && page.readOnly) &&
+      app.pages.some((page) => page.pageTool === overviewTool && page.sidebar && page.readOnly) &&
+      ["properties.suggest", "properties.resolve"].every((name) =>
+        app.pages.some((page) => page.pageTool === app.id + "." + name && page.readOnly),
+      )
+    )
+      return { id: app.id, showCaseTool, overviewTool, showPropertyTool: null };
+  }
+  return null;
+}
+
+export function casePageArgs(app: PropertyApp, desk: string, key: string) {
+  return app.showPropertyTool ? { desk, key } : { project: { app: app.id, desk, key } };
 }
 
 export function findPropertyApp(
@@ -52,7 +75,11 @@ export function sidebarAppEntries(entry: McpAppPagesApp, primary: PropertyApp): 
     tool === primary.overviewTool || tool === primary.propertyOverviewTool;
   return {
     ...entry,
-    pages: entry.pages.filter((page) => !isOverview(page.pageTool)),
+    pages: entry.pages.filter(
+      (page) =>
+        !isOverview(page.pageTool) &&
+        (primary.showPropertyTool !== null || page.pageTool !== primary.showCaseTool),
+    ),
     rows: entry.rows.filter(
       (row) =>
         !isOverview(row.pageTool) &&

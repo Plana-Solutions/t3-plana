@@ -9,7 +9,12 @@ import { prefetchAppPage } from "../mcpAppPages/McpAppPagesSidebarGroup";
 import { useDocumentTarget, localDocumentsEnabled } from "./localDocuments/LocalDocumentsButton";
 import { ThreadDetailsCard } from "../components/chat/ThreadDetailsCard";
 import { useRightPanelStore } from "../rightPanelStore";
-import { isReadOnlyPageTool, type ProjectCase, type PropertyApp } from "./projectSidebar.logic";
+import {
+  casePageArgs,
+  isReadOnlyPageTool,
+  type ProjectCase,
+  type PropertyApp,
+} from "./projectSidebar.logic";
 
 type Props = Pick<ComponentProps<typeof ThreadDetailsCard>, "threadRef" | "anchor" | "handle"> & {
   readonly app: PropertyApp;
@@ -28,6 +33,8 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
   const documents = useDocumentTarget(environmentId);
   const library = documents?.projectTool;
   const browserLibrary = localDocumentsEnabled && documents !== null && !documents.app;
+  const propertyTool = app.showPropertyTool;
+  const caseArgs = casePageArgs(app, desk, key);
   const params = { environmentId, pageTool: app.showCaseTool };
   const filePage =
     app.filesTool && project.supportsCompactView
@@ -63,30 +70,31 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
               {state.displayName ?? state.name}
             </div>
           </div>
-          {properties?.map((property) => {
-            const prefetch = () =>
-              prefetchAppPage(isReadOnlyPageTool(shown, app.showPropertyTool), {
-                environmentId,
-                pageTool: app.showPropertyTool,
-                arguments: { id: property.id },
-              });
-            return (
-              <Link
-                key={property.id}
-                onClick={closePopover}
-                onPointerEnter={prefetch}
-                onFocus={prefetch}
-                preload="intent"
-                className={row}
-                to={to}
-                params={{ environmentId, pageTool: app.showPropertyTool }}
-                search={{ args: { id: property.id } }}
-              >
-                <Building2Icon />
-                <span className="truncate">{property.title}</span>
-              </Link>
-            );
-          })}
+          {propertyTool &&
+            properties?.map((property) => {
+              const prefetch = () =>
+                prefetchAppPage(isReadOnlyPageTool(shown, propertyTool), {
+                  environmentId,
+                  pageTool: propertyTool,
+                  arguments: { id: property.id },
+                });
+              return (
+                <Link
+                  key={property.id}
+                  onClick={closePopover}
+                  onPointerEnter={prefetch}
+                  onFocus={prefetch}
+                  preload="intent"
+                  className={row}
+                  to={to}
+                  params={{ environmentId, pageTool: propertyTool }}
+                  search={{ args: { id: property.id } }}
+                >
+                  <Building2Icon />
+                  <span className="truncate">{property.title}</span>
+                </Link>
+              );
+            })}
           <div className="mt-1 border-t pt-1">
             {files && (
               <Link
@@ -147,20 +155,20 @@ export function ProjectDetailsCard({ app, project, ...card }: Props) {
                 className={row}
                 to={to}
                 params={params}
-                search={{ args: { desk, key } }}
+                search={{ args: caseArgs }}
                 onClick={closePopover}
                 onPointerEnter={() =>
                   prefetchAppPage(isReadOnlyPageTool(shown, app.showCaseTool), {
                     environmentId,
                     pageTool: app.showCaseTool,
-                    arguments: { desk, key },
+                    arguments: caseArgs,
                   })
                 }
                 onFocus={() =>
                   prefetchAppPage(isReadOnlyPageTool(shown, app.showCaseTool), {
                     environmentId,
                     pageTool: app.showCaseTool,
-                    arguments: { desk, key },
+                    arguments: caseArgs,
                   })
                 }
                 preload="intent"

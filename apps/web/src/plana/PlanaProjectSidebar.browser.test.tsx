@@ -27,6 +27,7 @@ import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { makeThreadFixture } from "../test-fixtures";
 import { PlanaProjectSidebar, ProjectTrash, usePlanaChat } from "./PlanaProjectSidebar";
 import {
+  findProjectApp,
   findPropertyApp,
   sidebarAppEntries,
   openProjectView,
@@ -35,6 +36,7 @@ import {
 } from "./projectSidebar.logic";
 import {
   appTool,
+  caseResultForPage,
   showMoreItems,
   changeProject,
   saveProperty,
@@ -97,7 +99,13 @@ vi.mock(import("./projectSidebarState"), async (original) => {
 const environmentId = EnvironmentId.make("env-spike");
 const hiddenProjectId = ProjectId.make("plana-hidden-t3-project");
 vi.mock("../auth/planaAuthConfig", { spy: true });
-vi.mock("../auth/planaAuthClient", () => ({ usePlanaAuth: () => ({ userId: null }) }));
+vi.mock("../auth/planaAuthClient", () => ({
+  usePlanaAuth: () => ({ userId: null }),
+  authClient: { useActiveOrganization: () => ({ data: { id: "example", name: "Example" } }) },
+  getPlanaToken: async () => "test",
+}));
+vi.mock("./policyApiUrl", () => ({ resolvePolicyApiUrl: () => "https://policy.example" }));
+vi.mock("./pageConfirmation", () => ({ isManagedExecutor: () => true }));
 vi.mock("../hooks/useThreadRouteTarget", () => ({ useThreadRouteTarget: vi.fn(() => null) }));
 
 const APP_ID = "zz-property-spike";
@@ -885,6 +893,96 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await screen.getByRole("button", { name: "Search · Properties" }).click();
     await expect.element(panel.getByRole("searchbox")).toHaveValue("");
     await userEvent.keyboard("{Escape}");
+  });
+
+  it("keeps municipal cases in the compact sidebar without property queries or actions", async () => {
+    using stack = new DisposableStack();
+    vi.mocked(isPlanaAuthConfigured).mockReturnValue(true);
+    stack.defer(() => vi.mocked(isPlanaAuthConfigured).mockReset());
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const municipal: McpAppPagesApp = {
+      ...apps[0]!,
+      projectTool: app.showCaseTool,
+      pages: apps[0]!.pages
+        .filter((p) => p.pageTool !== app.showPropertyTool)
+        .map((p) => ({ ...p, readOnly: true })),
+    };
+    expect(findProjectApp([municipal])).toBeNull();
+    const board = {
+      ...municipal,
+      pages: [
+        ...municipal.pages,
+        ...["properties.suggest", "properties.resolve"].map((name) => ({
+          pageTool: APP_ID + "." + name,
+          title: name,
+          resourceUri: "ui://overview",
+          sidebar: false,
+          readOnly: true as const,
+        })),
+      ],
+    };
+    const primary = findProjectApp([board])!;
+    const record = { desk: "bygglov", key: "5" };
+    const project = { app: primary.id, ...record };
+    const result = caseResultForPage(environmentId, primary.showCaseTool, { project });
+    expect(result).not.toBeNull();
+    expect(result).toBe(caseResultForPage(environmentId, primary.showCaseTool, record));
+    expect(
+      caseResultForPage(environmentId, primary.showCaseTool, {
+        ...record,
+        project: { ...project, app: "other" },
+      }),
+    ).toBeNull();
+    expect(result).not.toBe(caseResultForPage(environmentId, "other.show_case", record));
+    vi.mocked(appTool).mockClear().mockImplementation(fakeAppTool);
+    vi.mocked(useQuietThreadShells).mockReturnValue(shells);
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map() as unknown as ReturnType<typeof useServerConfigs>,
+    );
+    vi.mocked(useNewThreadHandler).mockReturnValue(vi.fn());
+    appAtomRegistry.set(planaSidebarView(environmentId, APP_ID), ROOT_VIEW);
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <SidebarProvider>
+          <PlanaProjectSidebar
+            target={{
+              ...target,
+              app: primary,
+              apps: [board],
+              sidebarApps: [sidebarAppEntries(board, primary)],
+            }}
+            onNavigate={vi.fn()}
+          />
+        </SidebarProvider>
+      </AppAtomRegistryProvider>,
+      { locale: "sv" },
+    );
+    await expect.element(screen.getByText("Ärenden", { exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "Ärendebord", exact: true }))
+      .toHaveAttribute("href", expect.stringContaining("/pages/" + app.overviewTool));
+    const toggle = screen.getByRole("button", { name: "Ärenden", exact: true });
+    await toggle.click();
+    await expect.element(screen.getByRole("link", { name: "Ärendebord" })).toBeVisible();
+    await toggle.click();
+    await screen.getByRole("button", { name: "Nytt ärende" }).click();
+    const dialog = page.getByRole("dialog", { name: "Nytt ärende" });
+    await expect.element(dialog).toBeVisible();
+    await expect.element(dialog.getByText("Fastighetsbeteckning")).toBeVisible();
+    await expect.element(dialog.getByRole("button", { name: "Välj mapp" })).toBeVisible();
+    await dialog.getByRole("button", { name: "Avbryt" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Fastigheter", { exact: true })).not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("button", { name: "Nytt projekt" }))
+      .not.toBeInTheDocument();
+    expect(
+      vi.mocked(appTool).mock.calls.some(([, , name]) => name.endsWith(".properties.list")),
+    ).toBe(false);
   });
 
   it("keeps pages shut without permission to operate", async () => {

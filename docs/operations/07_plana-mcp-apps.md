@@ -54,6 +54,13 @@ The host checks the active project and requests fresh access through `files.pres
 Keep signed URLs out of navigation and model context. For hosts without this capability,
 the app can still request a download link.
 
+### Municipal case creation
+
+A municipal app advertises read-only `properties.suggest` and `properties.resolve` pages alongside its read-only `overview` and project-aware `show_case`. The managed overview can open `ui://plana/new-case` on a user click when the host advertises
+`plana/new-case`. The sidebar opens the same form. Plana uploads files on submission and
+passes the draft ID and stored file references to the app. Executor validates the parcel and
+owns duplicate handling. File bytes and storage credentials stay outside the iframe.
+
 ### Rendering Markdown in a page
 
 When `ui/initialize` advertises `hostCapabilities.experimental["plana/render-markdown"]`,

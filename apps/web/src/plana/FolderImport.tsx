@@ -1,9 +1,20 @@
 import { isTemporaryPlanaUpload, type EnvironmentId } from "@t3tools/contracts";
 import { T, Var, useGT } from "gt-react";
-import { FolderUpIcon } from "lucide-react";
-import { Fragment, useRef, useState } from "react";
+import {
+  ChevronRightIcon,
+  FileIcon,
+  FolderIcon,
+  FolderUpIcon,
+  LockKeyholeIcon,
+  UploadIcon,
+  XIcon,
+} from "lucide-react";
+import { Fragment, useRef, useState, type DragEvent, type ReactNode } from "react";
 
 import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
+import { formatBytes } from "../lib/formatBytes";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../components/ui/collapsible";
+import { Tooltip, TooltipTrigger, TooltipPopup } from "../components/ui/tooltip";
 import { Button } from "../components/ui/button";
 import {
   Dialog,
@@ -28,18 +39,58 @@ interface Props {
   readonly header?: boolean | undefined;
   readonly destination?: {
     readonly folder: string;
+    readonly allowFolders?: boolean;
+    readonly maxFiles?: number;
     readonly title: string;
+    readonly form?: {
+      fields: ReactNode;
+      label: string;
+      disabled: boolean;
+      submit: (signal: AbortSignal) => Promise<boolean>;
+    };
     readonly close: () => void;
+    readonly onAdded?: (path: string, size: number) => void;
   };
 }
 
-function prepareFolder(orgId: string, selection: FileList, folder?: string) {
+interface PickedFile {
+  file: File;
+  relativePath: string;
+}
+
+async function readEntry(
+  entry: FileSystemEntry,
+  prefix: string,
+  files: PickedFile[],
+  signal: AbortSignal,
+): Promise<void> {
+  signal.throwIfAborted();
+  if (entry.name.startsWith(".")) return;
+  const relativePath = prefix + entry.name;
+  if (entry.isFile) {
+    const file = await new Promise<File>((resolve, reject) =>
+      (entry as FileSystemFileEntry).file(resolve, reject),
+    );
+    files.push({ file, relativePath });
+    return;
+  }
+  const reader = (entry as FileSystemDirectoryEntry).createReader();
+  while (true) {
+    const entries = await new Promise<FileSystemEntry[]>((resolve, reject) =>
+      reader.readEntries(resolve, reject),
+    );
+    if (!entries.length) return;
+    for (const child of entries) await readEntry(child, relativePath + "/", files, signal);
+  }
+}
+
+function prepareFolder(orgId: string, selection: readonly PickedFile[], folder?: string) {
   const files: { file: File; path: string }[] = [];
   const omitted: string[] = [];
   const encoder = new TextEncoder();
   const paths = new Set<string>();
-  for (const file of Array.from(selection)) {
-    const path = (folder ? folder + "/" + file.name : file.webkitRelativePath).normalize("NFC");
+  for (const { file, relativePath } of selection) {
+    const path = (folder ? folder + "/" + relativePath : relativePath).normalize("NFC");
     const parts = path.split("/");
     if (!path || isTemporaryPlanaUpload(path) || parts.some((part) => part.startsWith(".")))
       continue;
@@ -60,6 +111,90 @@ function prepareFolder(orgId: string, selection: FileList, folder?: string) {
   return { files, omitted };
 }
 
+type UploadFiles = ReturnType<typeof prepareFolder>["files"];
+
+function UploadList({
+  files,
+  prefix = "",
+  remove,
+}: {
+  files: UploadFiles;
+  prefix?: string;
+  remove: ((path: string) => void) | undefined;
+}) {
+  const gt = useGT();
+  const groups = new Map<string, UploadFiles>();
+  for (const item of files) {
+    const slash = item.path.indexOf("/", prefix.length);
+    const key = slash < 0 ? item.path : item.path.slice(0, slash + 1);
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+  return (
+    <ul>
+      {Array.from(groups, ([path, group]) => {
+        const folder = path.endsWith("/");
+        const name = path.slice(prefix.length, folder ? -1 : undefined);
+
+        const suffix = folder ? undefined : name.match(/(?:[_-]\d+)?\.[^.]+$/)?.index;
+        const label = (
+          <Tooltip>
+            <TooltipTrigger render={<span className="flex min-w-0 flex-1" />}>
+              <span className="truncate">{name.slice(0, suffix)}</span>
+              {suffix !== undefined && (
+                <span className="max-w-1/3 shrink-0 truncate">{name.slice(suffix)}</span>
+              )}
+            </TooltipTrigger>
+            <TooltipPopup variant="path">{path}</TooltipPopup>
+          </Tooltip>
+        );
+        const action = remove && (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label={gt`Remove ${{ name: path }}`}
+            onClick={() => remove(path)}
+          >
+            <XIcon />
+          </Button>
+        );
+        return (
+          <li key={path}>
+            {folder ? (
+              <Collapsible defaultOpen>
+                <div className="flex items-center gap-2">
+                  <CollapsibleTrigger className="group flex min-w-0 flex-1 items-center gap-2 py-2 text-sm font-medium">
+                    <ChevronRightIcon className="size-3 shrink-0 group-aria-expanded:rotate-90" />
+                    <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
+                    {label}
+                    <span className="ms-auto text-xs text-muted-foreground">{group.length}</span>
+                  </CollapsibleTrigger>
+                  {action}
+                </div>
+                <CollapsiblePanel animate={false}>
+                  <div className="ps-8">
+                    <UploadList files={group} prefix={path} remove={remove} />
+                  </div>
+                </CollapsiblePanel>
+              </Collapsible>
+            ) : (
+              <div className="flex items-center gap-2 py-1 text-sm">
+                <FileIcon className="size-4 shrink-0 text-muted-foreground" />
+                {label}
+                <span className="text-xs tabular-nums text-muted-foreground">
+                  {formatBytes(group[0]!.file.size)}
+                </span>
+                {action}
+              </div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 interface Progress {
   readonly added: number;
   readonly skipped: number;
@@ -71,6 +206,7 @@ export async function uploadFolder(
   { added, skipped }: Progress,
   signal: AbortSignal,
   onProgress: (progress: Progress) => void,
+  onAdded?: (path: string, size: number) => void,
 ) {
   try {
     let token = await getBearerToken();
@@ -95,8 +231,10 @@ export async function uploadFolder(
         response = await put(token);
       }
       if (response.status === 409) skipped++;
-      else if (response.status === 201) added++;
-      else return response.status;
+      else if (response.status === 201) {
+        added++;
+        onAdded?.(path, file.size);
+      } else return response.status;
       if (!signal.aborted) onProgress({ added, skipped });
     }
     return { added, skipped };
@@ -111,7 +249,30 @@ export function FolderImport(props: Props) {
 }
 
 function MemberImport(props: Props & { readonly apiUrl: string }) {
-  const { data: organization } = authClient.useActiveOrganization();
+  const gt = useGT();
+  const { data: organization, isPending } = authClient.useActiveOrganization();
+  const destination = props.destination;
+  if (!organization && !isPending && destination) {
+    return (
+      <Dialog
+        open
+        onOpenChange={(open) => {
+          if (!open) destination.close();
+        }}
+      >
+        <DialogPopup>
+          <DialogHeader>
+            <DialogTitle>{gt`Sign in again`}</DialogTitle>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={destination.close}>
+              <T>Cancel</T>
+            </Button>
+          </DialogFooter>
+        </DialogPopup>
+      </Dialog>
+    );
+  }
   return organization ? (
     <FolderPicker
       key={JSON.stringify([props.environmentId, organization.id, props.app])}
@@ -133,6 +294,8 @@ function FolderPicker(
 ) {
   const gt = useGT();
   const destination = props.destination;
+  const form = destination?.form;
+  const folderPicker = useRef<HTMLInputElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const active = useRef<AbortController | null>(null);
   const attachPicker = useStableCallback((input: HTMLInputElement | null) => {
@@ -145,10 +308,25 @@ function FolderPicker(
   const [selection, setSelection] = useState<ReturnType<typeof prepareFolder> | null>(null);
   const [progress, setProgress] = useState<Progress>({ added: 0, skipped: 0 });
   const [busy, setBusy] = useState(false);
-  const [dragActive, setDragActive] = useState(false);
+  const [reading, setReading] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const [failure, setFailure] = useState<number | null>(null);
   const files = selection?.files ?? [];
+  const overLimit = destination?.maxFiles !== undefined && files.length > destination.maxFiles;
   const done = progress.added + progress.skipped;
+  const displayPath = (path: string) =>
+    destination ? path.slice(destination.folder.length + 1) : path;
+  const remove = (path: string) => {
+    const remaining = !path
+      ? []
+      : files.filter((item) =>
+          path.endsWith("/")
+            ? !displayPath(item.path).startsWith(path)
+            : displayPath(item.path) !== path,
+        );
+    setSelection({ files: remaining, omitted: selection?.omitted ?? [] });
+    setFailure(null);
+  };
   const retryable =
     failure === null ||
     failure === 0 ||
@@ -164,49 +342,126 @@ function FolderPicker(
     destination?.close();
   };
   const start = async () => {
-    if (active.current || !files.length) return;
+    if (active.current || (!files.length && !form) || form?.disabled || overLimit || reading)
+      return;
     const controller = new AbortController();
     active.current = controller;
     setBusy(true);
     setFailure(null);
-    const result = await uploadFolder(
-      props.connection,
-      files,
-      progress,
-      controller.signal,
-      setProgress,
-    );
-    mcpAppPages.applyPagesChanged(appAtomRegistry, props.environmentId, { app: props.app });
+    const result =
+      files.length > done
+        ? await uploadFolder(
+            props.connection,
+            files,
+            progress,
+            controller.signal,
+            setProgress,
+            destination?.onAdded,
+          )
+        : progress;
+    if (controller.signal.aborted) return;
+    const uploaded = typeof result !== "number" && (!form || !result.skipped);
+    const saved = uploaded && (!form || (await form.submit(controller.signal)));
     if (controller.signal.aborted) return;
     active.current = null;
     setBusy(false);
-    if (typeof result === "number") {
-      setFailure(result);
+    if (!form || saved)
+      mcpAppPages.applyPagesChanged(appAtomRegistry, props.environmentId, { app: props.app });
+    if (!uploaded) {
+      setFailure(typeof result === "number" ? result : 409);
       return;
     }
-    const { added, skipped } = result;
-    toastManager.add({
-      type: "success",
-      title: gt`Uploaded ${{ added }} files. Skipped ${{ skipped }} existing files.`,
-    });
+    if (!saved) return;
+    if (!form) {
+      const { added, skipped } = result;
+      toastManager.add({
+        type: "success",
+        title: gt`Uploaded ${{ added }} files. Skipped ${{ skipped }} existing files.`,
+      });
+    }
     setSelection(null);
     destination?.close();
   };
-  const choose = (selected: FileList) => {
+  const choose = (selected: readonly PickedFile[]) => {
     if (busy) return;
     const batch = prepareFolder(props.connection.orgId, selected, destination?.folder);
     if (!batch.files.length && !batch.omitted.length) {
       toastManager.add({
         type: "error",
         title: destination
-          ? gt`Choose files`
+          ? gt`No files found.`
           : gt`Choose a folder with visible files up to 100 MB each.`,
       });
       return;
     }
-    setProgress({ added: 0, skipped: 0 });
     setFailure(null);
-    setSelection(batch);
+    if (!destination) {
+      setProgress({ added: 0, skipped: 0 });
+      setSelection(batch);
+      return;
+    }
+    setSelection((previous) => {
+      if (!previous) return batch;
+      const paths = new Set(previous.files.map(({ path }) => path));
+      return {
+        files: [...previous.files, ...batch.files.filter(({ path }) => !paths.has(path))],
+        omitted: [...new Set([...previous.omitted, ...batch.omitted])],
+      };
+    });
+  };
+  const dragOver = (event: DragEvent) => {
+    if (!destination || !event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = busy || reading ? "none" : "copy";
+    setDragging(!busy && !reading);
+  };
+  const drop = async (event: DragEvent) => {
+    if (!destination || !event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setDragging(false);
+    if (active.current) return;
+    // The browser revokes access to the drag data store after the synchronous event.
+    const sources = Array.from(event.dataTransfer.items)
+      .filter((item) => item.kind === "file")
+      .map((item) => item.webkitGetAsEntry?.() ?? item.getAsFile());
+    if (!sources.length) sources.push(...Array.from(event.dataTransfer.files));
+    if (
+      !destination.allowFolders &&
+      sources.some((source) => source && "isDirectory" in source && source.isDirectory)
+    ) {
+      toastManager.add({ type: "error", title: gt`Choose files` });
+      return;
+    }
+    const controller = new AbortController();
+    active.current = controller;
+    setReading(true);
+    try {
+      const picked: PickedFile[] = [];
+      for (const source of sources) {
+        if (!source) throw new Error("Unreadable file");
+        if (source instanceof File) picked.push({ file: source, relativePath: source.name });
+        else await readEntry(source, "", picked, controller.signal);
+      }
+      if (!controller.signal.aborted) choose(picked);
+    } catch {
+      if (!controller.signal.aborted) toastManager.add({ type: "error", title: gt`Upload failed` });
+    } finally {
+      if (active.current === controller) {
+        active.current = null;
+        setReading(false);
+      }
+    }
+  };
+  const pick = (input: HTMLInputElement) => {
+    choose(
+      Array.from(input.files ?? [], (file) => ({
+        file,
+        relativePath: file.webkitRelativePath || file.name,
+      })),
+    );
+    input.value = "";
   };
   const Container = props.header ? Fragment : SidebarMenuItem;
   const trigger = (
@@ -222,10 +477,7 @@ function FolderPicker(
       multiple
       ref={attachPicker}
       {...(destination ? {} : { webkitdirectory: "" })}
-      onChange={(event) => {
-        if (event.currentTarget.files) choose(event.currentTarget.files);
-        event.currentTarget.value = "";
-      }}
+      onChange={(event) => pick(event.currentTarget)}
     />
   );
   return (
@@ -252,68 +504,100 @@ function FolderPicker(
       <Dialog
         open={!!destination || selection !== null}
         onOpenChange={(open) => {
-          if (!open) close();
+          if (!open && !(form && busy)) close();
         }}
       >
-        <DialogPopup>
+        <DialogPopup
+          showCloseButton={!form || !busy}
+          onDragEnterCapture={dragOver}
+          onDragOverCapture={dragOver}
+          onDragLeaveCapture={(event) => {
+            if (
+              event.relatedTarget instanceof Node &&
+              event.currentTarget.contains(event.relatedTarget)
+            )
+              return;
+            setDragging(false);
+          }}
+          onDropCapture={drop}
+        >
           <DialogHeader>
             <DialogTitle>{destination ? destination.title : <T>Upload folder</T>}</DialogTitle>
           </DialogHeader>
           <DialogPanel>
-            <p className="break-all font-medium">
-              {destination?.folder ?? (files[0]?.path ?? selection?.omitted[0])?.split("/")[0]}
-            </p>
-            <p>
-              <T>
-                Everyone in <Var>{props.organizationName}</Var> can read these files. Existing files
-                are skipped.
-              </T>
-            </p>
+            {form && (
+              <fieldset disabled={busy} className="mb-4 min-w-0">
+                {form.fields}
+              </fieldset>
+            )}
+            {!destination && (
+              <p className="break-all font-medium">
+                {(files[0]?.path ?? selection?.omitted[0])?.split("/")[0]}
+              </p>
+            )}
             {destination && (
               <div
-                className="my-4 flex flex-col items-center gap-2 rounded-lg border border-dashed p-6 text-sm data-dragging:border-primary data-dragging:bg-primary/10"
-                data-dragging={dragActive ? "" : undefined}
-                onDragOver={(event) => {
-                  event.preventDefault();
-                  const allowed = !busy && event.dataTransfer.types.includes("Files");
-                  event.dataTransfer.dropEffect = allowed ? "copy" : "none";
-                  setDragActive(allowed);
-                }}
-                onDragLeave={(event) => {
-                  if (
-                    event.relatedTarget instanceof Node &&
-                    event.currentTarget.contains(event.relatedTarget)
-                  )
-                    return;
-                  setDragActive(false);
-                }}
-                onDrop={(event) => {
-                  setDragActive(false);
-                  event.preventDefault();
-                  event.stopPropagation();
-                  if (busy || !event.dataTransfer.files.length) return;
-                  if (
-                    Array.from(event.dataTransfer.items).some(
-                      (item) => item.webkitGetAsEntry?.()?.isDirectory,
-                    )
-                  ) {
-                    toastManager.add({ type: "error", title: gt`Choose files` });
-                    return;
-                  }
-                  choose(event.dataTransfer.files);
-                }}
+                data-dragging={dragging || undefined}
+                className="flex flex-col items-center gap-2 rounded-lg border border-dashed p-4 text-sm data-dragging:border-primary data-dragging:bg-accent"
               >
                 {input}
-                <Button variant="outline" disabled={busy} onClick={() => picker.current?.click()}>
-                  <T>Choose files</T>
-                </Button>
-                <T>Drop files to attach</T>
-
-                <ul className="max-h-32 overflow-auto break-all">
-                  {files.map(({ path }) => (
-                    <li key={path}>{path.split("/").pop()}</li>
-                  ))}
-                </ul>
+                <UploadIcon className="size-5 text-muted-foreground" />
+                {reading ? (
+                  <T>Loading…</T>
+                ) : destination.allowFolders ? (
+                  <T>Drop files or folders here</T>
+                ) : (
+                  <T>Drop files to attach</T>
+                )}
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button
+                    variant="outline"
+                    disabled={busy || reading}
+                    onClick={() => picker.current?.click()}
+                  >
+                    <T>Choose files</T>
+                  </Button>
+                  {destination.allowFolders && (
+                    <>
+                      <input
+                        type="file"
+                        hidden
+                        multiple
+                        {...{ webkitdirectory: "" }}
+                        ref={folderPicker}
+                        onChange={(event) => pick(event.currentTarget)}
+                      />
+                      <Button
+                        variant="outline"
+                        disabled={busy || reading}
+                        onClick={() => folderPicker.current?.click()}
+                      >
+                        <T>Choose folder</T>
+                      </Button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+            {destination && files.length > 0 && (
+              <div className="mt-4">
+                <div className="mb-1 flex items-center justify-between text-xs text-muted-foreground">
+                  <span>
+                    <T>Files</T> ({files.length}) ·{" "}
+                    {formatBytes(files.reduce((sum, item) => sum + item.file.size, 0))}
+                  </span>
+                  {!busy && !reading && done === 0 && (
+                    <Button variant="ghost" size="xs" onClick={() => remove("")}>
+                      <T>Clear selection</T>
+                    </Button>
+                  )}
+                </div>
+                <div className="max-h-64 overflow-auto">
+                  <UploadList
+                    files={files.map(({ file, path }) => ({ file, path: displayPath(path) }))}
+                    remove={busy || reading || done > 0 ? undefined : remove}
+                  />
+                </div>
               </div>
             )}
             {selection && selection.omitted.length > 0 && (
@@ -321,17 +605,36 @@ function FolderPicker(
                 <p>{gt`Skipped because of size (over 100 MB) or invalid path`}</p>
                 <ul className="max-h-32 overflow-auto break-all text-muted-foreground">
                   {selection.omitted.map((name) => (
-                    <li key={name}>{name}</li>
+                    <li key={name}>{displayPath(name)}</li>
                   ))}
                 </ul>
               </div>
             )}
-            {files.length > 0 && (
-              <div className="mt-3 text-muted-foreground text-sm">
-                {done} / {files.length}
-                {(busy || failure !== null) && <p className="break-all">{files[done]?.path}</p>}
+            {overLimit && (
+              <p role="alert" className="mt-2 text-sm text-destructive">
+                {files.length} / {destination.maxFiles} <T>Files</T>
+              </p>
+            )}
+            {files.length > 0 && (busy || failure !== null) && (
+              <div
+                role="status"
+                className="mt-3 flex items-center gap-2 text-xs text-muted-foreground"
+              >
+                <span className="truncate">{displayPath(files[done]?.path ?? "")}</span>
+                <span className="ms-auto shrink-0 tabular-nums">
+                  {done} / {files.length}
+                </span>
               </div>
             )}
+            <div className="mt-4 flex items-start gap-2 text-xs text-muted-foreground">
+              <LockKeyholeIcon className="mt-0.5 size-3 shrink-0" />
+              <p>
+                <T>
+                  Everyone in <Var>{props.organizationName}</Var> can read these files. Existing
+                  files are skipped.
+                </T>
+              </p>
+            </div>
             {failure !== null && (
               <p role="alert" className="mt-2 text-destructive text-sm">
                 {failure === 404 || failure === 503
@@ -344,12 +647,25 @@ function FolderPicker(
             )}
           </DialogPanel>
           <DialogFooter>
-            <Button variant="outline" onClick={close}>
+            <Button variant="outline" disabled={!!form && busy} onClick={close}>
               <T>Cancel</T>
             </Button>
-            {files.length > 0 && retryable && (
-              <Button disabled={busy} onClick={() => void start()}>
-                {failure !== null ? (
+            {(!!form || files.length > 0) && retryable && (
+              <Button
+                disabled={busy || reading || overLimit || form?.disabled}
+                onClick={() => void start()}
+              >
+                {form ? (
+                  busy ? (
+                    done < files.length ? (
+                      gt`Uploading…`
+                    ) : (
+                      gt`Creating case…`
+                    )
+                  ) : (
+                    form.label
+                  )
+                ) : failure !== null ? (
                   gt`Retry`
                 ) : busy ? (
                   gt`Uploading…`

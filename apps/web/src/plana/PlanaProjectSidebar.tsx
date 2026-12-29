@@ -1745,6 +1745,30 @@ function ProjectActions({
   );
 }
 
+function LinkedProperties({
+  target,
+  project,
+  onNavigate,
+}: RootProps & { readonly project: ProjectCase }) {
+  const { supportsUpdates } = usePropertyList(target);
+  return project.properties?.map((property) => (
+    <PropertyRow
+      key={property.id}
+      supportsUpdates={supportsUpdates}
+      target={target}
+      property={property}
+      project={project}
+      onNavigate={() => {
+        appAtomRegistry.set(
+          planaSidebarView(target.environmentId, target.app.id),
+          openProjectView(project),
+        );
+        onNavigate();
+      }}
+    />
+  ));
+}
+
 function ProjectView(props: {
   readonly desk: string;
   readonly target: PlanaSidebarTarget;
@@ -1790,7 +1814,6 @@ function ProjectView(props: {
             hidingAnywhere,
           ),
         });
-  const { supportsUpdates } = usePropertyList(target);
   const properties = project?.properties ?? [];
   const linkProperty =
     project?.supportsPropertyLinks && !project.deletedAt && canOperate ? (
@@ -1977,23 +2000,9 @@ function ProjectView(props: {
           <div className="px-2 py-1">{linkProperty}</div>
         ) : null}
         <SidebarMenu>
-          {properties.map((property) => (
-            <PropertyRow
-              supportsUpdates={supportsUpdates}
-              key={property.id}
-              target={target}
-              property={property}
-              project={project}
-              onNavigate={() => {
-                if (project)
-                  appAtomRegistry.set(
-                    planaSidebarView(environmentId, app.id),
-                    openProjectView(project),
-                  );
-                props.onNavigate();
-              }}
-            />
-          ))}
+          {project && properties.length > 0 && (
+            <LinkedProperties target={target} project={project} onNavigate={props.onNavigate} />
+          )}
           {project && properties.length === 0 && !linkProperty ? (
             <EmptyRow>
               <T>No linked properties.</T>

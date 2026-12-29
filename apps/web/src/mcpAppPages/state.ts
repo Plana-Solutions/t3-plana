@@ -1,8 +1,11 @@
 import type { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
+import { request } from "@t3tools/client-runtime/rpc";
 import {
+  createEnvironmentQueryAtomFamily,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
+  environmentSessionGenerationAtom,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -12,12 +15,14 @@ import {
   type McpAppOpenPageInput,
   type McpAppPageOpened,
   type McpAppPagesChangedEvent,
+  type McpAppPagesApp,
   type ServerSettings,
 } from "@t3tools/contracts";
 import { pageAppId, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { msg } from "gt-react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -86,9 +91,11 @@ export function createMcpAppPagesAtoms<R, E>(
   const scopedChanges = Atom.family((_key: string) => Atom.make(0));
   const changesFor = (environmentId: EnvironmentId, app?: string) =>
     scopedChanges(JSON.stringify([environmentId, app]));
+  const pageSettings = (settings: ServerSettings | null) =>
+    settings && [mcpAppPagesConnectionKey(settings), settings.mcpAppPages.hidden];
   const pagesConfig = (environmentId: EnvironmentId, rowApps?: ReadonlyArray<string>) => {
     return Atom.make((get) => {
-      const settings = get(settingsValueAtom(environmentId));
+      const settingsKey = pageSettings(get(settingsValueAtom(environmentId)));
       const catalogChange = get(catalogChanges(environmentId));
       const changes =
         rowApps === undefined
@@ -97,12 +104,93 @@ export function createMcpAppPagesAtoms<R, E>(
               get(changesFor(environmentId)),
               ...rowApps.map((app) => get(changesFor(environmentId, app))),
             ];
-      const settingsKey = settings && [
-        mcpAppPagesConnectionKey(settings),
-        settings.mcpAppPages.hidden,
-      ];
       return JSON.stringify([settingsKey, catalogChange, changes]);
     }).pipe(Atom.withLabel(`environment-data:mcp-apps:pages-config:${environmentId}`));
+  };
+  const pages = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:mcp-apps:pages",
+    tag: WS_METHODS.mcpAppsListPages,
+    refreshTrigger: ({ environmentId, input }) => pagesConfig(environmentId, input.rowApps),
+  });
+
+  type RowTarget = {
+    readonly environmentId: EnvironmentId;
+    readonly rowApps: ReadonlyArray<string>;
+  };
+  const rowScope = Atom.family(({ environmentId }: RowTarget) =>
+    Atom.map(
+      Atom.make((get) => JSON.stringify(pageSettings(get(settingsValueAtom(environmentId))))),
+      () => Symbol(),
+    ),
+  );
+  const rowVersions = Atom.family((input: RowTarget) =>
+    Atom.make((get) => ({
+      scope: get(rowScope(input)),
+      catalog: get(catalogChanges(input.environmentId)),
+      global: get(changesFor(input.environmentId)),
+      versions: input.rowApps.map((app) => get(changesFor(input.environmentId, app))),
+    })),
+  );
+  type RowSnapshot = {
+    readonly revision: Atom.Type<ReturnType<typeof rowVersions>>;
+    readonly session: number;
+    readonly server: string;
+    readonly rows: ReadonlyMap<string, McpAppPagesApp["rows"]>;
+  };
+  const batchedRows = createEnvironmentQueryAtomFamily(runtime, {
+    label: "environment-data:mcp-apps:sidebar-rows",
+    execute: Effect.fn("McpAppPages.sidebarRows")(function* (
+      input: RowTarget,
+      _emit: unknown,
+      previous: Option.Option<RowSnapshot | null>,
+    ) {
+      const registry = yield* AtomRegistry.AtomRegistry;
+      const { environmentId, rowApps } = input;
+      const revision = registry.get(rowVersions(input));
+      const session = registry.get(environmentSessionGenerationAtom(runtime, environmentId));
+      const last = Option.getOrNull(previous);
+      // Only a completed read acknowledges edits. If B interrupts A, the next batch needs both.
+      const changed =
+        last?.revision.scope === revision.scope &&
+        last.session === session &&
+        last.revision.catalog === revision.catalog &&
+        last.revision.global === revision.global
+          ? rowApps.filter((_, i) => revision.versions[i] !== last.revision.versions[i])
+          : [];
+      const result = yield* request(WS_METHODS.mcpAppsListPages, {
+        rowApps: changed.length ? changed : rowApps,
+      });
+      if (result._tag !== "ready") return null;
+      const rows = new Map(result.apps.map((app) => [app.id, app.rows]));
+      if (changed.length && last?.server === result.server) {
+        for (const id of result.rowApps ?? []) {
+          const previousRows = last.rows.get(id);
+          if (previousRows && rows.has(id)) rows.set(id, previousRows);
+        }
+      }
+      return { revision, session, server: result.server, rows };
+    }),
+    refreshTrigger: ({ input }: { readonly input: RowTarget }) => rowVersions(input),
+  });
+  const sidebarRows = (get: Atom.AtomContext, input: RowTarget, server: string) => {
+    const { environmentId, rowApps } = input;
+    if (rowApps.length === 1) {
+      const result = AsyncResult.getOrElse(
+        get(pages({ environmentId, input: { rowApps } })),
+        () => null,
+      );
+      return result?._tag === "ready" && result.server === server
+        ? new Map(result.apps.map((app) => [app.id, app.rows]))
+        : null;
+    }
+    const scope = get(rowScope(input));
+    const session = get(environmentSessionGenerationAtom(runtime, environmentId));
+    const result = AsyncResult.getOrElse(get(batchedRows({ environmentId, input })), () => null);
+    return result?.revision.scope === scope &&
+      result.session === session &&
+      result.server === server
+      ? result.rows
+      : null;
   };
   const openPage = createEnvironmentRpcCommand(runtime, {
     label: "environment-command:mcp-apps:open-page",
@@ -427,11 +515,8 @@ export function createMcpAppPagesAtoms<R, E>(
   };
 
   return {
-    pages: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:mcp-apps:pages",
-      tag: WS_METHODS.mcpAppsListPages,
-      refreshTrigger: ({ environmentId, input }) => pagesConfig(environmentId, input.rowApps),
-    }),
+    pages,
+    sidebarRows,
     invalidateRows,
     catalogChanges,
     changesFor,

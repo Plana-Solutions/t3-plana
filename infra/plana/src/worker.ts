@@ -549,6 +549,7 @@ export const layer = PolicyApi.make(
         const members = yield* Effect.promise(() =>
           context.adapter.findMany<{ id: string; organizationId: string; createdAt: Date }>({
             model: "member",
+            select: ["id", "organizationId", "createdAt"],
             where: [{ field: "userId", value: userId }],
           }),
         );
@@ -570,6 +571,7 @@ export const layer = PolicyApi.make(
         const member = yield* Effect.promise(() =>
           context.adapter.findOne<{ role: string }>({
             model: "member",
+            select: ["role"],
             where: [
               { field: "userId", value: userId },
               { field: "organizationId", value: orgId },

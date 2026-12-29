@@ -3,7 +3,7 @@ import { Link, useLocation } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import type { ThreadId, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { htmlRenderFileName } from "@t3tools/shared/htmlRender";
-import { BookmarkIcon, CheckIcon, AppWindowIcon } from "lucide-react";
+import { BookmarkIcon, CheckIcon, FileTextIcon } from "lucide-react";
 import { useState, type ComponentProps } from "react";
 import { Button } from "~/components/ui/button";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
@@ -248,7 +248,7 @@ export function DocumentLibraryButton(
   return (
     <SidebarMenuItem>
       <SidebarMenuButton size="sm" {...props}>
-        <AppWindowIcon className="size-4" />
+        <FileTextIcon className="size-4" />
         <span className="min-w-0 flex-1 truncate">{gt`Working documents`}</span>
       </SidebarMenuButton>
     </SidebarMenuItem>

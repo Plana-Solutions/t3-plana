@@ -31,6 +31,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   EllipsisIcon,
+  FileTextIcon,
   FolderIcon,
   LayoutDashboardIcon,
   MessageSquareIcon,
@@ -113,6 +114,7 @@ import {
   decodeProjectCases,
   decodeProperties,
   findPropertyApp,
+  sidebarAppEntries,
   looseChats,
   openProjectView,
   projectChats,
@@ -175,22 +177,7 @@ export function usePlanaSidebar(): PlanaSidebarTarget | PendingCatalog | null {
   return {
     environmentId,
     app,
-    sidebarApps: shown.map((other) =>
-      other.id === app.id
-        ? {
-            ...other,
-            rows: other.rows.filter(
-              (row) =>
-                row.action === "create" ||
-                (row.pageTool !== app.showCaseTool && row.pageTool !== app.showPropertyTool),
-            ),
-            pages: other.pages.filter(
-              (page) =>
-                page.pageTool !== app.overviewTool && page.pageTool !== app.propertyOverviewTool,
-            ),
-          }
-        : other,
-    ),
+    sidebarApps: shown.map((entry) => sidebarAppEntries(entry, app)),
     apps: pages.apps,
     hidden,
     server: pages.server,
@@ -573,41 +560,76 @@ function ProjectApps(props: {
   );
 }
 
+function fileLinks(target: PlanaSidebarTarget) {
+  const pages = target.sidebarApps.flatMap((app) => app.pages.filter((page) => page.sidebar));
+  const files = pages.find((page) => page.pageTool === target.app.filesTool);
+  const documents = pages.filter((page) => page.pageTool.endsWith(".artifacts.library"));
+  return files ? [files, ...documents] : documents;
+}
+
+export function PlanaFileLinks({ target, onNavigate }: RootProps) {
+  const { environmentId, app } = target;
+  const selected = useAtomValue(selectedProject({ environmentId, app }));
+  const canOpen = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  if (selected) return null;
+  const documents = browserDocuments(target, canOpen, onNavigate);
+  const links = fileLinks(target).filter((page) => page.pageTool !== documents?.pageTool);
+  if (!links.length && !documents) return null;
+  return (
+    <div className="shrink-0 border-sidebar-border border-t px-2 pt-1">
+      <SidebarMenu>
+        {links.map((page) => (
+          <PageRow
+            key={page.pageTool}
+            environmentId={environmentId}
+            pageTool={page.pageTool}
+            readOnly={page.readOnly === true}
+            icon={page.pageTool === app.filesTool ? <FolderIcon /> : <FileTextIcon />}
+            label={formatAppPageTitle(page.title, page.pageTool)}
+            onClick={onNavigate}
+          />
+        ))}
+        {documents?.item}
+      </SidebarMenu>
+    </div>
+  );
+}
+
 function AppsSection(props: {
   readonly target: PlanaSidebarTarget;
   readonly onNavigate: () => void;
 }) {
   const { environmentId } = props.target;
   const canOpenPages = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const documents = browserDocuments(props.target, canOpenPages, props.onNavigate);
+  const links = fileLinks(props.target);
+  const apps = props.target.sidebarApps.map((app) => ({
+    ...app,
+    pages: app.pages.filter((page) => !links.includes(page)),
+  }));
+  const showUpload =
+    canOpenPages && !links.some((page) => page.pageTool === props.target.app.filesTool);
+  if (
+    !showUpload &&
+    !apps.some((app) => app.rows.length || app.pages.some((page) => page.sidebar)) &&
+    !props.target.apps.some((app) => props.target.hidden.includes(app.id))
+  )
+    return null;
   return (
-    <SidebarSection
-      section="apps"
-      title={<T>Apps</T>}
-      action={
-        <ManageAppsButton
-          environmentId={environmentId}
-          server={props.target.server}
-          apps={props.target.apps}
-          hidden={props.target.hidden}
-        />
-      }
-    >
+    <SidebarSection section="apps" title={<T>Apps</T>}>
+      <ManageAppsButton
+        restoreOnly
+        environmentId={environmentId}
+        server={props.target.server}
+        apps={props.target.apps}
+        hidden={props.target.hidden}
+      />
       <AppPagesMenu
         environmentId={environmentId}
-        apps={
-          documents?.pageTool
-            ? props.target.sidebarApps.map((app) => ({
-                ...app,
-                pages: app.pages.filter((page) => page.pageTool !== documents.pageTool),
-              }))
-            : props.target.sidebarApps
-        }
+        apps={apps}
         onNavigate={props.onNavigate}
         layout="flat"
       >
-        {documents?.item}
-        {canOpenPages && <FolderImport environmentId={environmentId} app={props.target.app.id} />}
+        {showUpload && <FolderImport environmentId={environmentId} app={props.target.app.id} />}
       </AppPagesMenu>
     </SidebarSection>
   );
@@ -1940,6 +1962,7 @@ export function PlanaProjectSidebar(props: {
         </div>
       ) : (
         <McpAppPagesSidebarGroup
+          hideManageApps
           catalogOnly={target.catalogOnly === true}
           onNavigate={onNavigate}
         />

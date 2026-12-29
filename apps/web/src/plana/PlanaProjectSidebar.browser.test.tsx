@@ -28,6 +28,7 @@ import { makeThreadFixture } from "../test-fixtures";
 import { PlanaProjectSidebar, ProjectTrash, usePlanaChat } from "./PlanaProjectSidebar";
 import {
   findPropertyApp,
+  sidebarAppEntries,
   openProjectView,
   ROOT_VIEW,
   type ProjectCase,
@@ -274,7 +275,7 @@ const app = findPropertyApp(apps)!;
 const target = {
   environmentId,
   app,
-  sidebarApps: apps.filter((other) => other.id !== app.id),
+  sidebarApps: apps.map((entry) => sidebarAppEntries(entry, app)),
   apps,
   hidden: [],
   server: "executor",
@@ -375,7 +376,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await section("Checklistor").click();
     await section("Appar").click();
     await expect.element(heading("Checklistor")).not.toBeInTheDocument();
-    await expect.element(section("Hantera appar")).toBeVisible();
+    await expect.element(section("Hantera appar")).not.toBeInTheDocument();
     await userEvent.keyboard("{Enter}");
     await expect.element(section("Checklistor")).toHaveAttribute("aria-expanded", "false");
     await section("Checklistor").click();
@@ -411,7 +412,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await expect
       .element(screen.getByRole("link", { name: "Viby etapp 2 3 kvar" }))
       .toHaveAttribute("href", expect.stringContaining("row=row-viby"));
-    await expect.element(screen.getByRole("button", { name: "Hantera appar" })).toBeVisible();
+    await expect.element(section("Hantera appar")).not.toBeInTheDocument();
     expect(screen.getByText("Fastighetsöversikt").elements()).toHaveLength(0);
     await expect.element(screen.getByText("Snabbfråga om taxering")).toBeVisible();
     expect(screen.getByText("Geoteknik för Gustavshem 6").elements()).toHaveLength(0);
@@ -810,26 +811,40 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await screen.getByRole("button", { name: "Remove from favorites" }).click();
     const withOverview = {
       ...apps[0]!,
+      rows: [
+        {
+          id: "overview",
+          pageTool: APP_ID + ".property_overview",
+          title: "Fastighetsöversikt",
+          arguments: {},
+        },
+      ],
       pages: [
         ...apps[0]!.pages,
         {
           pageTool: APP_ID + ".property_overview",
-          title: "Properties",
+          title: "Fastighetsöversikt",
           resourceUri: "ui://overview",
           sidebar: true,
         },
       ],
     };
+    const primary = findPropertyApp([withOverview])!;
     await screen.rerender(
       <AppAtomRegistryProvider>
         <SidebarProvider>
           <PlanaProjectSidebar
-            target={{ ...target, app: findPropertyApp([withOverview])! }}
+            target={{
+              ...target,
+              app: primary,
+              sidebarApps: [sidebarAppEntries(withOverview, primary)],
+            }}
             onNavigate={vi.fn()}
           />
         </SidebarProvider>
       </AppAtomRegistryProvider>,
     );
+    await expect.element(screen.getByText("Fastighetsöversikt")).not.toBeInTheDocument();
     expect(
       screen
         .getByRole("link", { name: "Show all", exact: true })

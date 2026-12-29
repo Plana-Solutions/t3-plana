@@ -46,6 +46,21 @@ export function findPropertyApp(
   return null;
 }
 
+export function sidebarAppEntries(entry: McpAppPagesApp, primary: PropertyApp): McpAppPagesApp {
+  const isOverview = (tool: string) =>
+    tool === primary.overviewTool || tool === entry.id + ".property_overview";
+  return {
+    ...entry,
+    pages: entry.pages.filter((page) => !isOverview(page.pageTool)),
+    rows: entry.rows.filter(
+      (row) =>
+        !isOverview(row.pageTool) &&
+        (row.action === "create" ||
+          (row.pageTool !== primary.showCaseTool && row.pageTool !== primary.showPropertyTool)),
+    ),
+  };
+}
+
 const Text = Schema.optional(Schema.NullOr(Schema.String));
 const PropertyRef = Schema.Struct({
   id: Schema.String,

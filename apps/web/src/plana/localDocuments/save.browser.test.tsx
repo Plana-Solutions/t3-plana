@@ -159,6 +159,9 @@ it.each([false, true])(
       version: 0,
     });
     await screen.getByRole("link", { name: "Arbetsdokument" }).click();
+    await expect
+      .element(page.getByRole("button", { name: "Nytt dokument" }))
+      .not.toBeInTheDocument();
     const filter = page.getByRole("combobox");
     await expect.element(filter).toHaveTextContent("Gustavsberg");
     await expect.element(page.getByText("Entréstudie", { exact: true })).toBeVisible();

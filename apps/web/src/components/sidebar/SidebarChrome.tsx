@@ -245,7 +245,11 @@ function SidebarUtilityItem({
   );
 }
 
-const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
+  showSettingsLabel,
+}: {
+  showSettingsLabel: boolean;
+}) {
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
@@ -304,11 +308,20 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
         </SidebarMenuItem>
       ) : (
         <>
-          <SidebarUtilityItem
-            icon={<SettingsIcon />}
-            label={gt`Settings`}
-            onClick={handleSettingsClick}
-          />
+          {showSettingsLabel ? (
+            <SidebarMenuItem className="min-w-0 flex-1">
+              <SidebarMenuButton size="sm" onClick={handleSettingsClick}>
+                <SettingsIcon />
+                <span>{gt`Settings`}</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          ) : (
+            <SidebarUtilityItem
+              icon={<SettingsIcon />}
+              label={gt`Settings`}
+              onClick={handleSettingsClick}
+            />
+          )}
           {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
             <SidebarUtilityItem
               icon={<PullRequestGlyph.pullRequest />}
@@ -338,7 +351,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   );
 });
 
-export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
+export const SidebarChromeFooter = memo(function SidebarChromeFooter({
+  showSettingsLabel = false,
+}: {
+  showSettingsLabel?: boolean;
+}) {
   return (
     <SidebarFooter>
       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
@@ -347,7 +364,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
         <SidebarProviderUpdatePill />
         <SidebarUpdateArchitectureWarning />
       </div>
-      <SidebarUtilityMenu />
+      <SidebarUtilityMenu showSettingsLabel={showSettingsLabel} />
     </SidebarFooter>
   );
 });

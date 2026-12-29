@@ -39,7 +39,6 @@ import {
   DownloadIcon,
   HistoryIcon,
   BookmarkIcon,
-  PlusIcon,
   Undo2Icon,
 } from "lucide-react";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -58,7 +57,6 @@ import {
   isDocumentProject,
   projectLink,
   projectLabel,
-  emptyDraft,
   documents,
   type DocumentProject,
   type Draft,
@@ -365,23 +363,7 @@ export function LocalLibrary({
             {!draft ? (
               <>
                 <div className="space-y-1">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <h1>{gt`Working documents`}</h1>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        show({
-                          ...emptyDraft("", [{ type: "md", title: gt`Answer`, body: "" }]),
-                          links: projectId ? [projectId] : [],
-                        });
-                        setEdit(true);
-                      }}
-                    >
-                      <PlusIcon />
-                      {gt`New document`}
-                    </Button>
-                  </div>
+                  <h1>{gt`Working documents`}</h1>
                   <p className="text-muted-foreground">
                     {gt`Saved in this browser. Clearing site data removes these documents.`}
                   </p>

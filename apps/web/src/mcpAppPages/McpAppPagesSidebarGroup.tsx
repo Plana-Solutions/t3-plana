@@ -51,11 +51,13 @@ function AppPagesNotice({
 }
 
 export function ManageAppsButton({
+  restoreOnly = false,
   environmentId,
   server,
   apps,
   hidden,
 }: {
+  readonly restoreOnly?: boolean;
   readonly environmentId: EnvironmentId;
   readonly server: string;
   readonly apps: ReadonlyArray<McpAppPagesApp>;
@@ -70,12 +72,17 @@ export function ManageAppsButton({
     : !canWriteSettings
       ? gt`This connection lacks permission to change settings on this environment.`
       : undefined;
+  if (restoreOnly && !apps.some((app) => hidden.includes(app.id))) return null;
   return (
     <Popover>
       <PopoverTrigger
-        render={<Button aria-label={gt`Manage apps`} size="icon-xs" variant="ghost" />}
+        render={
+          restoreOnly ? <SidebarMenuButton size="sm" /> : <Button size="icon-xs" variant="ghost" />
+        }
+        aria-label={gt`Manage apps`}
       >
         <SlidersHorizontalIcon className="size-3.5" />
+        {restoreOnly && gt`Manage apps`}
       </PopoverTrigger>
       <PopoverPopup align="start" side="right" width="md" padding="compact">
         <div className="flex flex-col gap-1.5">
@@ -123,10 +130,12 @@ export function ManageAppsButton({
 
 function AppPagesGroup({
   catalogOnly,
+  hideManageApps,
   environmentId,
   onNavigate,
 }: {
   readonly catalogOnly?: boolean;
+  readonly hideManageApps?: boolean;
   readonly environmentId: EnvironmentId;
   readonly onNavigate: () => void;
 }): ReactNode {
@@ -149,21 +158,19 @@ function AppPagesGroup({
   const loading =
     (state === null && query.error === null) || (query.isPending && state?._tag !== "ready");
 
+  const manageApps =
+    state?._tag === "ready" && apps.length > 0 ? (
+      <ManageAppsButton
+        restoreOnly={hideManageApps === true}
+        environmentId={environmentId}
+        server={state.server}
+        apps={apps}
+        hidden={hidden}
+      />
+    ) : null;
   return (
-    <SidebarSection
-      section="apps"
-      title={<T>Apps</T>}
-      action={
-        state?._tag === "ready" && apps.length > 0 ? (
-          <ManageAppsButton
-            environmentId={environmentId}
-            server={state.server}
-            apps={apps}
-            hidden={hidden}
-          />
-        ) : null
-      }
-    >
+    <SidebarSection section="apps" title={<T>Apps</T>} action={hideManageApps ? null : manageApps}>
+      {hideManageApps && manageApps}
       {loading ? (
         <div
           role="status"
@@ -217,6 +224,7 @@ function AppPagesGroup({
 
 export function McpAppPagesSidebarGroup(props: {
   readonly catalogOnly?: boolean;
+  readonly hideManageApps?: boolean;
   readonly onNavigate: () => void;
 }): ReactNode {
   const environmentId = useAtomValue(globalEnvironmentIdAtom);

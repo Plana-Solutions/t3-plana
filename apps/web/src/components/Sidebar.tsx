@@ -276,6 +276,7 @@ import { planaNewChat, startPlanaChat } from "../plana/projectChat";
 import { useScratchProject } from "../hooks/useScratchProject";
 import {
   PlanaDrafts,
+  PlanaFileLinks,
   PlanaProjectSidebar,
   PlanaSharedChats,
   usePlanaSidebar,
@@ -4097,7 +4098,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
         </SidebarGroup>
       </SidebarContent>
-      <SidebarChromeFooter />
+      {plana?.app && (
+        <PlanaFileLinks
+          target={plana}
+          onNavigate={() => {
+            if (isMobile) setOpenMobile(false);
+          }}
+        />
+      )}
+      <SidebarChromeFooter showSettingsLabel={plana !== null} />
     </SidebarFolderDrop>
   );
 }

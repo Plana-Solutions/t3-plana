@@ -64,6 +64,7 @@ export interface McpAppSource {
   readonly callTool: (
     name: string,
     args: Record<string, unknown>,
+    structuredOnly?: boolean,
   ) => Effect.Effect<ProviderAdapter.ProviderAdapterV2McpCallToolResult, McpAppRequestError>;
   readonly readResource: (
     uri: string,
@@ -420,6 +421,7 @@ const gatewayPathOf = (appId: string, name: string) => {
 const fromGateway = (
   name: string,
   result: McpSchema.CallToolResult,
+  structuredOnly: boolean,
 ): ProviderAdapter.ProviderAdapterV2McpCallToolResult => {
   if (result.isError === true) return toCallResult(result);
   const unwrapped = unwrapExecutorCall(name, result.structuredContent);
@@ -432,7 +434,9 @@ const fromGateway = (
   }
   return {
     content:
-      unwrapped.value === undefined ? [] : [{ type: "text", text: encodeJson(unwrapped.value) }],
+      structuredOnly || unwrapped.value === undefined
+        ? []
+        : [{ type: "text", text: encodeJson(unwrapped.value) }],
     ...(unwrapped.value !== undefined ? { structuredContent: unwrapped.value } : {}),
     isError: false,
   };
@@ -929,7 +933,11 @@ const make = Effect.gen(function* () {
           tools.filter((tool) => inApp(tool.name)).map((tool) => encodeTool(tool)),
         ),
         gatewayCallable,
-        callTool: Effect.fn("McpAppPages.source.callTool")(function* (name, args) {
+        callTool: Effect.fn("McpAppPages.source.callTool")(function* (
+          name,
+          args,
+          structuredOnly = false,
+        ) {
           if (!inApp(name)) return yield* fail("tool-not-callable");
           const tool = tools.find((candidate) => candidate.name === name);
           if (tool !== undefined) return toCallResult(yield* callTool(server, tool, args));
@@ -939,6 +947,7 @@ const make = Effect.gen(function* () {
           return fromGateway(
             name,
             yield* callTool(server, gateway, { calls: { path, input: args } }),
+            structuredOnly,
           );
         }),
         readResource: (uri) =>

@@ -175,7 +175,11 @@ const make = Effect.gen(function* () {
         "tool-not-callable",
       );
     }
-    return yield* source.callTool(name, input.arguments);
+    return yield* source.callTool(
+      name,
+      input.arguments,
+      "structuredOnly" in input && input.structuredOnly,
+    );
   });
 
   const readResource = Effect.fn("McpAppRequests.readResource")(function* (

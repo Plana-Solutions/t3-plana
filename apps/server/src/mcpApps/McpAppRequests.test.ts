@@ -341,12 +341,16 @@ describe("McpAppRequests", () => {
         assert.isTrue(info.callable);
         assert.isFalse(info.readOnly);
 
-        const result = yield* requests.callTool({
+        const request = {
           pageTool: "items.show_items",
           name: "items.cases.list",
           arguments: { state: "open" },
-        });
+        };
+        const result = yield* requests.callTool(request);
         assert.deepEqual(result.structuredContent, { items: [{ state: "open" }] });
+        assert.isNotEmpty(result.content);
+        const sidebar = yield* requests.callTool({ ...request, structuredOnly: true });
+        assert.deepEqual(sidebar, { ...result, content: [] });
         assert.equal(
           yield* reason(
             requests.callTool({

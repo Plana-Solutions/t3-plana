@@ -413,7 +413,7 @@ const appToolResult = Atom.family((request: PageRequest) =>
         get.registry,
         guarded
           ? { environmentId, input: { pageTool, readOnlyName: name, arguments: args } }
-          : request,
+          : { environmentId, input: { ...request.input, structuredOnly: true } },
       ),
     );
   }).pipe(Atom.setIdleTTL("5 minutes"), Atom.withLabel(`plana:app-tool:${request.input.name}`)),

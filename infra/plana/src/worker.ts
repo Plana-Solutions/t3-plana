@@ -14,6 +14,7 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import { sharedChats } from "./sharedChats.ts";
@@ -184,7 +185,8 @@ export function applyPlanaReadOverlay(
 
 export const isDevPolicyDeployment = Effect.gen(function* () {
   const { stage, name } = yield* Alchemy.Stack;
-  return stage === "dev" && name === "PlanaPolicy" && !(yield* Alchemy.AlchemyContext).dev;
+  const context = yield* Effect.serviceOption(Alchemy.AlchemyContext);
+  return stage === "dev" && name === "PlanaPolicy" && Option.isSome(context) && !context.value.dev;
 });
 
 export const layer = PolicyApi.make(
@@ -623,6 +625,7 @@ export const layer = PolicyApi.make(
           ),
         })
       : undefined;
+    const version = stage === "dev" ? yield* Cloudflare.Workers.VersionMetadata() : undefined;
     const fetch = Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
       const { pathname } = new URL(request.url, "https://policy.plana.local");
@@ -668,12 +671,22 @@ export const layer = PolicyApi.make(
               .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
         ).pipe(Effect.provide(appLayer));
       }
-      return pathname.startsWith(`${PlanaAuth.PLANA_AUTH_BASE_PATH}/`)
-        ? yield* guardAuthRateLimit(request, pathname, {
-            allow: allowAuthRequest,
-            onAllow: auth.fetch,
-          })
-        : yield* policyFetch;
+      if (pathname.startsWith(`${PlanaAuth.PLANA_AUTH_BASE_PATH}/`)) {
+        return yield* guardAuthRateLimit(request, pathname, {
+          allow: allowAuthRequest,
+          onAllow: auth.fetch,
+        });
+      }
+      const policy = yield* policyFetch;
+      if (!version) return policy;
+      const metadata = yield* version.pipe(
+        Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+      );
+      return policy.pipe(
+        Effect.map((response) =>
+          HttpServerResponse.setHeader(response, "x-plana-version", metadata.id),
+        ),
+      );
     });
 
     return { fetch };
@@ -681,6 +694,7 @@ export const layer = PolicyApi.make(
     Effect.provide([
       Provisioning.layer,
       CloudflareD1(Provisioning.PlanaAuthDb),
+      Cloudflare.Workers.VersionMetadataBinding,
       Cloudflare.Workers.RateLimitBinding,
       Cloudflare.R2.ReadBucketBinding,
       Cloudflare.R2.WriteBucketBinding,

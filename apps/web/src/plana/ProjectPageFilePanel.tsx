@@ -48,7 +48,11 @@ function PageFile({
   const router = useRouter();
   const handleNewThread = useNewThreadHandler();
   const { openScratchProject } = useScratchProject();
-  if (view._tag !== "project" || view.desk !== file.desk || view.caseKey !== file.caseKey)
+  // ChatView matches the draft's project directly. The sidebar can be on another app.
+  if (
+    !draft &&
+    (view._tag !== "project" || view.desk !== file.desk || view.caseKey !== file.caseKey)
+  )
     return null;
   const onClose = () => appAtomRegistry.set(projectPageFile, null);
   const onNewChat =

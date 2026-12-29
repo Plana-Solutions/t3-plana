@@ -22,8 +22,8 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { assetEnvironment } from "../state/assets";
 import { useEnvironmentScope, usePreparedConnection } from "../state/session";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
-import type { ProjectFileTarget } from "./projectSidebar.logic";
-import { planaCatalog, presignProjectFile } from "./projectSidebarState";
+import { findPropertyApp, type ProjectFileTarget } from "./projectSidebar.logic";
+import { planaCatalogFor, presignProjectFile } from "./projectSidebarState";
 
 const createUrlOptions = {
   refresh: true,
@@ -54,7 +54,7 @@ export default function ProjectFilePreview(props: {
   const { environmentId, file, draft, onNewChat } = props;
   const { appId, desk, caseKey, key, name } = file;
   const gt = useGT();
-  const catalog = useAtomValue(planaCatalog);
+  const catalog = useAtomValue(planaCatalogFor(environmentId));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canRead = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const connection = usePreparedConnection(environmentId);
@@ -143,6 +143,7 @@ export default function ProjectFilePreview(props: {
     if (!html || disposition) return resolveOriginal(disposition);
     // Never navigate a project frame to untrusted HTML without the report policy.
     const url = await resolveOriginal("attachment");
+    if (!url) throw new Error(gt`Could not open file.`);
     const [{ htmlSource }, bytes] = await Promise.all([
       import("./localDocuments/NativePreview"),
       readBoundedDocument(url, AbortSignal.timeout(60_000), 26 * 1024 * 1024),
@@ -167,7 +168,8 @@ export default function ProjectFilePreview(props: {
     !canOperate ||
     (draft &&
       (catalog?.environmentId !== environmentId ||
-        catalog.app?.id !== appId ||
+        !catalog.app ||
+        !findPropertyApp(catalog.shown, appId) ||
         catalog.pages?.server !== "executor"))
   )
     return <FileSurfaceFailure message={gt`Could not open file.`} />;

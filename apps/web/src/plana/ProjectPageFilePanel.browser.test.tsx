@@ -25,11 +25,20 @@ vi.mock("./projectSidebarState", async () => {
   };
   const environmentId = "test";
   const appId = "app";
-  const view = Atom.make({ _tag: "project", ...modelContext });
+  const view = Atom.make({ _tag: "root" });
+  const catalog = Atom.make({
+    environmentId,
+    app: { id: "first" },
+    shown: ["first", appId].map((id) => ({
+      id,
+      pages: [{ pageTool: id + ".show_case" }, { pageTool: id + ".show_property" }],
+    })),
+    pages: { server: "executor" },
+  });
   return {
     projectPageFile: Atom.make({ ...modelContext, environmentId, appId }),
     planaSidebarView: () => view,
-    planaCatalog: Atom.make({ environmentId, app: { id: appId }, pages: { server: "executor" } }),
+    planaCatalogFor: () => catalog,
     presignProjectFile: async () => ({
       modelContext,
       url: "data:text/html," + encodeURIComponent("<!doctype html><h1>Project report</h1>"),
@@ -37,7 +46,7 @@ vi.mock("./projectSidebarState", async () => {
   };
 });
 
-it("restricts project HTML before rendering and attaches it to the populated draft", async ({
+it("restricts HTML from a second visible app and attaches it to the populated draft", async ({
   onTestFinished,
 }) => {
   const draft = DraftId.make("project-draft");

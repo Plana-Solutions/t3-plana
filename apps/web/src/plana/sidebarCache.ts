@@ -19,29 +19,45 @@ function storage(): Storage | null {
   }
 }
 
-function pruneSidebarStorage(store: Storage, now: number) {
-  const entries: Array<{ readonly key: string; readonly savedAt: number }> = [];
+type SidebarEntry = { readonly key: string; readonly raw: string; readonly savedAt: number };
+
+// Only reuse timestamps for identical stored strings. A reload or another writer can
+// leave entries we haven't validated, including older cache formats.
+const knownEntries = new Map<string, SidebarEntry>();
+
+function parseSidebarEntry(key: string, raw: string | null): SidebarEntry | null {
+  if (!raw) return null;
+  const parsed = JSON.parse(raw) as { savedAt?: unknown } | null;
+  return typeof parsed?.savedAt === "number" ? { key, raw, savedAt: parsed.savedAt } : null;
+}
+
+function pruneSidebarStorage(store: Storage, written: SidebarEntry) {
+  const entries: SidebarEntry[] = [];
   for (let i = store.length - 1; i >= 0; i--) {
     const key = store.key(i);
     if (!key?.startsWith(CACHE_PREFIX)) continue;
     try {
       const raw = store.getItem(key);
-      const parsed = raw ? (JSON.parse(raw) as { savedAt?: unknown } | null) : null;
-      if (typeof parsed?.savedAt !== "number" || now - parsed.savedAt >= CACHE_TTL_MS) {
+      const known = key === written.key ? written : knownEntries.get(key);
+      const entry = known?.raw === raw ? known : parseSidebarEntry(key, raw);
+      if (!entry || written.savedAt - entry.savedAt >= CACHE_TTL_MS) {
         store.removeItem(key);
       } else {
-        entries.push({ key, savedAt: parsed.savedAt });
+        entries.push(entry);
       }
     } catch {
       store.removeItem(key);
     }
   }
-  if (entries.length <= CACHE_MAX_ENTRIES) return;
-  const priority = (key: string) => (key.includes('.cases.get"') ? 0 : 1);
-  entries.sort((a, b) => priority(a.key) - priority(b.key) || a.savedAt - b.savedAt);
-  for (const entry of entries.slice(0, entries.length - CACHE_MAX_ENTRIES)) {
-    store.removeItem(entry.key);
+  if (entries.length > CACHE_MAX_ENTRIES) {
+    const priority = (key: string) => (key.includes('.cases.get"') ? 0 : 1);
+    entries.sort((a, b) => priority(a.key) - priority(b.key) || a.savedAt - b.savedAt);
+    for (const entry of entries.splice(0, entries.length - CACHE_MAX_ENTRIES)) {
+      store.removeItem(entry.key);
+    }
   }
+  knownEntries.clear();
+  for (const entry of entries) knownEntries.set(entry.key, entry);
 }
 
 function prefix(environmentId: EnvironmentId) {
@@ -64,6 +80,7 @@ export function readCachedSidebarTool(key: string): unknown {
     if (!raw) return null;
     const entry = JSON.parse(raw) as { savedAt?: unknown; value?: unknown } | null;
     if (typeof entry?.savedAt !== "number" || Date.now() - entry.savedAt >= CACHE_TTL_MS) {
+      knownEntries.delete(key);
       store.removeItem(key);
       return null;
     }
@@ -109,7 +126,7 @@ export function useCacheSidebarValue(key: string | undefined, value: unknown) {
         clearCachedSidebar();
         store.setItem(key, raw);
       }
-      pruneSidebarStorage(store, now);
+      pruneSidebarStorage(store, { key, raw, savedAt: now });
     } catch {
       // Storage may be full or disabled.
     }
@@ -117,6 +134,7 @@ export function useCacheSidebarValue(key: string | undefined, value: unknown) {
 }
 
 export function clearCachedSidebar(environmentId?: EnvironmentId): void {
+  knownEntries.clear();
   const store = storage();
   if (!store) return;
   const match = environmentId === undefined ? CACHE_PREFIX : prefix(environmentId);

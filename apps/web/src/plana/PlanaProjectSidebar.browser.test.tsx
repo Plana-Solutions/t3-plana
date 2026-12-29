@@ -773,8 +773,11 @@ describe("PlanaProjectSidebar in Chromium", () => {
     document.head.append(style);
     stack.defer(() => style.remove());
     await page.viewport(880, 850);
-    const items = Array.from({ length: 12 }, (_, i) => ({ id: String(i), title: "Building " + i }));
-    const firstPage = AsyncResult.success({ items: items.slice(0, 6), nextCursor: "second" });
+    const items = Array.from({ length: 151 }, (_, i) => ({
+      id: String(i),
+      title: "Building " + i,
+    }));
+    const firstPage = AsyncResult.success({ items: items.slice(0, 150), nextCursor: "second" });
     const many = Atom.make(firstPage);
     const projects = Atom.make(AsyncResult.success({ items: cases, nextCursor: "" }));
     vi.mocked(showMoreItems).mockImplementationOnce(() => {
@@ -809,17 +812,40 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await expect.element(screen.getByText("Building 5", { exact: true })).not.toBeInTheDocument();
     await screen.getByRole("button", { name: "Show all", exact: true }).click();
     const panel = page.getByRole("dialog", { name: "Properties" });
-    await expect.element(panel.getByRole("searchbox")).toBeVisible();
-    await panel.getByRole("button", { name: "Show more" }).click();
-    await panel.getByRole("searchbox").fill("building 11");
+    const search = panel.getByRole("searchbox");
+    const result = (index: number) =>
+      panel.getByRole("link", { name: "Building " + index, exact: true });
+    const more = panel.getByRole("button", { name: "Show more" });
+    await expect.element(result(49)).toBeVisible();
+    await expect.element(result(50)).not.toBeInTheDocument();
+    await expect.element(more).not.toBeInTheDocument();
+    result(49).element().focus();
+    await expect.element(result(50)).toBeInTheDocument();
+    await userEvent.keyboard("{Tab}{Tab}");
+    await expect.element(result(50)).toHaveFocus();
+    await expect.element(more).not.toBeInTheDocument();
+    result(99).element().scrollIntoView();
+    await expect.element(result(149)).toBeInTheDocument();
+    await expect.element(more).toBeInTheDocument();
+    expect(showMoreItems).not.toHaveBeenCalled();
+
+    await search.fill("building 149");
+    await expect.element(result(149)).toBeVisible();
+    await search.fill("");
+    await expect.element(result(0)).toBeVisible();
+    await expect.element(result(50)).not.toBeInTheDocument();
+    await expect.element(more).not.toBeInTheDocument();
+    await search.fill("building 150");
+    await more.click();
+    await expect.element(result(150)).toBeVisible();
     await expect.element(panel.getByText("Building 4", { exact: true })).not.toBeInTheDocument();
     await panel.getByRole("button", { name: "Add to favorites" }).click();
     await userEvent.keyboard("{Escape}");
     await expect.element(screen.getByRole("heading", { name: "Favorites" })).toBeVisible();
-    await expect.element(screen.getByText("Building 11")).toBeVisible();
+    await expect.element(screen.getByText("Building 150")).toBeVisible();
     appAtomRegistry.set(many, firstPage);
     await screen.rerender(sidebar("reload"));
-    await expect.element(screen.getByRole("link", { name: "Building 11" })).toBeVisible();
+    await expect.element(screen.getByRole("link", { name: "Building 150" })).toBeVisible();
     expect(showMoreItems).toHaveBeenCalledTimes(1);
     await screen.getByRole("button", { name: "Remove from favorites" }).click();
     await expect

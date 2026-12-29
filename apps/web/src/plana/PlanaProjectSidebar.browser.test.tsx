@@ -210,6 +210,14 @@ const toolData = (name: string, args: Record<string, unknown>): unknown => {
     case `${APP_ID}.cases.list`:
       return { items: args["state"] === "closed" ? [closedCase] : cases };
     case `${APP_ID}.cases.get`:
+      if (args["key"] === cases[0]!.key) {
+        return {
+          ...cases[0],
+          supportsCompactView: true,
+          body: "Original",
+          projectDetails: { revision: 3, lead: "", start: "", end: "" },
+        };
+      }
       return args["key"] === closedCase.key
         ? closedCase
         : (cases.find((item) => item.key === args["key"]) ?? null);
@@ -460,13 +468,10 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await expect.element(screen.getByText(cases[0]!.title)).toBeVisible();
     expect(screen.getByText(cases[1]!.title).elements()).toHaveLength(0);
     await expect.element(screen.getByText("Projekt · 1 fastighet")).toBeVisible();
-    const projectLink = screen.getByRole("link", { name: cases[0]!.title });
-    const overview = screen.getByRole("link", { name: "Översikt", exact: true });
+    await expect.element(screen.getByRole("button", { name: cases[0]!.title })).toBeVisible();
     await expect
-      .element(overview)
-      .toHaveAttribute("href", projectLink.element().getAttribute("href")!);
-    const href = new URL(projectLink.element().getAttribute("href")!, window.location.href);
-    expect(JSON.parse(href.searchParams.get("args")!)).toEqual({ desk: "general", key: "1" });
+      .element(screen.getByRole("link", { name: "Översikt", exact: true }))
+      .not.toBeInTheDocument();
     expect(appTool).not.toHaveBeenCalledWith(
       environmentId,
       app.showCaseTool,
@@ -483,8 +488,22 @@ describe("PlanaProjectSidebar in Chromium", () => {
     expect(screen.getByText("Viby 19:3").elements()).toHaveLength(0);
     await expect.element(screen.getByText("Bygglovschecklista", { exact: true })).toBeVisible();
     const changeLinks = vi.mocked(changeProject).mockResolvedValue(true);
-    await userEvent.click(screen.getByRole("button", { name: "Koppla fastighet" }));
     const dialog = page.getByRole("dialog");
+    await screen.getByRole("button", { name: "Projektåtgärder" }).click();
+    await page.getByRole("menuitem", { name: "Redigera projekt" }).click();
+    await expect
+      .element(dialog.getByRole("textbox", { name: "Beskrivning" }))
+      .toHaveValue("Original");
+    await dialog.getByRole("textbox", { name: "Projektledare" }).fill("Anna");
+    await dialog.getByRole("button", { name: "Spara ändringar" }).click();
+    expect(changeLinks).toHaveBeenLastCalledWith(
+      appAtomRegistry,
+      environmentId,
+      APP_ID,
+      expect.objectContaining({ desk: "general", key: "1" }),
+      { action: "update", projectDetails: { revision: 3, lead: "Anna", start: "", end: "" } },
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Koppla fastighet" }));
     await expect.element(dialog.getByRole("checkbox", { name: /Gustavshem/ })).toBeDisabled();
     await userEvent.click(dialog.getByRole("checkbox", { name: /Viby 19:3/ }));
     await userEvent.click(dialog.getByRole("checkbox", { name: /Viby 19:1/ }));
@@ -632,7 +651,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
               state: states.find((state) => state.name === mutation.state)!,
             };
           }
-          if (mutation.action === "update") return { ...item, title: mutation.title };
+          if (mutation.action === "update") return { ...item, title: mutation.title ?? item.title };
           return { ...item, deletedAt: mutation.action === "delete" ? "2026-12-10" : null };
         });
         return true;

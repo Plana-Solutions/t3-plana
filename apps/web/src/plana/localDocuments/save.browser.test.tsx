@@ -13,9 +13,11 @@ import { documents, type DocumentProject } from "./files";
 import { DocumentsPage } from "./Workspace";
 import { useLocation } from "@tanstack/react-router";
 import "~/index.css";
+vi.hoisted(() => vi.stubEnv("VITE_HOSTED_APP_CHANNEL", "latest"));
 const mocks = vi.hoisted(() => ({
   userId: "test",
   native: false,
+  primary: "app",
   offline: false,
   saveAnswer: vi.fn(async () => true),
 }));
@@ -39,20 +41,19 @@ vi.mock("~/auth/planaAuthClient", async (original) => ({
 }));
 vi.mock("../projectSidebarState", async (original) => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
-  const id = "arbetsdokument-local";
   const apps = [
     {
       id: "second",
       pages: [{ pageTool: "second.show_case" }, { pageTool: "second.show_property" }],
     },
-    {
+    ...["arbetsdokument-local", "cpamp-trial"].map((id) => ({
       id,
       projectTool: id + ".artifacts.library",
       pages: [
         { pageTool: id + ".artifacts.library", sidebar: true },
         { pageTool: id + ".artifacts.open", readOnly: true },
       ],
-    },
+    })),
   ];
   return {
     ...(await original<typeof import("../projectSidebarState")>()),
@@ -62,7 +63,7 @@ vi.mock("../projectSidebarState", async (original) => {
         ? null
         : {
             environmentId: "env",
-            app: { id: "app" },
+            app: { id: mocks.primary },
             shown: mocks.native ? apps : [],
             pages: { apps: mocks.native ? apps : [] },
           },
@@ -80,17 +81,20 @@ function DocumentsOutlet({ environmentId }: { environmentId: EnvironmentId }) {
     <DocumentsPage environmentId={environmentId} project={project} />
   ) : null;
 }
-it.each([false, true])(
-  "saves once and opens the library as a page using the configured store (native = %s)",
-  async (native) => {
+it.each(["browser", "arbetsdokument-local", "cpamp-trial"])(
+  "saves once to the configured library (%s)",
+  async (store) => {
     await page.viewport(1280, 800);
+    const native = store !== "browser";
+    const shared = store === "cpamp-trial";
+    mocks.primary = shared ? store : "app";
     mocks.native = native;
     mocks.offline = false;
     appAtomRegistry.refresh(planaCatalog);
     mocks.saveAnswer.mockClear();
     const environmentId = EnvironmentId.make("env");
     mocks.userId = randomUUID();
-    const scope = JSON.stringify(["org", mocks.userId, environmentId, "app"]);
+    const scope = JSON.stringify(["org", mocks.userId, environmentId, mocks.primary]);
     const source = {
       kind: "answer" as const,
       sourceThreadId: ThreadId.make("original"),
@@ -128,14 +132,14 @@ it.each([false, true])(
       { locale: "sv" },
     );
     const button = (name: string) => screen.getByRole("button", { name, exact: true });
-    await button("Spara").click();
-    await expect.element(button("Sparat")).toBeVisible();
+    await button(shared ? "Dela med kollegor · Arbetsdokument" : "Spara").click();
+    await expect.element(button(shared ? "Sparat · Arbetsdokument" : "Sparat")).toBeVisible();
     expect(document.querySelector("[role=dialog]")).toBeNull();
     if (native) {
       expect(mocks.saveAnswer).toHaveBeenCalledExactlyOnceWith(
         expect.anything(),
         environmentId,
-        expect.objectContaining({ id: "arbetsdokument-local" }),
+        expect.objectContaining({ id: store }),
         expect.objectContaining({
           name: "Entréstudie",
           text: source.text,

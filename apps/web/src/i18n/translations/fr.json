@@ -23500,5 +23500,13 @@
   "048211f148cc6062": "Les invités peuvent suivre une discussion et envoyer des messages que vous approuvez. La désactivation invalide tous les liens invités.",
   "98c886715336e9cd": "Autorisez les agents à travailler sur les machines liées. La désactivation empêche de lancer de nouvelles tâches, mais laisse les tâches en cours se terminer.",
   "3d5b8dde6a4bee39": "Utilisez votre propre pool Simlock pour les simulateurs et émulateurs. Cette fonctionnalité expérimentale n’installe pas Simlock.",
-  "d50bfefe9b7076c2": "La passerelle MCP est désactivée. Vous ne pouvez pas vous connecter ici et les agents ne peuvent pas utiliser ces connexions."
+  "d50bfefe9b7076c2": "La passerelle MCP est désactivée. Vous ne pouvez pas vous connecter ici et les agents ne peuvent pas utiliser ces connexions.",
+  "c70050765266a99d": "Sur quoi souhaitez-vous travailler ?",
+  "3268e3e16b93c9d4": "Tous les biens immobiliers",
+  "1d6faa61b1e6368a": "Fichiers partagés",
+  "a387cc8ed95dee35": "Tous les documents de travail",
+  "d70cee3818ac564c": "Modifier le projet",
+  "7a2e953eb8e90cb4": "Responsable du projet",
+  "f08dc2b1caeacd78": "Date de début",
+  "30bd9995bafafbf8": "Date de fin"
 }

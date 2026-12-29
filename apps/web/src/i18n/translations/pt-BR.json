@@ -23402,5 +23402,13 @@
   "048211f148cc6062": "Convidados podem acompanhar uma conversa e enviar mensagens que você aprova. Desativar esta opção invalida todos os links de convidados.",
   "98c886715336e9cd": "Permita que agentes trabalhem em máquinas vinculadas. Desativar impede novas tarefas, mas permite concluir as que estão em andamento.",
   "3d5b8dde6a4bee39": "Use seu próprio pool do Simlock para simuladores e emuladores. Este recurso experimental não instala o Simlock.",
-  "d50bfefe9b7076c2": "O gateway MCP está desativado. Você não pode entrar aqui e os agentes não podem usar essas credenciais."
+  "d50bfefe9b7076c2": "O gateway MCP está desativado. Você não pode entrar aqui e os agentes não podem usar essas credenciais.",
+  "c70050765266a99d": "Em que você gostaria de trabalhar?",
+  "3268e3e16b93c9d4": "Todos os imóveis",
+  "1d6faa61b1e6368a": "Arquivos compartilhados",
+  "a387cc8ed95dee35": "Todos os documentos de trabalho",
+  "d70cee3818ac564c": "Editar projeto",
+  "7a2e953eb8e90cb4": "Responsável pelo projeto",
+  "f08dc2b1caeacd78": "Data de início",
+  "30bd9995bafafbf8": "Data de término"
 }

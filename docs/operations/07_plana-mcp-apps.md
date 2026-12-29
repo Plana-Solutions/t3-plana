@@ -22,6 +22,24 @@ A page with no other arguments still appears in the Apps section when `project` 
 
 For Arbetsdokument, enable project support on `artifacts.library` only after `artifacts.save_answer` accepts the same optional `project` argument and stores it for filtering. Executor can expose the save tool through its gateway without listing its input schema. Verify both a project save and an unlinked save before rollout.
 
+### Showing the compact project page in chat
+
+The property app can opt in by returning `supportsCompactView: true` from `cases.get`.
+Enable this only after the read-only `show_case` tool and its UI resource support
+`{ desk, key, presentation: "compact" }`. Omit the argument for the ordinary full page.
+The host checks that the result echoes `presentation: "compact"` and the requested
+`case.desk` and `case.key` before mounting the frame. Report the content height with
+`ui/notifications/size-changed` and use the page links below for navigation.
+
+The host replaces the project overview shortcut with this page below the empty
+composer. To enable the sidebar project editor, return `body` and `projectDetails`
+(`revision`, `lead`, `start`, `end`) from `cases.get`. Apply changed fields together in
+`cases.update` and check the plan revision before updating lead or dates. Without
+`projectDetails`, the menu continues to offer rename.
+The app owns the summary. Include only files, properties and working documents linked
+to the current project. Omit unavailable sections. Verify with two projects and an
+unlinked document before turning on the compact view for an organization.
+
 ### Navigating between records
 
 For a record change in a standalone page, send `ui/open-link` with the app's resource URI and a fragment such as `#page=show_case&desk=general&key=4`. Encode string arguments with `URLSearchParams`. Plana accepts the named page only on the current visible app and matching resource. This keeps the browser URL, sidebar and project actions together. Rendering a different project inside the frame alone leaves the host on the previous project. Existing `#row=` links still resolve through the catalog.

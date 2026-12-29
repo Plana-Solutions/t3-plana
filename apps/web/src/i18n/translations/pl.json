@@ -25026,5 +25026,13 @@
   "048211f148cc6062": "Goście mogą śledzić wątek i wysyłać zatwierdzane przez Ciebie wiadomości. Wyłączenie tej opcji dezaktywuje wszystkie linki dla gości.",
   "98c886715336e9cd": "Pozwól agentom pracować na połączonych komputerach. Po wyłączeniu nowe zadania nie będą uruchamiane, a trwające zostaną dokończone.",
   "3d5b8dde6a4bee39": "Użyj własnej puli Simlock dla symulatorów i emulatorów. Ta eksperymentalna funkcja nie instaluje Simlock.",
-  "d50bfefe9b7076c2": "Brama MCP jest wyłączona. Nie możesz się tutaj zalogować, a agenci nie mogą używać tych danych logowania."
+  "d50bfefe9b7076c2": "Brama MCP jest wyłączona. Nie możesz się tutaj zalogować, a agenci nie mogą używać tych danych logowania.",
+  "c70050765266a99d": "Nad czym chcesz pracować?",
+  "3268e3e16b93c9d4": "Wszystkie nieruchomości",
+  "1d6faa61b1e6368a": "Pliki udostępnione",
+  "a387cc8ed95dee35": "Wszystkie dokumenty robocze",
+  "d70cee3818ac564c": "Edytuj projekt",
+  "7a2e953eb8e90cb4": "Kierownik projektu",
+  "f08dc2b1caeacd78": "Data rozpoczęcia",
+  "30bd9995bafafbf8": "Data zakończenia"
 }

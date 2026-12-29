@@ -49,7 +49,8 @@ const layerFakePolicyStorage = () => {
     layer: Layer.succeed(
       PolicyStorage,
       PolicyStorage.of({
-        getPolicy: (orgId) => Effect.succeed(policies.get(orgId) ?? null),
+        getPolicy: (orgId) =>
+          Effect.succeed({ policy: policies.get(orgId) ?? null, runtime: null }),
         writePolicyAndAudit: ({
           orgId,
           expectedEtag,

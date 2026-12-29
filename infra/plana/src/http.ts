@@ -51,6 +51,7 @@ const SandboxUser = Context.Reference<string | null>("Plana/SandboxUser", {
 type ReadPolicyOverlay = (input: {
   readonly orgId: string;
   readonly document: ManagedPolicyDocument;
+  readonly runtime: PolicyControlPlane.PolicyRuntime | null;
   readonly orgScoped: boolean;
   readonly sandboxUser?: string;
   readonly agentTraces: boolean;
@@ -262,17 +263,21 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
         .handle(
           "getPolicy",
           Effect.fn("PolicyHttp.getPolicy")(function* ({ params, headers }) {
-            const stored = yield* service
-              .getOrgPolicy(params.orgId)
-              .pipe(Effect.catch(toHttpError));
             const accessLevel = yield* PolicyAccessLevel;
             const orgScoped = yield* PolicyOrgScoped;
             const user = yield* SandboxUser;
+            const stored = yield* service
+              .getOrgPolicy(
+                params.orgId,
+                accessLevel === "read" && orgScoped && !!overlayReadPolicy,
+              )
+              .pipe(Effect.catch(toHttpError));
             const { document, reportingId } =
               accessLevel === "read" && overlayReadPolicy
                 ? yield* overlayReadPolicy({
                     orgId: params.orgId,
                     document: stored.document,
+                    runtime: stored.runtime,
                     orgScoped,
                     ...(user ? { sandboxUser: user } : {}),
                     agentTraces: headers["x-t3-agent-traces"] === "1",

@@ -420,7 +420,11 @@ export const layer = PolicyApi.make(
         : undefined;
 
     const appLayer = PolicyControlPlane.layer.pipe(
-      Layer.provide(OrgPolicyObject.layerPolicyStorage(orgPolicyObjects, runtimeContext)),
+      Layer.provide(
+        OrgPolicyObject.layerPolicyStorage(orgPolicyObjects, runtimeContext, (orgId) =>
+          Object.hasOwn(executorConnections ?? {}, orgId) ? undefined : stage,
+        ),
+      ),
     );
 
     // Remember successful writes only. A cold isolate can safely replay the insert.
@@ -428,16 +432,14 @@ export const layer = PolicyApi.make(
     const overlayReadPolicy = Effect.fn("PolicyWorker.overlayReadPolicy")(function* (input: {
       readonly orgId: string;
       readonly document: ManagedPolicyDocument;
+      readonly runtime: PolicyControlPlane.PolicyRuntime | null;
       readonly orgScoped: boolean;
       readonly sandboxUser?: string;
       readonly agentTraces: boolean;
       readonly traceHistory: boolean;
       readonly supportsLockedModel: boolean;
     }) {
-      const runtime =
-        input.orgScoped && !Object.hasOwn(executorConnections ?? {}, input.orgId)
-          ? yield* runtimeFor(input.orgId)
-          : null;
+      const { runtime } = input;
       const legacy =
         input.orgScoped && executorConnections && Object.hasOwn(executorConnections, input.orgId)
           ? executorConnections[input.orgId]
@@ -462,9 +464,7 @@ export const layer = PolicyApi.make(
               orgId: input.orgId,
               orgScoped: input.orgScoped,
               url: runtime ? DEFAULT_EXECUTOR_MCP_URL : executorMcpUrl,
-              connections: runtime
-                ? { [input.orgId]: runtime.executor.connection }
-                : executorConnections,
+              connections: runtime ? { [input.orgId]: runtime.connection } : executorConnections,
             });
       let document = input.document;
       if (input.sandboxUser) {

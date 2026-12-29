@@ -144,14 +144,7 @@ export default function ProjectFilePreview(props: {
     // Never navigate a project frame to untrusted HTML without the report policy.
     const url = await resolveOriginal("attachment");
     if (!url) throw new Error(gt`Could not open file.`);
-    const [{ htmlSource }, bytes] = await Promise.all([
-      import("./localDocuments/NativePreview"),
-      readBoundedDocument(url, AbortSignal.timeout(60_000), 26 * 1024 * 1024),
-    ]);
-    return (
-      "data:text/html;charset=utf-8," +
-      encodeURIComponent(htmlSource(new TextDecoder().decode(bytes), "[]"))
-    );
+    return loadReport(url);
   });
   const attach =
     context && (draft || onNewChat)
@@ -185,5 +178,16 @@ export default function ProjectFilePreview(props: {
       onAttachFile={attach}
       {...(props.onClose ? { onClose: props.onClose } : {})}
     />
+  );
+}
+
+async function loadReport(url: string) {
+  const [{ htmlSource }, bytes] = await Promise.all([
+    import("./localDocuments/NativePreview"),
+    readBoundedDocument(url, AbortSignal.timeout(60_000), 26 * 1024 * 1024),
+  ]);
+  return (
+    "data:text/html;charset=utf-8," +
+    encodeURIComponent(htmlSource(new TextDecoder().decode(bytes), "[]"))
   );
 }

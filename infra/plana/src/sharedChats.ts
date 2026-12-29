@@ -111,11 +111,12 @@ export const sharedChats = (config: {
     const body = registration(yield* request.json.pipe(Effect.orElseSucceed(() => null)));
     if (Option.isNone(body) || body.value.host !== (yield* endpoint(owner))) return denied;
     const { shareId, title, colleagues } = body.value;
+    // CROSS JOIN keeps SQLite on the bounded email list before it looks up viewer memberships.
     const inserted = yield* db
       .prepare(`WITH recipients AS MATERIALIZED (
         SELECT o.id AS owner, v.id AS viewer FROM member o
-        JOIN member v ON o.organizationId=v.organizationId AND v.id<>o.id
-        JOIN user u ON u.id=v.userId
+        CROSS JOIN user u
+        CROSS JOIN member v ON u.id=v.userId AND o.organizationId=v.organizationId AND v.id<>o.id
         WHERE o.organizationId=? AND o.userId=? AND u.email IN (SELECT value FROM json_each(?))
       )
       INSERT INTO plana_chat_access(share_id,environment_id,owner_member,viewer_member,title)

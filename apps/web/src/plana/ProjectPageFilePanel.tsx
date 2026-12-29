@@ -6,6 +6,7 @@ import { lazy, Suspense } from "react";
 import { FileSurfaceLoading } from "../components/files/fileSurfaceChrome";
 import { PreviewPanelShell } from "../components/preview/PreviewPanelShell";
 import { RightPanelSheet } from "../components/RightPanelSheet";
+import type { ComposerThreadTarget } from "../composerDraftStore";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useScratchProject } from "../hooks/useScratchProject";
@@ -20,22 +21,26 @@ const ProjectFilePreview = lazy(() => import("./ProjectFilePreview"));
 export function ProjectPageFilePanel({
   environmentId,
   appId,
+  draft,
 }: {
   environmentId: EnvironmentId;
   appId: string;
+  draft?: ComposerThreadTarget;
 }) {
   const file = useAtomValue(projectPageFile);
   return file?.environmentId === environmentId && file.appId === appId ? (
-    <PageFile environmentId={environmentId} file={file} />
+    <PageFile environmentId={environmentId} file={file} draft={draft} />
   ) : null;
 }
 
 function PageFile({
   environmentId,
   file,
+  draft,
 }: {
   environmentId: EnvironmentId;
   file: ProjectFileTarget;
+  draft: ComposerThreadTarget | undefined;
 }) {
   const view = useAtomValue(planaSidebarView(environmentId, file.appId));
   const sheet = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
@@ -68,7 +73,7 @@ function PageFile({
             key={JSON.stringify([environmentId, file.appId, file.desk, file.caseKey, file.key])}
             file={file}
             environmentId={environmentId}
-            onNewChat={onNewChat}
+            {...(draft ? { draft } : { onNewChat })}
             onClose={onClose}
           />
         </Suspense>

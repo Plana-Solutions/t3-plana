@@ -6,13 +6,14 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
-import { isWorkspacePreviewEntryPath } from "@t3tools/shared/filePreview";
+import { filePreviewKind, isWorkspacePreviewEntryPath } from "@t3tools/shared/filePreview";
 import { SANDBOX_FILES_ROOT } from "@t3tools/shared/sandboxOutputs";
 import { useGT } from "gt-react";
 import { useState } from "react";
 
 import { resolveAssetUrl } from "../assets/assetUrls";
 import { AttachmentFilePreview } from "../components/files/AttachmentFilePreview";
+import { readBoundedDocument } from "../components/files/readBoundedDocument";
 import { FileSurfaceFailure } from "../components/files/fileSurfaceChrome";
 import { toastManager } from "../components/ui/toast";
 import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
@@ -88,7 +89,8 @@ export default function ProjectFilePreview(props: {
       throw error;
     }
   };
-  const resolveUrl = useStableCallback(async (disposition?: "attachment") => {
+  const html = filePreviewKind({ name }) === "html";
+  const resolveOriginal = async (disposition?: "attachment") => {
     const candidate = canRead && connection._tag === "Some" ? candidateSandboxPath(key) : null;
     const mintSandboxUrl = (path: string) =>
       createUrl({
@@ -136,6 +138,19 @@ export default function ProjectFilePreview(props: {
     }
     setDirect(true);
     return access.url;
+  };
+  const resolveUrl = useStableCallback(async (disposition?: "attachment") => {
+    if (!html || disposition) return resolveOriginal(disposition);
+    // Never navigate a project frame to untrusted HTML without the report policy.
+    const url = await resolveOriginal("attachment");
+    const [{ htmlSource }, bytes] = await Promise.all([
+      import("./localDocuments/NativePreview"),
+      readBoundedDocument(url, AbortSignal.timeout(60_000), 26 * 1024 * 1024),
+    ]);
+    return (
+      "data:text/html;charset=utf-8," +
+      encodeURIComponent(htmlSource(new TextDecoder().decode(bytes), "[]"))
+    );
   });
   const attach =
     context && (draft || onNewChat)
@@ -162,6 +177,7 @@ export default function ProjectFilePreview(props: {
       mimeType="application/octet-stream"
       origin={gt`Files`}
       sizeBytes={0}
+      htmlRender={html}
       resolveUrl={resolveUrl}
       {...(direct ? { onSave: saveDirect } : {})}
       onAttachFile={attach}

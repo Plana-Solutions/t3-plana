@@ -25,7 +25,7 @@ addEventListener('load',()=>{
  for(const e of fields){e.addEventListener('input',send);e.addEventListener('change',send)}
 });
 </script>`;
-function htmlSource(body: string, state: string) {
+export function htmlSource(body: string, state: string) {
   const html = body.includes('id="t3-theme"') ? body : injectHtmlRenderBootstrap(body);
   const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'">`;
   const prefix = "<!doctype html>" + policy;

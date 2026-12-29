@@ -4640,10 +4640,11 @@ export default function ChatView(props: ChatViewProps) {
         ) : null}
       </div>
 
-      {projectHome && detailsCardThread ? (
+      {projectHome && projectFileOpen && detailsCardThread ? (
         <ProjectPageFilePanel
           environmentId={detailsCardThread.environmentId}
           appId={projectHome.app.id}
+          draft={composerDraftTarget}
         />
       ) : null}
       {rightPanelPresent && activeThreadRef && !embedded && devVisible ? (

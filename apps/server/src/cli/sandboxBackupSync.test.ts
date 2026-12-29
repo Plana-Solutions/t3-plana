@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
 
 import {
   createSandboxBackupSyncState,
@@ -16,6 +17,8 @@ import {
   signS3Request,
   syncSandboxFiles,
 } from "./sandboxBackupSync.ts";
+
+vi.mock(import("node:fs"), async (original) => ({ ...(await original()) }));
 
 const TEST_CREDS: SandboxBackupCredentials = {
   AccessKeyId: "AKIA_TEST_KEY",
@@ -178,6 +181,41 @@ describe("sandboxBackupSync", () => {
         });
         expect(r2.requests.length).toBe(countBefore);
       }).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer)),
+  );
+
+  it.effect("skips warm attachment reads until shutdown verifies the contents", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const stateDir = yield* fs.makeTempDirectoryScoped();
+      const path = NodePath.join(stateDir, "attachments", "file.pdf");
+      NodeFS.mkdirSync(NodePath.dirname(path));
+      NodeFS.writeFileSync(path, "old");
+      const metadata = NodeFS.lstatSync(path, { bigint: true });
+      metadata.dev = 1n;
+      metadata.ino = 2n;
+      metadata.ctimeNs = 1_000_000_001n;
+      yield* TestClock.setTime(5_000);
+      using _stat = vi.spyOn(NodeFS, "lstatSync").mockReturnValue(metadata);
+      using read = vi.spyOn(NodeFS, "readFileSync");
+      const r2 = makeFakeR2();
+      const input = {
+        stateDir,
+        credentials: TEST_CREDS,
+        syncState: createSandboxBackupSyncState(),
+        httpClient: r2.httpClient,
+      };
+      const reads = () => read.mock.calls.filter(([name]) => name === path).length;
+      yield* syncSandboxFiles(input);
+      expect(reads()).toBe(1);
+      yield* syncSandboxFiles(input);
+      expect(reads()).toBe(1);
+      NodeFS.writeFileSync(path, "new");
+      yield* syncSandboxFiles({ ...input, mode: "shutdown" });
+      expect(reads()).toBe(2);
+      expect(new TextDecoder().decode(r2.objects.get("env-1/files/attachments/file.pdf"))).toBe(
+        "new",
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer)),
   );
 
   it.effect(

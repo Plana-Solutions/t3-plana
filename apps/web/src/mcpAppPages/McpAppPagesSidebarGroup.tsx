@@ -7,7 +7,7 @@ import {
   type McpAppPageRow,
   type McpAppPagesApp,
 } from "@t3tools/contracts";
-import { deepEqual, Link, useMatchRoute, useSearch } from "@tanstack/react-router";
+import { deepEqual, Link, useMatch } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { AppWindowIcon, PlusIcon, SlidersHorizontalIcon } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
@@ -232,8 +232,7 @@ export function McpAppPagesSidebarGroup(props: {
 }
 
 export function useAppPageLink(environmentId: EnvironmentId) {
-  const matchRoute = useMatchRoute();
-  const { row, args } = useSearch({ strict: false });
+  const activePageArgs = useActiveAppPageArgs(environmentId);
   const canOpen = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   return (
     pageTool: string,
@@ -242,10 +241,10 @@ export function useAppPageLink(environmentId: EnvironmentId) {
   ) => {
     const params = { environmentId, pageTool };
     const to = "/$environmentId/pages/$pageTool";
+    const activeArgs = activePageArgs(pageTool, search?.row);
     const isActive =
-      (row ?? null) === (search?.row ?? null) &&
-      matchRoute({ to, params }) !== false &&
-      (!search || search.row !== undefined || deepEqual(args ?? {}, search.args ?? {}));
+      activeArgs !== null &&
+      (!search || search.row !== undefined || deepEqual(activeArgs, search.args ?? {}));
     return {
       isActive,
       disabled: !canOpen,
@@ -264,6 +263,16 @@ export function useAppPageLink(environmentId: EnvironmentId) {
         : {}),
     };
   };
+}
+
+export function useActiveAppPageArgs(environmentId: EnvironmentId) {
+  const page = useMatch({ from: "/_chat/$environmentId/pages/$pageTool", shouldThrow: false });
+  return (pageTool: string, row?: string) =>
+    page?.params.environmentId === environmentId &&
+    page.params.pageTool === pageTool &&
+    (page.search.row ?? null) === (row ?? null)
+      ? (page.search.args ?? {})
+      : null;
 }
 
 export function prefetchAppPage(

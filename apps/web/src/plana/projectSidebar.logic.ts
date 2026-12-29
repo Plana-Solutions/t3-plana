@@ -47,8 +47,9 @@ export function findPropertyApp(
 }
 
 export function sidebarAppEntries(entry: McpAppPagesApp, primary: PropertyApp): McpAppPagesApp {
+  if (entry.id !== primary.id) return entry;
   const isOverview = (tool: string) =>
-    tool === primary.overviewTool || tool === entry.id + ".property_overview";
+    tool === primary.overviewTool || tool === primary.propertyOverviewTool;
   return {
     ...entry,
     pages: entry.pages.filter((page) => !isOverview(page.pageTool)),

@@ -830,6 +830,15 @@ describe("PlanaProjectSidebar in Chromium", () => {
       ],
     };
     const primary = findPropertyApp([withOverview])!;
+    const secondary = {
+      id: "other",
+      pages: withOverview.pages.map((page) => ({
+        ...page,
+        pageTool: page.pageTool.replace(APP_ID, "other"),
+      })),
+      rows: [{ ...withOverview.rows[0]!, pageTool: "other.property_overview" }],
+    };
+    expect(sidebarAppEntries(secondary, primary)).toEqual(secondary);
     await screen.rerender(
       <AppAtomRegistryProvider>
         <SidebarProvider>

@@ -15,6 +15,7 @@ import {
 } from "./projectSidebar.logic";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { createMemoryStorage } from "../lib/storage";
+import { sidebarCacheKey, writeSidebarCacheValue } from "./sidebarCache";
 import {
   appTool,
   projectFilesRead,
@@ -52,6 +53,41 @@ const succeed = () =>
   );
 
 describe("Plana project sidebar", () => {
+  it("only parses reordered cache entries during pruning and expires both formats together", () => {
+    const entries = new Map<string, string>();
+    const store: Storage = {
+      get length() {
+        return entries.size;
+      },
+      key: (index) => [...entries.keys()][index] ?? null,
+      getItem: (key) => entries.get(key) ?? null,
+      setItem: (key, value) => entries.set(key, value),
+      removeItem: (key) => entries.delete(key),
+      clear: () => entries.clear(),
+    };
+    const current = sidebarCacheKey(environmentId, "current", {});
+    const reordered = sidebarCacheKey(environmentId, "reordered", {});
+    const fresh = sidebarCacheKey(environmentId, "fresh", {});
+    const savedAt = 1_700_000_000_000;
+    const expires = savedAt + 30 * 60 * 1000;
+    writeSidebarCacheValue(store, current, "result", savedAt);
+    const raw = store.getItem(current);
+    assert.isString(raw);
+    const fallback = JSON.stringify({ value: "result", savedAt });
+    store.setItem(reordered, fallback);
+
+    using parse = vi.spyOn(JSON, "parse");
+    writeSidebarCacheValue(store, fresh, "new", expires - 1);
+    expect(store.getItem(current)).toBe(raw);
+    expect(store.getItem(reordered)).toBe(fallback);
+    expect(parse).toHaveBeenCalledWith(fallback);
+    writeSidebarCacheValue(store, fresh, "new", expires);
+    expect(parse).not.toHaveBeenCalledWith(raw);
+    expect(store.getItem(current)).toBeNull();
+    expect(store.getItem(reordered)).toBeNull();
+    expect(store.getItem(fresh)).not.toBeNull();
+  });
+
   it("uses only the selected object and project for file previews and composer context", () => {
     const path = "projects/case-1/outputs/Förslag 2.md";
     const file = { desk: "general", caseKey: "1", key: `orgs/org-1/${path}` };

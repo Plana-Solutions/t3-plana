@@ -107,6 +107,18 @@ export function useCacheSidebarCatalog(
   useCacheSidebarValue(environmentId && prefix(environmentId) + "catalog", visible);
 }
 
+export function writeSidebarCacheValue(store: Storage, key: string, value: unknown, now: number) {
+  const raw = JSON.stringify({ savedAt: now, value });
+  try {
+    store.setItem(key, raw);
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === "QuotaExceededError")) return;
+    clearSidebarEntries(store, CACHE_PREFIX);
+    store.setItem(key, raw);
+  }
+  pruneSidebarStorage(store, now);
+}
+
 export function useCacheSidebarValue(key: string | undefined, value: unknown) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persist only committed live results for the next sidebar load
   useEffect(() => {
@@ -114,16 +126,7 @@ export function useCacheSidebarValue(key: string | undefined, value: unknown) {
     const store = storage();
     if (!store) return;
     try {
-      const now = Date.now();
-      const raw = JSON.stringify({ savedAt: now, value });
-      try {
-        store.setItem(key, raw);
-      } catch (error) {
-        if (!(error instanceof DOMException && error.name === "QuotaExceededError")) return;
-        clearCachedSidebar();
-        store.setItem(key, raw);
-      }
-      pruneSidebarStorage(store, now);
+      writeSidebarCacheValue(store, key, value, Date.now());
     } catch {
       // Storage may be full or disabled.
     }
@@ -133,7 +136,10 @@ export function useCacheSidebarValue(key: string | undefined, value: unknown) {
 export function clearCachedSidebar(environmentId?: EnvironmentId): void {
   const store = storage();
   if (!store) return;
-  const match = environmentId === undefined ? CACHE_PREFIX : prefix(environmentId);
+  clearSidebarEntries(store, environmentId === undefined ? CACHE_PREFIX : prefix(environmentId));
+}
+
+function clearSidebarEntries(store: Storage, match: string) {
   try {
     for (let i = store.length - 1; i >= 0; i--) {
       const key = store.key(i);

@@ -209,6 +209,10 @@ it.effect("activates only a newer runtime for the same company outside the edita
         resource: grant.resource,
         access: "access",
       });
+      db.exec("UPDATE workspace_grant SET version=2");
+      assert.isNull(yield* handler.workspaceAccess(runtime.orgId, runtime.stage));
+      db.exec("UPDATE company_runtime SET version=2");
+      assert.isNull(yield* handler.workspaceAccess(runtime.orgId, runtime.stage));
     } finally {
       db.close();
     }

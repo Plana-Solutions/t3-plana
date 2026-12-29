@@ -144,13 +144,14 @@ export const makeOrgPolicyHandler = Effect.fn("OrgPolicyObject.makeHandler")(fun
       ).pipe(Effect.orDie),
     workspaceAccess: Effect.fn("OrgPolicyObject.workspaceAccess")(
       function* (orgId: string, stage: string) {
-        const runtime = yield* getRuntime();
-        if (!runtime || runtime.orgId !== orgId || runtime.stage !== stage) return null;
-        const [row] = yield* query<{ data: string }>(
-          "SELECT data FROM workspace_grant WHERE id=1 AND version=?",
-          runtime.version,
+        const [row] = yield* query<{ config: string; version: number; data: string }>(
+          `SELECT r.config, r.version, g.data FROM company_runtime r
+           JOIN workspace_grant g ON g.id=r.id AND g.version=r.version WHERE r.id=1`,
         );
         if (!row) return null;
+        const runtime = yield* decodeRuntime(row.config);
+        if (runtime.orgId !== orgId || runtime.stage !== stage || runtime.version !== row.version)
+          return null;
         let grant = yield* decodeGrant(row.data);
         if (grant.resource !== resourceFor(runtime)) return null;
         const now = yield* Clock.currentTimeMillis;

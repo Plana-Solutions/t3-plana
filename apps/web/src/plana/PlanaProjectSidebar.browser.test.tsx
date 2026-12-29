@@ -9,6 +9,13 @@ import {
   type McpAppPagesApp,
   type ThreadIssueLink,
 } from "@t3tools/contracts";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -885,6 +892,51 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await screen.getByRole("button", { name: "Search · Properties" }).click();
     await expect.element(panel.getByRole("searchbox")).toHaveValue("");
     await userEvent.keyboard("{Escape}");
+  });
+
+  it("promotes a property only while its tool and environment are active", async () => {
+    const items = Array.from({ length: 6 }, (_, i) => ({ id: String(i), title: "Property " + i }));
+    const listing = Atom.make(AsyncResult.success({ items }));
+    vi.mocked(appTool).mockImplementation((env, tool, name, args) =>
+      name === APP_ID + ".properties.list" ? listing : fakeAppTool(env, tool, name, args),
+    );
+    vi.mocked(useQuietThreadShells).mockReturnValue(shells);
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useServerConfigs).mockReturnValue(new Map());
+    vi.mocked(useNewThreadHandler).mockReturnValue(vi.fn());
+
+    const root = createRootRoute({
+      component: () => (
+        <AppAtomRegistryProvider>
+          <SidebarProvider>
+            <PlanaProjectSidebar target={target} onNavigate={vi.fn()} />
+          </SidebarProvider>
+        </AppAtomRegistryProvider>
+      ),
+    });
+    const chat = createRoute({ getParentRoute: () => root, id: "_chat" });
+    const route = createRoute({
+      getParentRoute: () => chat,
+      path: "$environmentId/pages/$pageTool",
+    });
+    const url = (env: string, tool: string) =>
+      `/${env}/pages/${tool}?args=${encodeURIComponent(JSON.stringify({ id: "5" }))}`;
+    const current = url(environmentId, app.showPropertyTool);
+    const history = createMemoryHistory({ initialEntries: [current] });
+    const router = createRouter({
+      routeTree: root.addChildren([chat.addChildren([route])]),
+      history,
+    });
+    // The default test router has no app-page match.
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+    const selected = screen.getByRole("link", { name: "Property 5" });
+    await expect.element(selected).toBeVisible();
+    history.push(url(environmentId, app.showCaseTool));
+    await expect.element(selected).not.toBeInTheDocument();
+    history.push(current);
+    await expect.element(selected).toBeVisible();
+    history.push(url("another-environment", app.showPropertyTool));
+    await expect.element(selected).not.toBeInTheDocument();
   });
 
   it("keeps pages shut without permission to operate", async () => {

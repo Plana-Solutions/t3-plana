@@ -182,15 +182,21 @@ export function applyPlanaReadOverlay(
   return { ...document, themes, settings };
 }
 
+export const isDevPolicyDeployment = Effect.gen(function* () {
+  const { stage, name } = yield* Alchemy.Stack;
+  return stage === "dev" && name === "PlanaPolicy" && !(yield* Alchemy.AlchemyContext).dev;
+});
+
 export const layer = PolicyApi.make(
-  Alchemy.Stack.pipe(
-    Effect.map(({ stage, name }) => ({
+  Effect.all([Alchemy.Stack, isDevPolicyDeployment]).pipe(
+    Effect.map(([{ stage, name }, guarded]) => ({
       name:
         stage === "prod"
           ? "plana-policy-api"
           : name === "PlanaPolicy"
             ? `plana-policy-api-${stage}`
             : `${name.toLowerCase()}-${stage}`,
+      ...(guarded ? { version: { traffic: 0 } } : {}),
       main: import.meta.filename,
       compatibility: { date: "2026-09-11", flags: ["nodejs_compat"] },
       observability: POLICY_WORKER_OBSERVABILITY,
@@ -401,6 +407,10 @@ export const layer = PolicyApi.make(
       setupToken: Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_AUTH_SETUP_TOKEN")),
     });
     const enabledAiGatewayProviders = yield* PlanaAiGateway.EnabledAiGatewayProviders;
+    const claudeRoute = yield* PlanaAiGateway.resolveClaudeRoute(
+      stage,
+      enabledAiGatewayProviders.includes("anthropic"),
+    );
     const aiGatewayBindings =
       enabledAiGatewayProviders.length > 0
         ? yield* Effect.gen(function* () {
@@ -413,7 +423,6 @@ export const layer = PolicyApi.make(
               accountId: yield* aiGateway.accountId,
               gatewayId: yield* aiGateway.gatewayId,
               token: yield* aiGatewayRunToken.value,
-              anthropic: enabledAiGatewayProviders.includes("anthropic"),
               azureOpenAi,
             };
           })
@@ -525,7 +534,7 @@ export const layer = PolicyApi.make(
           gatewayId,
           gatewayToken: Redacted.value(token),
           orgId: input.orgId,
-          anthropic: aiGatewayBindings.anthropic,
+          claudeRoute,
           supportsLockedModel: input.supportsLockedModel,
           ...(aiGatewayBindings.azureOpenAi === undefined
             ? {}

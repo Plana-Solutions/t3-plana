@@ -7,7 +7,9 @@ import * as Schema from "effect/Schema";
 
 import {
   OutcomeProfile,
-  type ReportingSelection,
+  MunicipalityCode,
+  BaseApp,
+  type ProvisioningSelection,
   Progress,
   ReportKey,
   Stage,
@@ -25,7 +27,10 @@ import { primaryRole } from "@t3tools/shared/planaRoles";
 const email = Schema.String.check(Schema.isPattern(/^[^\s@]+@[^\s@]+\.[^\s@]+$/));
 const CustomerRequest = Schema.Struct({
   stage: Stage,
-  action: Schema.optional(Schema.Literals(["start", "resume", "verify", "consent", "status"])),
+  action: Schema.optional(
+    Schema.Literals(["start", "start-municipality", "resume", "verify", "consent", "status"]),
+  ),
+  municipalityCode: Schema.optionalKey(MunicipalityCode),
   slug: Schema.String.check(Schema.isPattern(/^[a-z0-9-]+$/)),
   name: Schema.String.check(Schema.isNonEmpty()),
   organizationId: Schema.optional(Schema.NonEmptyString),
@@ -46,6 +51,7 @@ export type CustomerInput = typeof CustomerRequest.Type;
 
 export const CustomerResult = Schema.Struct({
   organizationId: Schema.NullOr(Schema.String),
+  baseApp: Schema.optionalKey(BaseApp),
   created: Schema.Boolean,
   invited: Schema.Boolean,
   owner: Schema.Literals(["absent", "pending", "active"]),
@@ -58,11 +64,12 @@ export const CustomerResult = Schema.Struct({
 export interface SetupConfig {
   readonly stage: string;
   readonly email: boolean;
+  readonly municipalityEnabled?: boolean;
   readonly provisioning: (
     orgId: string,
-    action: NonNullable<CustomerInput["action"]>,
+    action: Exclude<NonNullable<CustomerInput["action"]>, "start-municipality">,
     consentCallback?: string,
-    selection?: ReportingSelection,
+    selection?: ProvisioningSelection,
   ) => Promise<Progress | null>;
   readonly files: (orgId: string) => boolean;
   readonly executor: (orgId: string) => boolean;
@@ -80,6 +87,17 @@ const provisionCustomer = async (
     where: [{ field: "slug", value: input.slug }],
   });
   const invite = input.invitation;
+  // A distinct action prevents older Workers from silently provisioning Property Base.
+  const municipal = input.action === "start-municipality";
+  const requested = municipal ? "start" : input.action;
+  if (municipal && input.outcomeProfile === "property") {
+    throw new APIError("CONFLICT", { message: "Municipality Base requires standard outcomes" });
+  }
+  if (municipal !== (input.municipalityCode !== undefined)) {
+    throw new APIError("CONFLICT", {
+      message: "Supply a four-digit municipality code only for Municipality Base",
+    });
+  }
   if (
     (org && org.name !== input.name) ||
     (input.organizationId && input.organizationId !== org?.id) ||
@@ -88,9 +106,9 @@ const provisionCustomer = async (
     throw new APIError("CONFLICT", { message: "Check organization ID, slug and name" });
   }
   if (
-    ((input.reportKey || input.outcomeProfile) && input.action !== "start") ||
+    ((input.reportKey || input.outcomeProfile) && requested !== "start") ||
     (invite && input.action) ||
-    (input.action && input.action !== "start" && !input.organizationId) ||
+    (input.action && requested !== "start" && !input.organizationId) ||
     (input.consentCallback !== undefined && input.action !== "consent") ||
     (input.action === "consent" && input.apply && !input.consentCallback)
   ) {
@@ -98,7 +116,20 @@ const provisionCustomer = async (
       message: "Pin the organization and perform one action at a time",
     });
   }
-  const created = !org && input.apply && (!input.action || input.action === "start");
+  const current = requested === "start" && org ? await setup.provisioning(org.id, "status") : null;
+  if (requested === "start") {
+    const code =
+      current?.template?.kind === "municipality" ? current.template.municipalityCode : undefined;
+    if (current && code !== input.municipalityCode)
+      throw new APIError("CONFLICT", {
+        message: "Base app and municipality code are fixed at first setup",
+      });
+    if (!current && municipal && !setup.municipalityEnabled)
+      throw new APIError("CONFLICT", {
+        message: "Municipality Base is not configured for this stage",
+      });
+  }
+  const created = !org && input.apply && (!requested || requested === "start");
   if (created) {
     org = await context.adapter.create<Record<string, unknown>, { id: string; name: string }>({
       model: "organization",
@@ -136,13 +167,8 @@ const provisionCustomer = async (
   const account =
     target && (await context.internalAdapter.findUserByEmail(target, { includeAccounts: true }));
   const active = !!account && isActivated(account);
-  const action = input.apply && input.action ? input.action : "status";
-  if (
-    action === "start" &&
-    organizationId &&
-    !created &&
-    !(await setup.provisioning(organizationId, "status"))
-  ) {
+  const action = input.apply && requested ? requested : "status";
+  if (action === "start" && organizationId && !created && !current) {
     if (
       !input.organizationId ||
       setup.files(organizationId) ||
@@ -158,6 +184,7 @@ const provisionCustomer = async (
     }
   }
   const selection = {
+    ...(input.municipalityCode && { municipalityCode: input.municipalityCode }),
     ...(input.reportKey && {
       reportingId: reportingIdFor(input.stage, input.slug, input.reportKey),
     }),
@@ -172,6 +199,9 @@ const provisionCustomer = async (
     });
   const result: typeof CustomerResult.Type = {
     progress,
+    ...(progress || requested === "start"
+      ? { baseApp: progress?.template?.kind ?? (municipal ? "municipality" : "property") }
+      : {}),
     organizationId,
     created,
     invited: false,

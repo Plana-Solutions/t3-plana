@@ -10,11 +10,13 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import { companyFileId, orgPrefix } from "../projectFiles.ts";
-import { Executor, OrgId, Stage, Storage, type Runtime } from "./model.ts";
+import { Executor, OrgId, Stage, Storage, Template, type Runtime } from "./model.ts";
+import { lookup, searchFields, type RegistryClient } from "./municipalRegistry.ts";
 import { readFileCredential } from "./storage.ts";
 
 const common = { app: Executor.fields.app, timestamp: Schema.Int };
 const command = Schema.Union([
+  Schema.Struct({ ...common, ...searchFields }),
   Schema.Struct({ ...common, operation: Schema.Literal("scope") }),
   Schema.Struct({
     ...common,
@@ -42,9 +44,11 @@ const assignment = Schema.decodeUnknownEffect(
     executor: Schema.fromJsonString(Executor),
     storage: Schema.fromJsonString(Storage),
     step: Schema.String,
+    template: Schema.NullOr(Schema.String),
     blocked: Schema.NullOr(Schema.String),
   }),
 );
+const decodeTemplate = Schema.decodeEffect(Schema.fromJsonString(Template));
 const stageOf = Schema.decodeUnknownEffect(Stage);
 const denied = HttpServerResponse.empty({ status: 403 });
 const reply = (value: string) =>
@@ -106,6 +110,7 @@ export const fileApi = Effect.fn("AppFiles.fetch")(
     stage: string,
     token: Redacted.Redacted<string>,
     runtimeFor: (id: string) => Effect.Effect<Runtime | null>,
+    registry?: RegistryClient,
   ) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     if (request.method !== "POST") return denied;
@@ -118,7 +123,7 @@ export const fileApi = Effect.fn("AppFiles.fetch")(
     const row = yield* assignment(
       yield* db
         .prepare(
-          "SELECT org_id AS orgId,executor,storage,step,blocked FROM plana_provisioning WHERE app_id=?",
+          "SELECT org_id AS orgId,executor,storage,step,blocked,template FROM plana_provisioning WHERE app_id=?",
         )
         .bind(app)
         .first(),
@@ -145,6 +150,16 @@ export const fileApi = Effect.fn("AppFiles.fetch")(
       active.storage.bucket === row.storage.bucket &&
       active.storage.reader === row.storage.reader;
     if (!ready && (row.step !== "verify" || row.blocked !== null)) return denied;
+    if (input.operation === "lookup") {
+      if (!ready || !registry || stage !== "dev" || !row.template) return denied;
+      const template = yield* decodeTemplate(row.template);
+      if (template.kind !== "municipality") return denied;
+      return HttpServerResponse.jsonUnsafe(
+        yield* lookup(registry, template.municipalityCode, input),
+        { headers: { "cache-control": "no-store" } },
+      );
+    }
+    if (registry) return denied;
     if (input.operation === "scope") return reply(orgPrefix(row.orgId));
     const path = input.operation === "list" ? input.prefix : input.key;
     if (!allowedFilePath(row.orgId, path, input.operation === "list", ready)) return denied;

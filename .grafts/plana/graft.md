@@ -293,6 +293,9 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   `infra/relay/src/accounts/AccountDeletion.test.ts`,
   `infra/relay/src/http/Api.test.ts`,
   `apps/web/src/components/HostedEmptyState.browser.test.tsx`.
+- **The base app is fixed at first setup.** Policy pins the approved template revision and any
+  municipality code. A second start cannot change the selection. Existing assignments survive the
+  migration. `infra/plana/scripts/auth-setup.test.ts`, `infra/plana/src/orgPolicyObject.test.ts`.
 - **Executor owns the company connection's permissions.** Provisioning runs inside the Cloudflare
   Effect Workflow, creates EU R2 storage and a scoped connection for the company's app copy, and on
   retry and verification checks the binding while preserving the apps, accounts, tools and events

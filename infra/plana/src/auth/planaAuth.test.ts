@@ -718,6 +718,10 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
         );
       assert.equal((yield* setup({}, "wrong-token")).status, 404);
       assert.equal((yield* setup({ stage: "prod" })).status, 409);
+      assert.equal(
+        (yield* setup({ action: "start-municipality", municipalityCode: "0181" })).status,
+        409,
+      );
       const dry = yield* setup({ apply: false });
       assert.equal(dry.status, 200);
       assert.deepInclude(yield* readJson(dry), {

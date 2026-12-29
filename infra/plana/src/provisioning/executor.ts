@@ -17,6 +17,7 @@ import {
   type Block,
   type ProvisioningConfig,
   type OutcomeProfile,
+  type Template,
   type Stage,
   type Storage,
 } from "./model.ts";
@@ -100,8 +101,7 @@ export type ExecutorConfig = Pick<
   | "nextDevelopers"
   | "nextMaintainer"
   | "nextPassword"
-  | "propertyBase"
-  | "propertyCommit"
+  | "property"
 >;
 
 export const validateNextOrigin = Effect.fn("Provisioning.nextOrigin")(function* (
@@ -235,6 +235,7 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
     readonly storage: Storage;
     readonly executor: Executor | null;
     readonly displayName?: string;
+    readonly template: Template | null;
     readonly outcomeProfile: OutcomeProfile | null;
   },
   setStep: (step: Block) => void,
@@ -243,8 +244,9 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
   const origin = yield* validateNextOrigin(stage, config.nextOrigin);
   const org = config.nextOrg;
   const developers = config.nextDevelopers;
-  const source = expected?.source ?? config.propertyBase;
-  const commit = expected?.commit ?? config.propertyCommit;
+  const { source, commit } = input.template ?? expected ?? config.property;
+  if (expected && (expected.source !== source || expected.commit !== commit))
+    return yield* Effect.fail("Template assignment changed");
   const id = yield* companyFileId(orgId);
   const key = `plana-${stage}-${id}`;
   const email = key + "@bots.plana.invalid";
@@ -334,15 +336,18 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
   const copyKey = "COPY_" + id.toUpperCase();
   const intent = yield* secret("/executor-bots", copyKey);
   const profile = input.outcomeProfile;
-  if (profile && !expected && !intent) {
+  const municipal = input.template?.kind === "municipality" ? input.template : null;
+  if (municipal && profile !== "standard") return yield* Effect.fail("Invalid municipal profile");
+  const required = profile && !municipal ? [{ name: "ASSESSMENT_OUTCOMES", value: profile }] : [];
+  if (required.length && !expected && !intent) {
     // Check compatibility before recording a copy intent that cannot be replayed.
     setStep("settings");
     const { settings } = yield* decodeSettings(yield* admin(settingsPath(source)));
     if (
-      !settings.some((s) => s.name === "ASSESSMENT_OUTCOMES" && s.kind === "text") ||
+      required.some(({ name }) => !settings.some((s) => s.name === name && s.kind === "text")) ||
       !settings.some((s) => s.name === "PLANA_FILE_SIGNING_SEED" && s.kind === "generated")
     )
-      return yield* Effect.fail("Incompatible property template");
+      return yield* Effect.fail("Incompatible base app");
   }
   setStep("copy");
   const copy = yield* ensureCopy(admin, (value) => secret("/executor-bots", copyKey, value), {
@@ -352,6 +357,7 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
     commit,
     expected: expected ?? undefined,
     stage,
+    ...(municipal && { municipalityCode: municipal.municipalityCode }),
     ...(input.displayName ? { displayName: input.displayName } : {}),
     intent,
   });
@@ -361,15 +367,15 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
   let acl = yield* access(yield* admin(path));
   if (acl.creator !== owner || acl.app !== copy.id)
     return yield* Effect.fail("Unexpected app owner");
-  if (profile) {
+  if (required.length) {
     setStep("settings");
     const path = settingsPath(copy.id);
     const { settings } = yield* decodeSettings(yield* admin(path));
-    const field = settings.find((s) => s.name === "ASSESSMENT_OUTCOMES");
-    if (field?.kind !== "text" || (field.set ? field.value !== profile : expected !== null))
-      return yield* Effect.fail("Wrong assessment profile");
-    if (!field.set) {
-      yield* admin(path + "/ASSESSMENT_OUTCOMES", { value: profile }, "PUT");
+    for (const { name, value } of required) {
+      const field = settings.find((s) => s.name === name);
+      if (field?.kind !== "text" || (field.set ? field.value !== value : expected !== null))
+        return yield* Effect.fail("Wrong base app setting");
+      if (!field.set) yield* admin(path + "/" + name, { value }, "PUT");
     }
   }
 
@@ -422,6 +428,7 @@ export const reconcileExecutor = Effect.fn("Provisioning.reconcileExecutor")(fun
     readonly storage: Storage;
     readonly executor: Executor | null;
     readonly displayName?: string;
+    readonly template: Template | null;
     readonly outcomeProfile: OutcomeProfile | null;
   },
 ) {

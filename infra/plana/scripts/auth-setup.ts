@@ -15,7 +15,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
-import { ReportKey } from "../src/provisioning/model.ts";
+import { BaseApp, MunicipalityCode, ReportKey } from "../src/provisioning/model.ts";
 import { CustomerResult, type CustomerInput } from "../src/auth/customers.ts";
 import { PLANA_AUTH_BASE_PATH } from "../src/auth/planaAuth.ts";
 
@@ -62,6 +62,11 @@ const command = Command.make(
   {
     stage: Flag.Literals("stage", ["dev", "staging", "prod"]),
     customer: Flag.String("customer").pipe(Flag.withDescription("slug=Company name")),
+    baseApp: Flag.Literals("base-app", BaseApp.literals).pipe(Flag.optional),
+    municipalityCode: Flag.String("municipality-code").pipe(
+      Flag.withSchema(MunicipalityCode),
+      Flag.optional,
+    ),
     reportKey: Flag.String("report-key").pipe(Flag.withSchema(ReportKey), Flag.optional),
     outcomeProfile: Flag.Literals("outcomes", ["standard", "property"]).pipe(Flag.optional),
     org: Flag.String("org").pipe(Flag.optional),
@@ -85,8 +90,17 @@ const command = Command.make(
     admin,
     apply,
     reportKey,
+    baseApp,
+    municipalityCode,
     outcomeProfile,
   }) {
+    const municipal = Option.getOrUndefined(baseApp) === "municipality";
+    if (action !== "start" && Option.isSome(baseApp))
+      return yield* Effect.fail("Choose --base-app only at start.");
+    if (municipal !== Option.isSome(municipalityCode))
+      return yield* Effect.fail(
+        "Use --municipality-code only with --base-app municipality. Both are required together.",
+      );
     if (action !== "start" && (Option.isSome(reportKey) || Option.isSome(outcomeProfile)))
       return yield* Effect.fail("Reporting and outcomes can only be selected at start.");
     const identity = parseCustomerFlag(customer);
@@ -110,7 +124,8 @@ const command = Command.make(
       ...(Option.isSome(outcomeProfile) && { outcomeProfile: outcomeProfile.value }),
       stage,
       apply: apply && action !== "status",
-      ...(!invites ? { action } : {}),
+      ...(!invites ? { action: municipal ? "start-municipality" : action } : {}),
+      ...(Option.isSome(municipalityCode) && { municipalityCode: municipalityCode.value }),
       ...(consentCallback !== undefined ? { consentCallback } : {}),
       baseURL,
       ...(organizationId !== undefined ? { organizationId } : {}),

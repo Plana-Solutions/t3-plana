@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { MunicipalityCode } from "./model.ts";
 
 const files = Schema.NonEmptyArray(
   Schema.Struct({
@@ -51,6 +52,18 @@ const identical = (
   );
 };
 
+const isMunicipalityCode = Schema.is(MunicipalityCode);
+const municipalPolicy = (content: string, code: string) => {
+  const marker = "__PLANA_MUNICIPALITY_CODE__";
+  if (
+    !isMunicipalityCode(code) ||
+    content.split(marker).length !== 2 ||
+    !content.includes("PLANA_FILE_SIGNING_SEED: Settings.generated()")
+  )
+    return null;
+  return content.replace(marker, code);
+};
+
 export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, R>(
   request: (path: string, body?: unknown) => Effect.Effect<unknown, E>,
   remember: (intent: string) => Effect.Effect<unknown, F, R>,
@@ -58,6 +71,7 @@ export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, 
     api: string;
     key: string;
     displayName?: string;
+    municipalityCode?: string;
     stage?: "dev" | "staging" | "prod";
     source: string;
     commit: string;
@@ -110,6 +124,12 @@ export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, 
         }
       : file,
   );
+  if (input.municipalityCode !== undefined) {
+    const policy = snapshotFiles.find((file) => file.path === "policy.ts");
+    const content = policy && municipalPolicy(policy.content, input.municipalityCode);
+    if (!policy || !content) return yield* Effect.fail("Incompatible municipal template");
+    snapshotFiles[snapshotFiles.indexOf(policy)] = { ...policy, content };
+  }
   let copy = matches[0];
   if (!intent && !copy) {
     yield* remember(source + "/" + commit);

@@ -9,7 +9,7 @@ Use a trusted maintainer machine and read [PLANA.md](../../../PLANA.md) and [the
 
 ## Identify the company
 
-Confirm the stage, exact name, slug, known Better Auth ID and authorized action. Default to read-only status. Use private Plana Operations on the internal host. Check its configured stage before any change. Never assume a dev request authorizes production work.
+Confirm the stage, exact name, slug, base app, known Better Auth ID and authorized action. For Municipality Base, add `--base-app municipality --municipality-code 0181` to both start calls, replacing 0181 with the approved four-digit code. Property Base is the default. The selection is fixed at first setup. Default to read-only status. Use private Plana Operations on the internal host. Check its configured stage before any change. Never assume a dev request authorizes production work.
 
 The CLI fallback runs from `infra/plana` with securely injected `PLANA_POLICY_URL` and `PLANA_AUTH_SETUP_TOKEN`. Set `stage` and `customer` (for example `dev` and `acme=Acme AB`). Keep tracing off.
 

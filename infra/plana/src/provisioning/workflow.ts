@@ -24,11 +24,14 @@ import {
   Stage,
   Storage,
   StorageBlock,
+  Template,
+  Revision,
+  selectTemplate,
   decodeExecutorConnections,
   executorNextOrigin,
   type Block,
   type ProvisioningConfig,
-  type ReportingSelection,
+  type ProvisioningSelection,
 } from "./model.ts";
 import { checkParent } from "./parent.ts";
 import { provisionStorage } from "./storage.ts";
@@ -48,17 +51,20 @@ const consentSubmitted = DurableDeferred.make("consent", { success: Schema.NonEm
 
 const isStorageBlock = Schema.is(StorageBlock);
 const decodeStage = Schema.decodeUnknownEffect(Stage);
+const encodeTemplate = Schema.encodeEffect(Schema.fromJsonString(Template));
 const encodeStorage = Schema.encodeEffect(Schema.fromJsonString(Storage));
 const encodeExecutor = Schema.encodeEffect(Schema.fromJsonString(Executor));
 const decodeProgress = Schema.decodeUnknownEffect(
   Schema.Struct({
     ...Progress.fields,
+    template: Schema.NullOr(Schema.fromJsonString(Template)),
     storage: Schema.NullOr(Schema.fromJsonString(Storage)),
     executor: Schema.NullOr(Schema.fromJsonString(Executor)),
     execution: Schema.NullOr(Schema.String),
   }),
 );
 
+const isRevision = Schema.is(Revision);
 const nonEmptyString = (name: string) =>
   Config.option(Config.String(name)).pipe(
     Effect.map(Option.filter((value) => value.trim().length > 0)),
@@ -80,6 +86,8 @@ export const loadProvisioningConfig = Effect.gen(function* () {
   const nextPassword = yield* nonEmptyRedacted("PLANA_NEXT_PASSWORD");
   const propertyBase = yield* nonEmptyString("PLANA_PROPERTY_BASE");
   const propertyCommit = yield* nonEmptyString("PLANA_PROPERTY_COMMIT");
+  const municipalBase = yield* nonEmptyString("PLANA_MUNICIPALITY_BASE");
+  const municipalCommit = yield* nonEmptyString("PLANA_MUNICIPALITY_COMMIT");
   const nextOrigin = Option.getOrElse(
     yield* nonEmptyString("PLANA_NEXT_ORIGIN"),
     () => executorNextOrigin,
@@ -93,7 +101,8 @@ export const loadProvisioningConfig = Effect.gen(function* () {
     Option.isNone(nextMaintainer) ||
     Option.isNone(nextPassword) ||
     Option.isNone(propertyBase) ||
-    Option.isNone(propertyCommit)
+    Option.isNone(propertyCommit) ||
+    !isRevision({ source: propertyBase.value, commit: propertyCommit.value })
   ) {
     return null;
   }
@@ -106,8 +115,14 @@ export const loadProvisioningConfig = Effect.gen(function* () {
     nextDevelopers: nextDevelopers.value,
     nextMaintainer: nextMaintainer.value,
     nextPassword: nextPassword.value,
-    propertyBase: propertyBase.value,
-    propertyCommit: propertyCommit.value,
+    property: { source: propertyBase.value, commit: propertyCommit.value },
+    municipality:
+      Option.isSome(municipalBase) &&
+      Option.isSome(municipalCommit) &&
+      isRevision({ source: municipalBase.value, commit: municipalCommit.value }) &&
+      municipalBase.value !== propertyBase.value
+        ? { source: municipalBase.value, commit: municipalCommit.value }
+        : null,
   } satisfies ProvisioningConfig;
 });
 
@@ -134,7 +149,7 @@ const read = Effect.fn("Provisioning.read")(function* (
 ) {
   const row = yield* db
     .prepare(
-      "SELECT step, generation, blocked, verified_at AS verifiedAt, storage, executor, consent_url AS consentUrl, reporting_id AS reportingId, outcome_profile AS outcomeProfile, execution FROM plana_provisioning WHERE org_id = ?",
+      "SELECT template, step, generation, blocked, verified_at AS verifiedAt, storage, executor, consent_url AS consentUrl, reporting_id AS reportingId, outcome_profile AS outcomeProfile, execution FROM plana_provisioning WHERE org_id = ?",
     )
     .bind(orgId)
     .first();
@@ -259,6 +274,7 @@ const implementation = Workflows.layer(
               orgId,
               stage,
               storage: row.storage,
+              template: row.template,
               outcomeProfile: row.reportingId ? row.outcomeProfile : null,
               executor: null,
               displayName,
@@ -324,6 +340,7 @@ const implementation = Workflows.layer(
               orgId,
               stage,
               storage: row.storage,
+              template: row.template,
               outcomeProfile: row.reportingId ? row.outcomeProfile : null,
               executor: row.executor,
             }),
@@ -385,7 +402,14 @@ const implementation = Workflows.layer(
               .pipe(Effect.map((result) => result.meta.changes === 1));
           const verified = yield* provideOutboundHttp(
             completeVerification(
-              { orgId, storage: row.storage, app, bindKey, reporting: row.reportingId !== null },
+              {
+                orgId,
+                storage: row.storage,
+                app,
+                bindKey,
+                reporting: row.reportingId !== null,
+                template: row.template,
+              },
               challenge,
               callbackUrl,
             ),
@@ -461,7 +485,7 @@ const isValidConsentCallback = (raw: string) => {
 
 export const make = Effect.fn("Provisioning.make")(function* (
   stage: string,
-  enabled: boolean,
+  config: ProvisioningConfig | null,
   legacy: Readonly<Record<string, string>> | undefined,
   parentToken: Redacted.Redacted<string> | undefined,
   legacyBuckets: ReadonlySet<string>,
@@ -476,13 +500,13 @@ export const make = Effect.fn("Provisioning.make")(function* (
       orgId: string,
       action: "start" | "resume" | "verify" | "consent" | "status",
       consentCallback?: string,
-      selection: ReportingSelection = {},
+      selection: ProvisioningSelection = {},
     ) {
       const current = yield* read(db, orgId);
       if (action !== "status") {
         const environment = yield* decodeStage(stage).pipe(Effect.orDie);
         if (
-          !enabled ||
+          !config ||
           !parentToken ||
           legacyBuckets.has(orgId) ||
           (legacy && Object.hasOwn(legacy, orgId))
@@ -503,14 +527,17 @@ export const make = Effect.fn("Provisioning.make")(function* (
           }
           yield* client.get(current.execution).signal(consentSubmitted, consentCallback.trim());
         } else if (action === "start" && !current) {
+          const template = selectTemplate(config, selection.municipalityCode);
+          if (!template) return null;
           yield* db
             .prepare(
-              "INSERT OR IGNORE INTO plana_provisioning(org_id,reporting_id,outcome_profile) VALUES (?,?,?)",
+              "INSERT OR IGNORE INTO plana_provisioning(org_id,reporting_id,outcome_profile,template) VALUES (?,?,?,?)",
             )
             .bind(
               orgId,
               selection.reportingId ?? planaOrganizationId(orgId),
               selection.outcomeProfile ?? "standard",
+              yield* encodeTemplate(template).pipe(Effect.orDie),
             )
             .run();
         } else if (current && (action === "resume" || action === "verify")) {
@@ -549,7 +576,10 @@ export const make = Effect.fn("Provisioning.make")(function* (
           const pending = yield* read(db, orgId);
           if (
             action === "start" &&
-            ((selection.reportingId && pending?.reportingId !== selection.reportingId) ||
+            ((pending?.template?.kind === "municipality"
+              ? pending.template.municipalityCode
+              : undefined) !== selection.municipalityCode ||
+              (selection.reportingId && pending?.reportingId !== selection.reportingId) ||
               (selection.outcomeProfile && pending?.outcomeProfile !== selection.outcomeProfile))
           )
             return null;
@@ -563,6 +593,7 @@ export const make = Effect.fn("Provisioning.make")(function* (
       if (!row) return null;
       const { storage, executor } = row;
       const progress = Progress.make({
+        template: row.template,
         step: row.step,
         generation: row.generation,
         blocked: row.blocked,

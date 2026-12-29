@@ -241,6 +241,12 @@ it("keeps a company assignment intact on a conflicting D1 claim", () => {
         ?.outcome_profile,
       "standard",
     );
+    db.exec(
+      NodeFS.readFileSync(new URL("../migrations/0005_base_app.sql", import.meta.url), "utf8"),
+    );
+    assert.isNull(
+      db.prepare("SELECT template FROM plana_provisioning WHERE org_id='north'").get()?.template,
+    );
     const reserve = db.prepare(
       "UPDATE OR IGNORE plana_provisioning SET reporting_id=? WHERE org_id=?",
     );

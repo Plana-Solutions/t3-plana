@@ -19,18 +19,32 @@ function storage(): Storage | null {
   }
 }
 
+function parseCachedEntry(raw: string) {
+  try {
+    return JSON.parse(raw) as { savedAt?: unknown; value?: unknown } | null;
+  } catch {
+    return null;
+  }
+}
+
+function cachedTimestamp(raw: string | null): unknown {
+  if (!raw) return;
+  // Our writer puts savedAt first so pruning can skip decoding every cached tool result.
+  const timestamp = /^\{"savedAt":(\d{1,16}),"value":/.exec(raw);
+  return timestamp ? Number(timestamp[1]) : parseCachedEntry(raw)?.savedAt;
+}
+
 function pruneSidebarStorage(store: Storage, now: number) {
   const entries: Array<{ readonly key: string; readonly savedAt: number }> = [];
   for (let i = store.length - 1; i >= 0; i--) {
     const key = store.key(i);
     if (!key?.startsWith(CACHE_PREFIX)) continue;
     try {
-      const raw = store.getItem(key);
-      const parsed = raw ? (JSON.parse(raw) as { savedAt?: unknown } | null) : null;
-      if (typeof parsed?.savedAt !== "number" || now - parsed.savedAt >= CACHE_TTL_MS) {
+      const savedAt = cachedTimestamp(store.getItem(key));
+      if (typeof savedAt !== "number" || now - savedAt >= CACHE_TTL_MS) {
         store.removeItem(key);
       } else {
-        entries.push({ key, savedAt: parsed.savedAt });
+        entries.push({ key, savedAt });
       }
     } catch {
       store.removeItem(key);
@@ -62,7 +76,7 @@ export function readCachedSidebarTool(key: string): unknown {
   try {
     const raw = store.getItem(key);
     if (!raw) return null;
-    const entry = JSON.parse(raw) as { savedAt?: unknown; value?: unknown } | null;
+    const entry = parseCachedEntry(raw);
     if (typeof entry?.savedAt !== "number" || Date.now() - entry.savedAt >= CACHE_TTL_MS) {
       store.removeItem(key);
       return null;

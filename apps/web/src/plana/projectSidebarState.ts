@@ -352,18 +352,13 @@ function readPlanaCatalog(get: Atom.AtomContext, environmentId: EnvironmentId | 
       : null;
   const rowApps = pages.rowApps?.filter((id) => !hidden.includes(id));
   if (!rowApps?.length) return { environmentId, pages, hidden, shown: visible, app, livePages };
-  const detail = AsyncResult.getOrElse(
-    get(mcpAppPages.pages({ environmentId, input: { rowApps } })),
-    () => null,
-  );
-  const shown =
-    detail?._tag === "ready" && detail.server === pages.server
-      ? visible.map((entry) =>
-          rowApps.includes(entry.id)
-            ? { ...entry, rows: detail.apps.find((other) => other.id === entry.id)?.rows ?? [] }
-            : entry,
-        )
-      : visible;
+  const detail = mcpAppPages.sidebarRows(get, { environmentId, rowApps }, pages.server);
+  const shown = detail
+    ? visible.map((entry) => {
+        const rows = detail.get(entry.id);
+        return rows ? { ...entry, rows } : entry;
+      })
+    : visible;
   return { environmentId, pages, hidden, shown, app, livePages };
 }
 

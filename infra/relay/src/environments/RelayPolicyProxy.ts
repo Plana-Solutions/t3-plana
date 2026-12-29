@@ -227,6 +227,18 @@ export class PolicyBinding extends Context.Service<
   }
 >()("t3code-relay/environments/RelayPolicyProxy/PolicyBinding") {}
 
+export const makeOrgResolver = (
+  resolveMemberships: ReturnType<typeof makeOrgMembershipsResolver>,
+  readSelected: (userId: string) => Effect.Effect<string | null>,
+) =>
+  Effect.fn("RelaySandboxes.resolveOrgId")(function* (userId: string) {
+    const { organizationIds } = yield* resolveMemberships(userId);
+    const first = organizationIds[0] ?? null;
+    if (organizationIds.length <= 1) return first;
+    const selected = yield* readSelected(userId);
+    return selected !== null && organizationIds.includes(selected) ? selected : first;
+  });
+
 export const makeOrgMembershipsResolver = (input: {
   readonly policyToken: Redacted.Redacted<string>;
   readonly policyBaseUrl: string;

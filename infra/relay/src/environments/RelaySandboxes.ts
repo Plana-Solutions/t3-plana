@@ -132,19 +132,15 @@ const makePolicyProxyLayer = (
     RelayPolicyProxy.RelayPolicyProxy,
     RelayPolicyProxy.makeLive({
       ...options,
-      resolveOrgId: Effect.fn("RelaySandboxes.resolveOrgId")(function* (userId: string) {
-        const { organizationIds } = yield* options.resolveMemberships(userId);
-        const first = organizationIds[0] ?? null;
-        if (organizationIds.length <= 1) return first;
-        const selected = yield* wakeObjects
+      resolveOrgId: RelayPolicyProxy.makeOrgResolver(options.resolveMemberships, (userId) =>
+        wakeObjects
           .getByName(userId)
           .getSelectedOrgId()
           .pipe(
             Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
             Effect.orElseSucceed(() => null),
-          );
-        return selected !== null && organizationIds.includes(selected) ? selected : first;
-      }),
+          ),
+      ),
     }),
   );
 };

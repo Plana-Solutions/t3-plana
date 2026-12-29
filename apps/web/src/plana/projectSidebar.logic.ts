@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 export interface PropertyApp {
   readonly id: string;
   readonly overviewTool: string | null;
+  readonly propertyOverviewTool?: string;
   readonly showCaseTool: string;
   readonly filesTool?: string;
   readonly showPropertyTool: string;
@@ -32,6 +33,9 @@ export function findPropertyApp(
     return {
       id: app.id,
       overviewTool: tools.has(tool("overview")) ? tool("overview") : null,
+      ...(tools.has(tool("property_overview"))
+        ? { propertyOverviewTool: tool("property_overview") }
+        : {}),
       showCaseTool: tool("show_case"),
       ...(app.pages.some((page) => page.pageTool === tool("show_files") && page.readOnly)
         ? { filesTool: tool("show_files") }
@@ -40,6 +44,22 @@ export function findPropertyApp(
     };
   }
   return null;
+}
+
+export function sidebarAppEntries(entry: McpAppPagesApp, primary: PropertyApp): McpAppPagesApp {
+  if (entry.id !== primary.id) return entry;
+  const isOverview = (tool: string) =>
+    tool === primary.overviewTool || tool === primary.propertyOverviewTool;
+  return {
+    ...entry,
+    pages: entry.pages.filter((page) => !isOverview(page.pageTool)),
+    rows: entry.rows.filter(
+      (row) =>
+        !isOverview(row.pageTool) &&
+        (row.action === "create" ||
+          (row.pageTool !== primary.showCaseTool && row.pageTool !== primary.showPropertyTool)),
+    ),
+  };
 }
 
 const Text = Schema.optional(Schema.NullOr(Schema.String));

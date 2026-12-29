@@ -234,7 +234,12 @@ function FolderPicker(
         <Container>
           {input}
           {props.header ? (
-            <Button size="xs" disabled={busy} onClick={() => picker.current?.click()}>
+            <Button
+              variant="outline"
+              size="xs"
+              disabled={busy}
+              onClick={() => picker.current?.click()}
+            >
               {trigger}
             </Button>
           ) : (

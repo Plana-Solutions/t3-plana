@@ -36,14 +36,18 @@ main > .property {
   margin-bottom: var(--section-gap);
   padding-bottom: 16px;
 }
-.case-view > header .primary {
+:is(.case-view, .portfolio)
+  > header
+  :is(.primary, button[data-variant="primary"]):not(form *, dialog *) {
   color: var(--ink);
   background: var(--paper);
   border: var(--divider);
-  box-shadow: var(--shadow-hairline);
-}
-.case-view > header .primary:hover {
-  background: var(--wash);
+  &:not(:focus-visible) {
+    box-shadow: var(--shadow-hairline);
+  }
+  &:hover:not(:disabled) {
+    background: var(--wash);
+  }
 }
 .property .heading {
   margin-bottom: 6px;
@@ -84,6 +88,99 @@ main > .property {
 .property .primary {
   box-shadow: var(--shadow-sm);
 }
+
+/* The template uses native dialogs inside the app frame. Match the shell's dialog layout. */
+.property dialog {
+  width: min(32rem, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  border-radius: calc(var(--corner) + 8px);
+  box-shadow: 0 24px 64px -24px rgb(0 0 0 / 65%);
+}
+.property dialog::backdrop {
+  background: color-mix(in srgb, var(--color-background-primary, Canvas) 60%, transparent);
+  backdrop-filter: blur(4px);
+}
+.property dialog form {
+  margin: 0;
+  padding: 24px 24px 0;
+}
+.property dialog :is(.heading, h2) {
+  margin: 0;
+  min-height: 0;
+}
+.property dialog form h2:first-child {
+  color: var(--ink);
+  font-size: 1.25rem;
+  line-height: 1.375;
+  font-weight: 600;
+}
+.property dialog label {
+  margin: 16px 0 0;
+}
+.property
+  dialog
+  :is(input:not([type="checkbox"], [type="radio"], [type="file"]), select, textarea) {
+  width: 100%;
+  min-height: var(--control-height);
+  margin-top: 6px;
+  padding: 5px 10px;
+  font: 400 var(--ui-size)/1.45 var(--font-sans);
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--color-border-secondary, var(--line));
+  border-radius: var(--corner);
+  box-shadow: var(--shadow-hairline);
+  &:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--accent) 25%, transparent);
+    outline-offset: 0;
+    border-color: var(--accent);
+  }
+}
+.property dialog form > :is(p, textarea, .preview) {
+  margin-top: 16px;
+}
+.property dialog [role="alert"]:empty {
+  display: none;
+}
+.property dialog .actions {
+  gap: 8px;
+  margin: 24px -24px 0;
+  padding: 16px 24px;
+  border-top: var(--divider);
+  background: color-mix(in srgb, var(--card) 72%, var(--paper));
+  flex-wrap: wrap;
+}
+.property dialog .actions button {
+  min-height: var(--control-height);
+  padding: 5px 12px;
+  border-radius: var(--corner);
+  font-weight: 500;
+}
+.property dialog .actions [data-action="cancel"] {
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--color-border-secondary, var(--line));
+  box-shadow: var(--shadow-hairline);
+  &:hover:not(:disabled) {
+    text-decoration: none;
+    background: var(--wash);
+  }
+}
+.property dialog .actions [name="remove"] {
+  margin-right: auto;
+  color: var(--color-text-danger, var(--ink));
+}
+@media (max-width: 480px) {
+  .property dialog .actions {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .property dialog .edit-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .explorer .filters {
   margin-bottom: 14px;
   gap: 8px;

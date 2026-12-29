@@ -35,6 +35,7 @@ The product owner approves changes to this model. When an explicit decision supe
 ## Fork architecture: thin seams, isolated modules
 
 1. **Reuse upstream first.** Build on upstream primitives (managed policy, settings locks, MCP app frame, relay, `vp`, `client-runtime`) instead of parallel implementations.
+   For dashboard buttons, use `outline` to open a workflow, `ghost` for secondary actions like reload, and the filled default for confirmation. Use `destructive` for irreversible actions.
 2. **Extend upstream directly for missing capabilities.** When upstream lacks a hook, flag, or seam, add a clean, idiomatic extension directly in the fork rather than layering wrapper scripts or monkey-patches around it.
 3. **Isolate Plana product code.** Put Plana-specific UI, domain logic, and infrastructure in fork-owned paths (`apps/web/src/plana/`, `packages/sandbox-core/`, `packages/shared/src/plana*`, `infra/plana/`, `infra/executor/`) and wire them into upstream through the smallest possible seam. Files that exist only in the fork never conflict on sync.
 4. **No polling, retries, or timers in React components—put lifecycle orchestration in `packages/client-runtime`.**

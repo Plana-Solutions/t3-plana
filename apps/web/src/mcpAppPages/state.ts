@@ -1,11 +1,11 @@
 import type { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
-import { request } from "@t3tools/client-runtime/rpc";
+import { currentSession, requestInSession, type RpcSession } from "@t3tools/client-runtime/rpc";
 import {
   createEnvironmentQueryAtomFamily,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
-  environmentSessionGenerationAtom,
+  environmentConnectionAtom,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -133,7 +133,7 @@ export function createMcpAppPagesAtoms<R, E>(
   );
   type RowSnapshot = {
     readonly revision: Atom.Type<ReturnType<typeof rowVersions>>;
-    readonly session: number;
+    readonly session: WeakRef<RpcSession>;
     readonly server: string;
     readonly rows: ReadonlyMap<string, McpAppPagesApp["rows"]>;
   };
@@ -145,19 +145,20 @@ export function createMcpAppPagesAtoms<R, E>(
       previous: Option.Option<RowSnapshot | null>,
     ) {
       const registry = yield* AtomRegistry.AtomRegistry;
-      const { environmentId, rowApps } = input;
+      const { rowApps } = input;
       const revision = registry.get(rowVersions(input));
-      const session = registry.get(environmentSessionGenerationAtom(runtime, environmentId));
+      // On reconnect the query can run before a derived session counter updates.
+      const session = yield* currentSession();
       const last = Option.getOrNull(previous);
       // Only a completed read acknowledges edits. If B interrupts A, the next batch needs both.
       const changed =
         last?.revision.scope === revision.scope &&
-        last.session === session &&
+        last.session.deref() === session &&
         last.revision.catalog === revision.catalog &&
         last.revision.global === revision.global
           ? rowApps.filter((_, i) => revision.versions[i] !== last.revision.versions[i])
           : [];
-      const result = yield* request(WS_METHODS.mcpAppsListPages, {
+      const result = yield* requestInSession(session, WS_METHODS.mcpAppsListPages, {
         rowApps: changed.length ? changed : rowApps,
       });
       if (result._tag !== "ready") return null;
@@ -168,10 +169,22 @@ export function createMcpAppPagesAtoms<R, E>(
           if (previousRows && rows.has(id)) rows.set(id, previousRows);
         }
       }
-      return { revision, session, server: result.server, rows };
+      return { revision, session: new WeakRef(session), server: result.server, rows };
     }),
     refreshTrigger: ({ input }: { readonly input: RowTarget }) => rowVersions(input),
   });
+  const lastRowSession = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const connection = AsyncResult.getOrElse(
+        get(environmentConnectionAtom(runtime, environmentId)),
+        () => null,
+      );
+      // Keep cached rows readable during backoff, only until a replacement connects.
+      return connection && Option.isSome(connection[1])
+        ? connection[1].value
+        : Option.getOrNull(get.self<RpcSession | null>());
+    }),
+  );
   const sidebarRows = (get: Atom.AtomContext, input: RowTarget, server: string) => {
     const { environmentId, rowApps } = input;
     if (rowApps.length === 1) {
@@ -184,10 +197,10 @@ export function createMcpAppPagesAtoms<R, E>(
         : null;
     }
     const scope = get(rowScope(input));
-    const session = get(environmentSessionGenerationAtom(runtime, environmentId));
+    const session = get(lastRowSession(environmentId));
     const result = AsyncResult.getOrElse(get(batchedRows({ environmentId, input })), () => null);
     return result?.revision.scope === scope &&
-      result.session === session &&
+      result.session.deref() === session &&
       result.server === server
       ? result.rows
       : null;

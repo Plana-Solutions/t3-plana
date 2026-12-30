@@ -148,12 +148,32 @@ Each Axiom New Values monitor tracks the company and month together, sending one
 
 ## Managed AI Gateway (Anthropic & Azure OpenAI)
 
-`PlanaPolicy` (`infra/plana`) provisions `PlanaAiGateway` (Cloudflare AI Gateway with authentication, logs and Secrets Store BYOK) and overlays locked gateway routing onto every organization's policy read.
+The `PlanaPolicy` Alchemy stack manages one authenticated gateway per stage using the same template. Keep the existing IDs because Bedrock and spend reporting reference `PlanaAiGateway`.
 
-- **Anthropic (`claudeAgent`)**: enabled by default and fed from `ANTHROPIC_API_KEY` in the stage's Infisical `/` folder.
+| Stage   | Gateway      | Usage                                                 | Managed Cloudflare request logs |
+| ------- | ------------ | ----------------------------------------------------- | ------------------------------- |
+| `dev`   | `plana-dev`  | Internal tools, development and the staging dashboard | Metadata and payloads           |
+| `prod`  | `plana`      | Production                                            | Metadata only                   |
+| Preview | Generated ID | Isolated preview                                      | Metadata only                   |
+
+Each stage has its own account-owned token with [Individual AI Gateway Run](https://developers.cloudflare.com/ai-gateway/configuration/authentication/#scope-a-token-to-specific-gateways) on that gateway's immutable internal ID. The permission covers every provider on that gateway. Give independent apps their own scoped tokens. Account-wide tokens still work across gateways. To isolate upstream quotas, configure separate provider resources in each Infisical environment.
+
+The policy Worker sets `cf-aig-metadata` with `orgId`, `environment`, `app` and `harness` for attribution. It sets [`cf-aig-collect-log-payload`](https://developers.cloudflare.com/ai-gateway/observability/logging/#collect-log-payload-cf-aig-collect-log-payload) per request. Other callers must set this header themselves. The gateway retains up to 100,000 log entries and deletes the oldest first. Metadata comes from callers and cannot enforce access.
+
+Set `PLANA_AI_GATEWAY_DAILY_USD` in the stage's Infisical root to a positive dollar amount for a rolling 24-hour Cloudflare limit. Leave it unset for no cap. Cloudflare estimates may omit BYOK usage. Monitor Azure spend separately.
+
+- **Anthropic** uses the stage’s `ANTHROPIC_API_KEY` for gateway BYOK.
+- **Azure embeddings** use the same Azure key as Responses. POST to the stack's `azureOpenAiEmbeddingsUrl` with `cf-aig-authorization: Bearer <gateway run token>`, `cf-aig-no-wholesale: true`, `cf-aig-collect-log-payload: false`, and JSON such as `{"model":"text-embedding-3-small","input":["example"]}`. The embedding deployment is selected per request independently of the Codex model.
 - **Azure OpenAI (`codex`, `gpt-6.3-astra`)**: enabled automatically when `AZURE_OPENAI_RESOURCE_NAME` is set in the stage's Infisical `/` folder (`AZURE_OPENAI_API_KEY` is required whenever enabled; optional `AZURE_OPENAI_DEPLOYMENT_NAME`, defaults to `gpt-6.3-astra`). Alchemy stores `AZURE_OPENAI_API_KEY` in Cloudflare Secrets Store as a BYOK provider key (`azure-openai`) and routes Codex to Cloudflare AI Gateway's Azure OpenAI v1 Responses endpoint (`.../azure-openai/{resource}/openai/v1`).
 - **Overrides**: set `PLANA_AI_GATEWAY_PROVIDERS` (e.g. `anthropic,azure-openai`, `anthropic`, or `none`) to override auto-detection.
 - **Org rollout**: new organizations start on `claudeAgent` (`STARTING_ORG_POLICY`). Upgrade the policy Worker before enabling Azure. Until both the host and relay support `x-t3-locked-model: 1`, the host keeps its previous Codex routing so it can reload policy and update. Once both support it, allowing `codex` with Azure enabled locks Codex onto the configured deployment through Cloudflare AI Gateway with per-organization `cf-aig-metadata` attribution and redacted `PLANA_AI_GATEWAY_AUTHORIZATION`.
+
+For gateway-only changes, run the following in `infra/plana` for `dev` first and then `prod`. Review the plan before deploying. Targeted deployment preserves Worker code and previous stack outputs. Worker headers and new outputs take effect with the next policy rollout.
+
+```sh
+alchemy plan --stage dev --include PlanaAiGatewayRunToken --include PlanaAiGatewayAzureOpenAiKey/Provider
+alchemy deploy --stage dev --include PlanaAiGatewayRunToken --include PlanaAiGatewayAzureOpenAiKey/Provider
+```
 
 ## AWS Bedrock on Cloudflare AI Gateway
 

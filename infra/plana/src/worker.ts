@@ -400,21 +400,17 @@ export const layer = PolicyApi.make(
       sendAccountEvent,
       setupToken: Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_AUTH_SETUP_TOKEN")),
     });
-    const enabledAiGatewayProviders = yield* PlanaAiGateway.EnabledAiGatewayProviders;
+    const { profile, providers, azureOpenAi } = yield* PlanaAiGateway.gatewayConfiguration;
+    const anthropic = providers.includes("anthropic");
     const aiGatewayBindings =
-      enabledAiGatewayProviders.length > 0
+      providers.length > 0
         ? yield* Effect.gen(function* () {
             const aiGateway = yield* PlanaAiGateway.PlanaAiGateway;
             const aiGatewayRunToken = yield* PlanaAiGateway.PlanaAiGatewayRunToken;
-            const azureOpenAi = enabledAiGatewayProviders.includes("azure-openai")
-              ? yield* PlanaAiGateway.PlanaAzureOpenAiConfig
-              : undefined;
             return {
               accountId: yield* aiGateway.accountId,
               gatewayId: yield* aiGateway.gatewayId,
               token: yield* aiGatewayRunToken.value,
-              anthropic: enabledAiGatewayProviders.includes("anthropic"),
-              azureOpenAi,
             };
           })
         : undefined;
@@ -525,11 +521,10 @@ export const layer = PolicyApi.make(
           gatewayId,
           gatewayToken: Redacted.value(token),
           orgId: input.orgId,
-          anthropic: aiGatewayBindings.anthropic,
+          profile,
+          anthropic,
           supportsLockedModel: input.supportsLockedModel,
-          ...(aiGatewayBindings.azureOpenAi === undefined
-            ? {}
-            : { azureOpenAi: aiGatewayBindings.azureOpenAi }),
+          ...(azureOpenAi === undefined ? {} : { azureOpenAi }),
         }),
       };
     });

@@ -6,6 +6,9 @@ import * as Effect from "effect/Effect";
 
 import {
   aiGatewayAnthropicBaseUrl,
+  aiGatewayAzureEmbeddingsUrl,
+  gatewayProfile,
+  gatewayRunPolicy,
   aiGatewayAzureOpenAiBaseUrl,
   applyAiGatewayPolicy,
   AZURE_GPT63_ASTRA_MODEL,
@@ -74,6 +77,7 @@ const baseDocument: ManagedPolicyDocument = {
 };
 
 const gatewayContext = {
+  profile: gatewayProfile("prod"),
   accountId: "cf-account-123",
   gatewayId: "plana",
   gatewayToken: "cf-aig-run-token",
@@ -114,8 +118,9 @@ it("overlays Claude Code AI Gateway pins with org attribution and no x-api-key",
       name: "ANTHROPIC_CUSTOM_HEADERS",
       value: [
         "cf-aig-authorization: Bearer cf-aig-run-token",
-        'cf-aig-metadata: {"orgId":"org_acme_1"}',
+        'cf-aig-metadata: {"orgId":"org_acme_1","environment":"prod","app":"t3","harness":"claude"}',
         "cf-aig-no-wholesale: true",
+        "cf-aig-collect-log-payload: false",
       ].join("\n"),
       sensitive: true,
     },
@@ -159,7 +164,7 @@ it("overlays Codex Azure OpenAI gpt-6.3-astra routing through AI Gateway without
     "-c",
     `model_provider="${PLANA_AZURE_CODEX_PROVIDER_ID}"`,
     "-c",
-    `model_providers.${PLANA_AZURE_CODEX_PROVIDER_ID}={name="Plana Azure OpenAI",base_url="${expectedBaseUrl}",wire_api="responses",requires_openai_auth=false,supports_websockets=false,env_http_headers={"cf-aig-authorization"="${PLANA_AI_GATEWAY_AUTH_ENV}"},http_headers={"cf-aig-metadata"="{\\"orgId\\":\\"org_acme_1\\"}","cf-aig-no-wholesale"="true"}}`,
+    `model_providers.${PLANA_AZURE_CODEX_PROVIDER_ID}={name="Plana Azure OpenAI",base_url="${expectedBaseUrl}",wire_api="responses",requires_openai_auth=false,supports_websockets=false,env_http_headers={"cf-aig-authorization"="${PLANA_AI_GATEWAY_AUTH_ENV}"},http_headers={"cf-aig-metadata"="{\\"orgId\\":\\"org_acme_1\\",\\"environment\\":\\"prod\\",\\"app\\":\\"t3\\",\\"harness\\":\\"codex\\"}","cf-aig-no-wholesale"="true","cf-aig-collect-log-payload"="false"}}`,
     "-c",
     `shell_environment_policy.exclude=["${PLANA_AI_GATEWAY_AUTH_ENV}"]`,
     "-c",
@@ -272,4 +277,35 @@ it("respects allowedDrivers separately for claudeAgent and codex", () => {
   const claudeEffective = applyAiGatewayPolicy(claudeOnlyPolicy, azureGatewayContext);
   assert.equal(claudeEffective.limits?.providers?.instances?.[claude]?.locked, true);
   assert.isUndefined(claudeEffective.limits?.providers?.instances?.[codex]);
+});
+
+it("shares dev with internal tools while keeping prod and previews separate", () => {
+  assert.equal(gatewayProfile("prod").id, "plana");
+  assert.isFalse(gatewayProfile("prod").collectPayload);
+  assert.isUndefined(gatewayProfile("pr-89").id);
+  assert.isFalse(gatewayProfile("pr-89").collectPayload);
+  const profile = gatewayProfile("dev");
+  assert.equal(profile.id, "plana-dev");
+  const ctx = { ...azureGatewayContext, gatewayId: "plana-dev", profile };
+  const args = applyAiGatewayPolicy(baseDocument, ctx).limits?.providers?.instances?.[codex]
+    ?.launchArgs;
+  assert.include(args ?? "", '"cf-aig-collect-log-payload"="true"');
+  assert.equal(
+    aiGatewayAzureEmbeddingsUrl({ ...ctx, resourceName: ctx.azureOpenAi.resourceName }),
+    "https://gateway.ai.cloudflare.com/v1/cf-account-123/plana-dev/azure-openai/plana-solutions-1477-resource/openai/v1/embeddings",
+  );
+});
+
+it("limits a run token to one immutable gateway and rejects wildcard or slug scopes", () => {
+  const internalId = "00000000-0000-4000-8000-000000000001";
+  assert.deepEqual(gatewayRunPolicy("acct", internalId), {
+    effect: "allow",
+    permissionGroups: ["Individual AI Gateway Run"],
+    resources: {
+      "com.cloudflare.api.account.acct": {
+        [`com.cloudflare.api.account.aig.gateway.${internalId}`]: "*",
+      },
+    },
+  });
+  for (const id of ["", "plana", "*"]) assert.throws(() => gatewayRunPolicy("acct", id));
 });

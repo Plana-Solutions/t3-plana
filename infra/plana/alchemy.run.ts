@@ -23,19 +23,15 @@ export default Alchemy.Stack(
     secrets: [...planaStackSecrets("/", "/braintrust"), BraintrustPromptSecrets],
   },
   Effect.gen(function* () {
-    const enabledProviders = yield* PlanaAiGateway.EnabledAiGatewayProviders;
+    const { providers: enabledProviders, azureOpenAi } = yield* PlanaAiGateway.gatewayConfiguration;
     const aiGateway =
       enabledProviders.length > 0 ? yield* PlanaAiGateway.PlanaAiGateway : undefined;
     if (enabledProviders.includes("anthropic")) {
       yield* PlanaAiGateway.PlanaAiGatewayAnthropicKey;
     }
-    const azureOpenAi = enabledProviders.includes("azure-openai")
-      ? yield* Effect.gen(function* () {
-          const config = yield* PlanaAiGateway.PlanaAzureOpenAiConfig;
-          yield* PlanaAiGateway.PlanaAiGatewayAzureOpenAiKey;
-          return config;
-        })
-      : undefined;
+    if (azureOpenAi) {
+      yield* PlanaAiGateway.PlanaAiGatewayAzureOpenAiKey;
+    }
     const { stage } = yield* Alchemy.Stack;
     const companies = yield* companyFileBuckets;
     for (const { id, orgId, bucket } of companies) {
@@ -80,11 +76,20 @@ export default Alchemy.Stack(
 
     return {
       ...(aiGateway === undefined ? {} : { aiGatewayId: aiGateway.gatewayId }),
-      ...(azureOpenAi === undefined
+      ...(azureOpenAi === undefined || aiGateway === undefined
         ? {}
         : {
             azureOpenAiResource: azureOpenAi.resourceName,
             azureOpenAiDeployment: azureOpenAi.deploymentName,
+            azureOpenAiEmbeddingsUrl: Output.all(aiGateway.accountId, aiGateway.gatewayId).pipe(
+              Output.map(([accountId, gatewayId]) =>
+                PlanaAiGateway.aiGatewayAzureEmbeddingsUrl({
+                  accountId,
+                  gatewayId,
+                  resourceName: azureOpenAi.resourceName,
+                }),
+              ),
+            ),
           }),
       aiGatewayProviders: enabledProviders,
       companyBuckets: Object.fromEntries(

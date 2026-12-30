@@ -1,4 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { getAiGateway } from "@distilled.cloud/cloudflare/ai-gateway";
 import {
   ProviderDriverKind,
   TrimmedNonEmptyString,
@@ -62,7 +63,15 @@ export interface AzureOpenAiGatewayContext {
   readonly deploymentName: string;
 }
 
+export const gatewayProfile = (stage: string) => ({
+  stage,
+  // Preserve generated IDs for preview stacks. They must never attach to a shared gateway.
+  id: stage === "prod" ? "plana" : stage === "dev" ? "plana-dev" : undefined,
+  collectPayload: stage === "dev",
+});
+
 export interface AiGatewayRuntimeContext {
+  readonly profile: ReturnType<typeof gatewayProfile>;
   readonly accountId: string;
   readonly gatewayId: string;
   readonly gatewayToken: string;
@@ -96,6 +105,19 @@ export const aiGatewayAzureOpenAiBaseUrl = (
     Pick<AzureOpenAiGatewayContext, "resourceName">,
 ): string =>
   `https://gateway.ai.cloudflare.com/v1/${encodeURIComponent(ctx.accountId)}/${encodeURIComponent(ctx.gatewayId)}/azure-openai/${encodeURIComponent(ctx.resourceName)}/openai/v1`;
+
+export const aiGatewayAzureEmbeddingsUrl = (
+  ctx: Parameters<typeof aiGatewayAzureOpenAiBaseUrl>[0],
+): string => aiGatewayAzureOpenAiBaseUrl(ctx) + "/embeddings";
+
+const gatewayHeaders = (
+  { orgId, profile }: AiGatewayRuntimeContext,
+  harness: "claude" | "codex",
+) => ({
+  "cf-aig-metadata": JSON.stringify({ orgId, environment: profile.stage, app: "t3", harness }),
+  "cf-aig-no-wholesale": "true",
+  "cf-aig-collect-log-payload": String(profile.collectPayload),
+});
 
 const quoteCli = (arg: string) => "'" + arg.replaceAll("'", "'\\''") + "'";
 const formatCliToken = (token: string) =>
@@ -192,7 +214,9 @@ const buildCodexGatewayLaunchArgs = (
     "requires_openai_auth=false",
     "supports_websockets=false",
     `env_http_headers={"cf-aig-authorization"=${JSON.stringify(PLANA_AI_GATEWAY_AUTH_ENV)}}`,
-    `http_headers={"cf-aig-metadata"=${JSON.stringify(JSON.stringify({ orgId: context.orgId }))},"cf-aig-no-wholesale"="true"}`,
+    `http_headers={${Object.entries(gatewayHeaders(context, "codex"))
+      .map(([key, value]) => `${JSON.stringify(key)}=${JSON.stringify(value)}`)
+      .join(",")}}`,
   ].join(",");
   const overrides = [
     `model=${JSON.stringify(azure.deploymentName)}`,
@@ -239,8 +263,9 @@ export const applyAiGatewayPolicy = (
         name: "ANTHROPIC_CUSTOM_HEADERS",
         value: [
           `cf-aig-authorization: Bearer ${context.gatewayToken}`,
-          `cf-aig-metadata: ${JSON.stringify({ orgId: context.orgId })}`,
-          "cf-aig-no-wholesale: true",
+          ...Object.entries(gatewayHeaders(context, "claude")).map(
+            ([key, value]) => `${key}: ${value}`,
+          ),
         ].join("\n"),
         sensitive: true,
       },
@@ -288,11 +313,41 @@ export const applyAiGatewayPolicy = (
   };
 };
 
+export const gatewayConfiguration = Effect.gen(function* () {
+  const { stage } = yield* Alchemy.Stack;
+  const providers = yield* EnabledAiGatewayProviders;
+  const azureOpenAi = providers.includes("azure-openai")
+    ? yield* PlanaAzureOpenAiConfig
+    : undefined;
+  return { profile: gatewayProfile(stage), providers, azureOpenAi };
+});
+
 const PlanaAiGatewayStore = Cloudflare.SecretsStore.Store("PlanaAiGatewaySecretsStore");
 
 export const PlanaAiGateway = Effect.gen(function* () {
+  const { stage } = yield* Alchemy.Stack;
+  const { id } = gatewayProfile(stage);
   const store = yield* PlanaAiGatewayStore;
+  const dailyLimit = Option.getOrUndefined(
+    yield* Config.option(
+      Config.schema(
+        Schema.NumberFromString.check(Schema.isFinite(), Schema.isGreaterThan(0)),
+        "PLANA_AI_GATEWAY_DAILY_USD",
+      ),
+    ),
+  );
   return yield* Cloudflare.AI.Gateway("PlanaAiGateway", {
+    ...(id === undefined ? {} : { id }),
+    ...(dailyLimit === undefined
+      ? {}
+      : {
+          spendLimits: {
+            enabled: true,
+            rules: [
+              { limitType: "cost", limit: dailyLimit, window: "1 day", technique: "sliding" },
+            ],
+          },
+        }),
     storeId: store.storeId,
     authentication: true,
     collectLogs: true,
@@ -301,18 +356,35 @@ export const PlanaAiGateway = Effect.gen(function* () {
   });
 });
 
+export const gatewayRunPolicy = (accountId: string, internalId: string) => {
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(internalId)) {
+    throw new Error("Expected a Cloudflare AI Gateway internal UUID");
+  }
+  return {
+    effect: "allow" as const,
+    permissionGroups: ["Individual AI Gateway Run" as const],
+    resources: {
+      [`com.cloudflare.api.account.${accountId}`]: {
+        [`com.cloudflare.api.account.aig.gateway.${internalId}`]: "*",
+      },
+    },
+  };
+};
+
 export const PlanaAiGatewayRunToken = Effect.gen(function* () {
   const { stage } = yield* Alchemy.Stack;
   const gateway = yield* PlanaAiGateway;
   return yield* Cloudflare.ApiToken.AccountApiToken("PlanaAiGatewayRunToken", {
     name: stage === "prod" ? "plana-ai-gateway-run" : `plana-ai-gateway-run-${stage}`,
     policies: [
-      gateway.accountId.pipe(
-        Output.map((accountId) => ({
-          effect: "allow" as const,
-          permissionGroups: ["AI Gateway Run" as const],
-          resources: { [`com.cloudflare.api.account.${accountId}`]: "*" },
-        })),
+      // Alchemy exposes the gateway slug. Cloudflare scopes tokens to the immutable internal ID.
+      Output.all(gateway.accountId, gateway.gatewayId).pipe(
+        Output.mapEffect(([accountId, id]) =>
+          getAiGateway({ accountId, id }).pipe(
+            Effect.map(({ internalId }) => gatewayRunPolicy(accountId, internalId)),
+            Effect.orDie,
+          ),
+        ),
       ),
     ],
   });

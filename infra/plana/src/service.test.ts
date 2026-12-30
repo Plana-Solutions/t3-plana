@@ -25,7 +25,7 @@ import { applyBraintrustPolicy, refreshProject, type Project } from "./braintrus
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 
-import { applyAiGatewayPolicy } from "./aiGateway.ts";
+import { applyAiGatewayPolicy, gatewayProfile } from "./aiGateway.ts";
 import { PlanaTokenRejected } from "./auth/planaToken.ts";
 import type { OrgRole } from "@t3tools/shared/planaRoles";
 import * as PolicyHttp from "./http.ts";
@@ -781,6 +781,7 @@ it.effect(
               gatewayId: "plana",
               gatewayToken,
               orgId,
+              profile: gatewayProfile("prod"),
               anthropic: true,
               supportsLockedModel,
             }),
@@ -853,7 +854,10 @@ it.effect(
       const customHeaders = claudeEnv?.find((entry) => entry.name === "ANTHROPIC_CUSTOM_HEADERS");
       assert.equal(customHeaders?.sensitive, true);
       assert.include(customHeaders?.value ?? "", `cf-aig-authorization: Bearer ${gatewayToken}`);
-      assert.include(customHeaders?.value ?? "", 'cf-aig-metadata: {"orgId":"acme"}');
+      assert.include(
+        customHeaders?.value ?? "",
+        'cf-aig-metadata: {"orgId":"acme","environment":"prod","app":"t3","harness":"claude"}',
+      );
 
       // Matching ETag returns 304 Not Modified.
       const cached = yield* runRequest({

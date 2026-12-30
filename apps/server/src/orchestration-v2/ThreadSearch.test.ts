@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DateTime from "effect/DateTime";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -276,6 +277,28 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       );
       assert.lengthOf((yield* search.search({ query: "needle", limit: 1 })).matches, 1);
       assert.deepEqual((yield* search.search({ query: "ne%le" })).matches, []);
+    }),
+  );
+
+  it.effect("keeps automated prompts out of hosted search results", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.make.pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromEnv({ env: { T3CODE_RESTRICT_THREAD_DETAILS: "1" } }),
+        ),
+      );
+      const project = ProjectId.make("project:hosted-search");
+      const id = ThreadId.make("thread:hosted-search");
+      yield* createProject(project);
+      yield* projections.apply(thread(id, project));
+      yield* projections.apply(
+        message(id, "internal-prompt", "user", "privateautomation", { createdBy: "agent" }),
+      );
+      yield* projections.apply(message(id, "visible-reply", "assistant", "visibleanswer"));
+      assert.deepEqual((yield* search.search({ query: "privateautomation" })).matches, []);
+      assert.lengthOf((yield* search.search({ query: "visibleanswer" })).matches, 1);
     }),
   );
 

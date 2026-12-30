@@ -23,6 +23,7 @@ import {
 import { getRenderablePatch, useDiffThemeName, resolveFileDiffPath } from "../../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
 import ChatMarkdown from "../ChatMarkdown";
+import { McpAppResourceChip } from "../McpAppResourceChip";
 import { EnvironmentContextChip } from "../EnvironmentContextChip";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { ResponseReplyCard } from "./AssistantCitationChip";
@@ -349,6 +350,16 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
             leading={context.reference.leading ?? false}
             trailing={context.reference.trailing ?? false}
           />
+        ) : (
+          <UnavailableUserMessageContextChip {...context} />
+        ),
+    },
+    {
+      kind: "mcp-app-resource",
+      canRender: (record) => record.kind === "mcp-app-resource",
+      render: (record, context) =>
+        record.kind === "mcp-app-resource" && record.environmentId === context.environmentId ? (
+          <McpAppResourceChip record={record} copyMarkdown={context.copyMarkdown} />
         ) : (
           <UnavailableUserMessageContextChip {...context} />
         ),

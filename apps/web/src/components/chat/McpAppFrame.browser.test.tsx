@@ -1,5 +1,8 @@
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
+import { readConfirmDialogState, subscribeConfirmDialogHost } from "~/confirmDialog";
 
 import {
   injectMcpAppDocumentBootstrap,
@@ -36,34 +39,62 @@ ask(2, "tools/call", { name: "list", arguments: {} });
 ask(3, "ui/update-model-context", { content: [{ type: "text", text: "note" }] });
 ${sizeChanged(777)}`;
 
-const asset = vi.hoisted(() => ({ html: "", proof: undefined as string | undefined }));
-const commands = vi.hoisted(() => ({ labels: [] as Array<string> }));
+const asset = vi.hoisted(() => ({
+  html: "",
+  proof: undefined as string | undefined,
+  loading: false,
+}));
+const commands = vi.hoisted(() => ({
+  labels: [] as Array<string>,
+  pendingWrite: undefined as Promise<void> | undefined,
+  readOnly: true,
+  destructive: false,
+}));
 const setup = (html: string, proof: string | null = DOCUMENT_PROOF) => {
   asset.html = html;
   asset.proof = proof ?? undefined;
+  asset.loading = false;
   commands.labels = [];
+  commands.readOnly = true;
+  commands.destructive = false;
 };
 
 vi.mock(import("~/state/use-atom-command"), () => ({
-  useAtomCommand: ((command: { readonly label: string }) => async () => {
-    commands.labels.push(command.label);
-    return {
-      _tag: "Success",
-      value: { callable: true, readOnly: true, content: [], contents: [] },
-    };
-  }) as never,
+  useAtomCommand: ((command: { readonly label: string }) =>
+    async (request: { input?: { readOnlyName?: string } }) => {
+      commands.labels.push(command.label);
+      if (
+        command.label === "environment-command:mcp-apps:call-tool" &&
+        !request.input?.readOnlyName &&
+        commands.pendingWrite
+      )
+        await commands.pendingWrite;
+      return {
+        _tag: "Success",
+        value: {
+          callable: true,
+          readOnly: commands.readOnly,
+          tool: commands.destructive ? { annotations: { destructiveHint: true } } : undefined,
+          content: [],
+          contents: [],
+        },
+      };
+    }) as never,
 }));
 
 vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
-  useLongLivedAssetUrl: () => ({
-    _tag: "Success",
-    url: `data:text/html,${encodeURIComponent(asset.html)}`,
-    ...(asset.proof === undefined ? {} : { mcpAppDocumentProof: asset.proof }),
-    expiresAt: Date.now() + 60 * 60_000,
-  }),
+  useLongLivedAssetUrl: () =>
+    asset.loading
+      ? { _tag: "Loading" }
+      : {
+          _tag: "Success",
+          url: `data:text/html,${encodeURIComponent(asset.html)}`,
+          ...(asset.proof === undefined ? {} : { mcpAppDocumentProof: asset.proof }),
+          expiresAt: Date.now() + 60 * 60_000,
+        },
 }));
 
-import { McpAppFrame } from "./McpAppFrame";
+import { McpAppFrame, McpAppFrameView } from "./McpAppFrame";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 
 describe("McpAppFrame", () => {
@@ -187,6 +218,181 @@ describe("McpAppFrame", () => {
         "environment-command:mcp-apps:update-model-context",
       ]),
     );
+  });
+});
+
+describe("McpAppFrameView as a page", () => {
+  it.each([
+    { target: "button", destructive: false, writes: 1 },
+    { target: "button", destructive: true, writes: 0 },
+    { target: "div", destructive: false, writes: 0 },
+  ])(
+    "allows $writes writes before asking after a $target click (destructive $destructive)",
+    async ({ target, destructive, writes }) => {
+      setup(
+        injectMcpAppDocumentBootstrap(
+          `
+      <${target} style="position:fixed;inset:0">Save</${target}>
+      <script>
+        const ask = (id, method, params) => parent.postMessage({jsonrpc:"2.0",id,method,params},"*");
+        addEventListener("message", ({data}) => {
+          if (data?.id === "init") ask("loaded", "ui/update-model-context", {});
+          if (data?.id === "read") ask("first", "tools/call", {name:"items.save"});
+          if (data?.id === "first") ask("second", "tools/call", {name:"items.save"});
+        });
+        document.querySelector("${target}").onclick = () => ask("read", "tools/call", {name:"items.get"});
+        ask("init","ui/initialize",{});
+      </script>`,
+          DOCUMENT_PROOF,
+        ),
+      );
+      commands.readOnly = false;
+      commands.destructive = destructive;
+      const updateModelContext = vi.fn(async () => {});
+      const afterChange = vi.fn();
+      const unsubscribe = subscribeConfirmDialogHost(() => {});
+      const write = Promise.withResolvers<void>();
+      commands.pendingWrite = write.promise;
+      try {
+        const renderPage = () => (
+          <div style={{ height: 300 }}>
+            <McpAppFrameView
+              environmentId={EnvironmentId.make("environment")}
+              target={{ pageTool: "items.show" }}
+              app={{
+                attachmentId: "attachment",
+                server: "executor",
+                tool: "items.show",
+                resourceUri: "ui://items/list",
+              }}
+              toolCall={{
+                tool: { name: "items.show" },
+                readOnlyTools: ["items.get"],
+                arguments: {},
+                result: { content: [] },
+              }}
+              active
+              handlers={{
+                sendMessage: undefined,
+                updateModelContext,
+                afterChange,
+                skipToolConfirmation: (name) => name === "items.save",
+              }}
+            />
+          </div>
+        );
+        await using screen = await render(renderPage());
+        await vi.waitFor(() => expect(updateModelContext).toHaveBeenCalled());
+        await userEvent.click(screen.getByTitle("executor app"));
+        if (writes) {
+          await vi.waitFor(() =>
+            expect(
+              commands.labels.filter((label) => label === "environment-command:mcp-apps:call-tool"),
+            ).toHaveLength(2),
+          );
+          // A webhook refreshes the same record before the write response reaches the iframe.
+          await screen.rerender(renderPage());
+          write.resolve();
+          await vi.waitFor(() =>
+            expect(afterChange).toHaveBeenCalledWith("items.save", expect.anything(), true),
+          );
+        }
+        await vi.waitFor(() => expect(readConfirmDialogState().status).toBe("confirming"));
+        expect(afterChange).toHaveBeenCalledTimes(writes);
+      } finally {
+        write.resolve();
+        commands.pendingWrite = undefined;
+        unsubscribe();
+      }
+    },
+  );
+
+  it("answers through its handlers and refuses tools and resources in the background", async () => {
+    setup(injectMcpAppDocumentBootstrap(`<script>${HOST_REQUESTS}</script>`, DOCUMENT_PROOF));
+    const updateModelContext = vi.fn(async () => {});
+    await using _screen = await render(
+      <McpAppFrameView
+        environmentId={EnvironmentId.make("environment")}
+        target={{ pageTool: "items.show_items" }}
+        app={{
+          attachmentId: "attachment",
+          server: "executor",
+          tool: "items.show_items",
+          resourceUri: "ui://items/list",
+        }}
+        toolCall={{ tool: { name: "items.show_items" }, arguments: {}, result: { content: [] } }}
+        active={false}
+        handlers={{ sendMessage: undefined, updateModelContext }}
+      />,
+    );
+    await vi.waitFor(() => {
+      expect(updateModelContext).toHaveBeenCalledWith({
+        content: [{ type: "text", text: "note" }],
+      });
+    });
+    expect(commands.labels).toEqual([]);
+  });
+
+  it("updates the stylesheet and row call without reloading the app", async () => {
+    setup(
+      injectMcpAppDocumentBootstrap(
+        `<style>html{--source:template}</style><script>
+addEventListener("message", (event) => {
+  if (event.data?.id === "init" && event.data.result.hostContext.toolInfo?.tool.name === "items.show_item") {
+    parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized" }, "*");
+  }
+  if (event.data?.method !== "ui/notifications/tool-input") return;
+  const text = event.data.params.arguments.id + ":" + getComputedStyle(document.documentElement).getPropertyValue("--source");
+  parent.postMessage({ jsonrpc: "2.0", id: text, method: "ui/update-model-context", params: { content: [{ type: "text", text }] } }, "*");
+});
+parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params: {} }, "*");
+</script>`,
+        DOCUMENT_PROOF,
+      ),
+    );
+    const seen: Array<unknown> = [];
+    const updateModelContext = vi.fn(async (params: { content?: unknown }) => {
+      seen.push(params.content);
+    });
+    // StrictMode attaches a late-mounting frame twice; the second host still needs the call.
+    const page = (id: string, documentCss?: string) => (
+      <StrictMode>
+        <McpAppFrameView
+          environmentId={EnvironmentId.make("environment")}
+          target={{ pageTool: "items.show_item" }}
+          app={{
+            attachmentId: "attachment",
+            server: "executor",
+            tool: "items.show_item",
+            resourceUri: "ui://items/list",
+          }}
+          toolCall={{
+            tool: { name: "items.show_item" },
+            arguments: { id },
+            result: { content: [] },
+          }}
+          documentCss={documentCss}
+          active
+          handlers={{ sendMessage: undefined, updateModelContext }}
+        />
+      </StrictMode>
+    );
+    asset.loading = true;
+    await using screen = await render(page("1", "html{--source:host}"));
+    asset.loading = false;
+    await screen.rerender(page("1", "html{--source:host}"));
+    const frame = screen.getByTitle("executor app").element();
+    await vi.waitFor(() => expect(seen).toEqual([[{ type: "text", text: "1:host" }]]));
+    await screen.rerender(page("2", ""));
+    await vi.waitFor(() =>
+      expect(seen).toEqual([
+        [{ type: "text", text: "1:host" }],
+        [{ type: "text", text: "2:template" }],
+      ]),
+    );
+    await screen.rerender(page("3", "html{--source:late}"));
+    await vi.waitFor(() => expect(seen.at(-1)).toEqual([{ type: "text", text: "3:late" }]));
+    expect(screen.getByTitle("executor app").element()).toBe(frame);
   });
 });
 

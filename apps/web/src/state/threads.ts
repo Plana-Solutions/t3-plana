@@ -1,3 +1,4 @@
+import { customerShellSnapshot } from "@t3tools/shared/customerShell";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -19,6 +20,9 @@ import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3too
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
+import { customerThread } from "@t3tools/shared/customerProjection";
+import { chatViewMode } from "../plana/inspection";
+import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { environmentCatalog } from "../connection/catalog";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -34,16 +38,38 @@ export const olderSettledThreads = createOlderSettledThreadAtoms(
   connectionAtomRuntime,
   environmentShell.stateAtom,
 );
+const visibleShell = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const snapshot = get(threadFamilies.snapshotAtom(environmentId));
+    if (snapshot === null || get(chatViewMode(environmentId)) === "inspect") return snapshot;
+    return customerShellSnapshot(snapshot);
+  }),
+);
 export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
-  threadFamilies.snapshotAtom,
+  isPlanaAuthConfigured() ? visibleShell : threadFamilies.snapshotAtom,
   environmentShell.statusAtom,
   environmentShell.commandHistoryAtom,
 );
 const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
-export const environmentThreadStateAtom = environmentThreads.stateAtom;
+const visibleThread = Atom.family((environmentId: EnvironmentId) =>
+  Atom.family((threadId: ThreadId) =>
+    Atom.make((get) => {
+      const source = get(environmentThreads.stateAtom(environmentId, threadId));
+      const mode = get(chatViewMode(environmentId));
+      if (mode === "inspect") return source;
+      return AsyncResult.map(source, (state) => ({
+        ...state,
+        data: Option.map(state.data, customerThread),
+      }));
+    }),
+  ),
+);
+export const environmentThreadStateAtom = isPlanaAuthConfigured()
+  ? (environmentId: EnvironmentId, threadId: ThreadId) => visibleThread(environmentId)(threadId)
+  : environmentThreads.stateAtom;
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
-  environmentThreads.stateAtom,
+  environmentThreadStateAtom,
 );
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
@@ -66,7 +92,7 @@ export function useEnvironmentThread(
 ): EnvironmentThreadState {
   const result = useAtomValue(
     environmentId !== null && threadId !== null
-      ? environmentThreads.stateAtom(environmentId, threadId)
+      ? environmentThreadStateAtom(environmentId, threadId)
       : EMPTY_THREAD_STATE_ATOM,
   );
   const state = AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE);

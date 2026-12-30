@@ -10,9 +10,13 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
  */
 export function ManagedControl({
   reason,
+  className = "inline-flex",
+  innerClassName = "inline-flex",
   children,
 }: {
   reason: string | undefined;
+  className?: string;
+  innerClassName?: string;
   children: ReactNode;
 }) {
   if (reason === undefined) return children;
@@ -24,12 +28,12 @@ export function ManagedControl({
           role="group"
           aria-disabled="true"
           aria-label={reason}
-          className="inline-flex rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className={`${className} rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring`}
         />
       }
       label={reason}
     >
-      <span inert className="inline-flex opacity-50">
+      <span inert className={`${innerClassName} opacity-50`}>
         {children}
       </span>
     </SharedTooltipTrigger>

@@ -1,6 +1,5 @@
 import { msg } from "gt-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import { useAuth } from "@clerk/react";
 import { Link } from "@tanstack/react-router";
 import {
   AgentFeedbackMode,
@@ -9,8 +8,9 @@ import {
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 
+import { usePlanaAuth } from "../../auth/planaAuthClient";
+import { openSignIn } from "../../auth/signInRedirect";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
-import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -19,6 +19,7 @@ import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { ScopedSwitch } from "./ScopedSwitch";
 import {
   SettingResetButton,
+  useSettingsLinkVisible,
   SettingsPageContainer,
   SettingsRow,
   SettingsSection,
@@ -39,7 +40,7 @@ export function LabsSettingsPanel() {
     <SettingsPageContainer>
       <SettingsSection id="beta" title={gt`Beta`}>
         <BoringSidebarRow />
-        {/* Clerk is only mounted when this build has T3 Connect. */}
+        {/* Sign-in state is only read when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <LinkedEnvironmentsRow />
         <WorkflowsRow />
@@ -109,16 +110,14 @@ function BoringSidebarMultilineRow() {
 function GuestLinksRowWithSignIn() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
-  const { isSignedIn } = useAuth();
-  const { openAuthPrompt } = useT3ConnectAuthPrompt();
-  // `isSignedIn` is undefined until Clerk loads.
-  if (isSignedIn !== false) return <GuestLinksRow />;
+  const { isLoaded, isSignedIn } = usePlanaAuth();
+  if (!isLoaded || isSignedIn) return <GuestLinksRow />;
   return (
     <SettingsRow
       {...searchableSetting("guest-links")}
       description={gt`Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T3 Connect to use guest links.`}
       control={
-        <Button size="sm" variant="outline" onClick={openAuthPrompt}>
+        <Button size="sm" variant="outline" onClick={openSignIn}>
           <T>Sign in</T>
         </Button>
       }
@@ -127,6 +126,7 @@ function GuestLinksRowWithSignIn() {
 }
 
 function GuestLinksRow() {
+  const canLink = useSettingsLinkVisible("/settings/access");
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -149,14 +149,18 @@ function GuestLinksRow() {
       // Turning guest links off still works without T3 Connect.
       managed={settings.guestSharingEnabled ? undefined : connectDenial}
       description={
-        <T>
-          Share a thread with a guest who watches it live in a browser and sends messages you
-          approve. Needs T3 Connect: sign in and link this machine in{" "}
-          <Link to="/settings/access" className="underline underline-offset-2">
-            Sharing & access
-          </Link>
-          . Turning it off stops every guest link.
-        </T>
+        !canLink ? (
+          gt`Guests can follow a thread and send messages you approve. Turning this off stops every guest link.`
+        ) : (
+          <T>
+            Share a thread with a guest who watches it live in a browser and sends messages you
+            approve. Needs T3 Connect: sign in and link this machine in{" "}
+            <Link to="/settings/access" className="underline underline-offset-2">
+              Sharing & access
+            </Link>
+            . Turning it off stops every guest link.
+          </T>
+        )
       }
       control={
         <ScopedSwitch
@@ -171,6 +175,7 @@ function GuestLinksRow() {
 }
 
 function LinkedEnvironmentsRow() {
+  const canLink = useSettingsLinkVisible("/settings/connections");
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -181,14 +186,18 @@ function LinkedEnvironmentsRow() {
       {...searchableSetting("linked-environments-beta")}
       settingKeys={["linkedEnvironmentsEnabled"]}
       description={
-        <T>
-          Let agents here work on your other machines, and theirs here. Turn it on for each machine,
-          then link them in{" "}
-          <Link to="/settings/connections" className="underline underline-offset-2">
-            Connections
-          </Link>
-          . While off, nothing new starts over a link; running tasks finish.
-        </T>
+        !canLink ? (
+          gt`Let agents work across linked machines. Turning this off prevents new tasks but lets running tasks finish.`
+        ) : (
+          <T>
+            Let agents here work on your other machines, and theirs here. Turn it on for each
+            machine, then link them in{" "}
+            <Link to="/settings/connections" className="underline underline-offset-2">
+              Connections
+            </Link>
+            . While off, nothing new starts over a link; running tasks finish.
+          </T>
+        )
       }
       control={
         <ScopedSwitch
@@ -329,6 +338,7 @@ function McpGatewayRow() {
 }
 
 function SimlockHostsRow() {
+  const canLink = useSettingsLinkVisible("/settings/devices");
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -339,22 +349,26 @@ function SimlockHostsRow() {
       {...searchableSetting("simlock-hosts")}
       settingKeys={["simlockDeviceHostsEnabled"]}
       description={
-        <T>
-          Let the Device panel lease simulators and emulators from your own{" "}
-          <a
-            href="https://incubator.callstack.com/simlock/"
-            target="_blank"
-            rel="noreferrer"
-            className="underline underline-offset-2"
-          >
-            Simlock
-          </a>{" "}
-          pool, added in{" "}
-          <Link to="/settings/devices" className="underline underline-offset-2">
-            Devices
-          </Link>
-          . An alpha that may change or break. T3 Code never installs Simlock.
-        </T>
+        !canLink ? (
+          gt`Use your own Simlock pool for simulators and emulators. This experimental feature does not install Simlock.`
+        ) : (
+          <T>
+            Let the Device panel lease simulators and emulators from your own{" "}
+            <a
+              href="https://incubator.callstack.com/simlock/"
+              target="_blank"
+              rel="noreferrer"
+              className="underline underline-offset-2"
+            >
+              Simlock
+            </a>{" "}
+            pool, added in{" "}
+            <Link to="/settings/devices" className="underline underline-offset-2">
+              Devices
+            </Link>
+            . An alpha that may change or break. T3 Code never installs Simlock.
+          </T>
+        )
       }
       control={
         <ScopedSwitch

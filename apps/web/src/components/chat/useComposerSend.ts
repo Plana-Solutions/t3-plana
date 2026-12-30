@@ -27,6 +27,7 @@ import {
   type ComposerContextRecord,
   DEFAULT_MODEL,
   type EnvironmentId,
+  type EnvironmentReferenceRecord,
   type ModelSelection,
   type PreviewAnnotationPayload,
   type ResponseContextRecord,
@@ -103,6 +104,7 @@ import {
   asKnownContextRecord,
   buildMessageContext,
   copyableAttachmentContextRecord,
+  environmentContextReference,
   previewAnnotationContextReference,
   responseContextReference,
 } from "../../lib/composerContextRecords";
@@ -132,6 +134,7 @@ import {
   retryAttachmentUpload,
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
+import { initialCaseLink } from "../../plana/projectSidebarState";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
   countPreparingComposerImages,
@@ -219,6 +222,7 @@ type TimelineFollow = ReturnType<typeof useTimelineFollow>;
 
 interface ComposerSendInput {
   readonly workspaceMissing?: boolean;
+  readonly projectBlocked?: boolean;
   readonly environmentId: EnvironmentId;
   readonly routeThreadKey: string;
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
@@ -447,16 +451,20 @@ export function useComposerSend(input: ComposerSendInput) {
     e?: { preventDefault: () => void },
     dispatchMode: ComposerDispatchMode = "auto",
     submissionIntent: ComposerSubmissionIntent = "foreground",
-    directAnnotation?: {
-      annotation: PreviewAnnotationPayload;
-      image: ComposerImageAttachment | null;
-    },
+    direct?:
+      | { context: EnvironmentReferenceRecord }
+      | {
+          annotation: PreviewAnnotationPayload;
+          image: ComposerImageAttachment | null;
+        },
     detachedOverride?: {
       readonly prompt: string;
       readonly sendContext: ReturnType<NonNullable<ComposerHandleRef["current"]>["getSendContext"]>;
     },
   ) => {
     e?.preventDefault();
+    const directAnnotation = direct && "annotation" in direct ? direct : undefined;
+    const directContext = direct && "context" in direct ? direct.context : undefined;
     // What the user pressed send on; uploads below can take a while, and a redirect must not
     // decline approvals for a draft that changed meanwhile.
     let promptAtSend = detachedOverride ? detachedOverride.prompt : promptRef.current;
@@ -516,6 +524,7 @@ export function useComposerSend(input: ComposerSendInput) {
     if (
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
       !activeThread ||
+      input.projectBlocked ||
       // Saving a queued edit is fine; steering or restarting with it starts a turn.
       (input.workspaceMissing &&
         (!queuedRunEdit.isEditing || dispatchMode === "steer" || dispatchMode === "restart")) ||
@@ -601,6 +610,29 @@ export function useComposerSend(input: ComposerSendInput) {
           environmentContexts: draftAfterHold.environmentContexts,
         };
       }
+    }
+    if (directContext && sendCtx) {
+      if (
+        composerDraftHasUserContent(
+          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+        )
+      )
+        return;
+      promptAtSend = formatInlineContextReference(environmentContextReference(directContext));
+      sendCtx = { ...sendCtx, prompt: promptAtSend, environmentContexts: [directContext] };
+    }
+    if (
+      sendCtx?.environmentContexts.some(
+        (record) => record.kind === "mcp-app-resource" && record.environmentId !== environmentId,
+      )
+    ) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: m(msg("Remove the attached app resource or switch back to its environment.")),
+        }),
+      );
+      return;
     }
     const startDraftAttachmentUploads = (
       attachments: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment>,
@@ -1006,7 +1038,7 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const threadIdForSend = activeThread.id;
-    const sendSnapshot = snapshotComposerSend({
+    const outgoing = snapshotComposerSend({
       prompt: promptForSend,
       images: composerImages,
       files: composerFiles,
@@ -1027,7 +1059,12 @@ export function useComposerSend(input: ComposerSendInput) {
       threadContexts: composerThreadContextsSnapshot,
       environmentContexts: composerEnvironmentContextsSnapshot,
       messageText: messageTextForSend,
-    } = sendSnapshot;
+    } = outgoing;
+    // A one-click action exists only on the wire. Neither single nor fanout failure
+    // recovery should insert its synthetic chip into the user's empty draft.
+    const sendSnapshot = directContext
+      ? { ...outgoing, draftText: "", environmentContexts: [] }
+      : outgoing;
     // Until Git status loads the folder counts as a repository, which would refuse a plain
     // folder's worktree send for want of a base branch, so ask once before deciding.
     let projectIsGitRepo = knownIsGitRepo ?? true;
@@ -1606,6 +1643,11 @@ export function useComposerSend(input: ComposerSendInput) {
               ...(isLocalDraftThread
                 ? {
                     createThread: {
+                      ...initialCaseLink(
+                        appAtomRegistry,
+                        scopeThreadRef(environmentId, threadIdForSend),
+                        activeProject.id,
+                      ),
                       projectId: activeProject.id,
                       title,
                       modelSelection: threadCreateModelSelection,

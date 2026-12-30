@@ -31,6 +31,7 @@ import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import * as PlanaShare from "../guest/planaShare.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 
@@ -691,6 +692,19 @@ export const layerExecutor: Layer.Layer<
                   }),
               ),
             );
+          case "guest-share.cleanup": {
+            const { shareId } = effect.request;
+            return PlanaShare.remove(shareId).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationEffectExecutionError({
+                    effectId: effect.id,
+                    effectType: effect.request.type,
+                    cause,
+                  }),
+              ),
+            );
+          }
           case "attachment.cleanup": {
             const request = effect.request;
             return Effect.gen(function* () {

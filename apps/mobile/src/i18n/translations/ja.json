@@ -6687,7 +6687,7 @@
   ],
   "f2364cf2e915fb11": "WebSocket の認可証明を作成できませんでした。",
   "fa218ed09d743bea": "クラウドのサインインが変更されました。環境を認可するには、もう一度サインインしてください。",
-  "b333695edbedd54d": "T3 Connect のサインインが読み込まれるのを待っています。",
+  "a3c77235143b874e": "サインインが読み込まれるのを待っています。",
   "84d2e00915e85ac4": "環境の認可証明を作成できませんでした。",
   "bb92b468263bf828": "環境の認可キーを読み込めませんでした。",
   "10a08bee0ec77b65": "環境の資格情報の更新がタイムアウトしました。",
@@ -12953,5 +12953,12 @@
     ]
   ],
   "172bd168010e1783": "一致する音声モデルはありません。",
-  "15cf1e5f6faf65ee": "一致する音声はありません。"
+  "15cf1e5f6faf65ee": "一致する音声はありません。",
+  "d0e3cbd0f0d6bbb1": "ワークスペースを起動しています…",
+  "9f9dada02adab17f": "Relay workspace preparation timed out.",
+  "138ffb82155214a3": "Could not prepare your workspace.",
+  "7f477b6675bbf1c2": "Could not prepare your workspace:",
+  "ce62f37da9b038e1": "Sign in to T3 Connect before preparing your workspace.",
+  "2f265aafcdfec00f": "Could not register your workspace.",
+  "6beaa38a87b0ae29": "Workspace took too long to start."
 }

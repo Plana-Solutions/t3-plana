@@ -36,8 +36,13 @@ export function createIssueTrackerEnvironmentAtoms<R, E>(
     label: "environment-data:issue-trackers:connections",
     tag: WS_METHODS.issueTrackersList,
   });
-  const refresh = (environmentId: Parameters<typeof connections>[0]["environmentId"]) =>
-    connections({ environmentId, input: {} });
+  const refresh = (
+    environmentId: Parameters<typeof connections>[0]["environmentId"],
+    registry: { readonly refresh: (atom: ReturnType<typeof connections>) => void },
+  ) => {
+    registry.refresh(connections({ environmentId, input: {} }));
+    registry.refresh(connections({ environmentId, input: { bindingsOnly: true } }));
+  };
   // Connect, disconnect and bind all edit one environment's tracker state; serialized so a
   // disconnect cannot race the bind of a project to the tracker being removed.
   const serialPerEnvironment = {
@@ -52,16 +57,14 @@ export function createIssueTrackerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.issueTrackersConnect,
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
-      onSettled: (target, registry) =>
-        Effect.sync(() => registry.refresh(refresh(target.environmentId))),
+      onSettled: (target, registry) => Effect.sync(() => refresh(target.environmentId, registry)),
     }),
     bindProject: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:issue-trackers:bind-project",
       tag: WS_METHODS.issueTrackersBindProject,
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
-      onSettled: (target, registry) =>
-        Effect.sync(() => registry.refresh(refresh(target.environmentId))),
+      onSettled: (target, registry) => Effect.sync(() => refresh(target.environmentId, registry)),
     }),
   };
 }

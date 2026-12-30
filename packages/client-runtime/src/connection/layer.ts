@@ -1,4 +1,5 @@
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -16,6 +17,7 @@ import * as ConnectionOnboarding from "./onboarding.ts";
 import { connectionRoutes, hasRelayRoute, isRelayLearnedRoute } from "./routes.ts";
 import * as PlatformConnectionSource from "../platform/source.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
+import * as SandboxEnsure from "../relay/sandboxEnsure.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
 
@@ -110,11 +112,15 @@ export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscovered
           for (const { environment, availability, status } of current.environments.values()) {
             const environmentId = environment.environmentId;
             // A machine saved over another route gets no T3 Connect route. An incompatible host
-            // is saved when a later health check accepts it.
+            // is saved when a later health check accepts it. The account's own sandbox is adopted
+            // immediately without waiting for /status so paused sandboxes wake at once.
             const descriptor = Option.getOrUndefined(status)?.descriptor;
+            const isOwnSandbox =
+              current.accountId !== undefined &&
+              environmentId === sandboxEnvironmentIdForUser(current.accountId);
             if (
               saved.has(environmentId) ||
-              availability === "checking" ||
+              (!isOwnSandbox && availability === "checking") ||
               (descriptor !== undefined &&
                 orchestrationProtocolCompatibilityError(descriptor) !== null)
             ) {
@@ -159,9 +165,12 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
   );
   const layerRegistry = EnvironmentRegistry.layer.pipe(Layer.provide(layerDriver));
   const layerOnboarding = ConnectionOnboarding.layer.pipe(Layer.provide(layerRegistry));
+  const layerDiscovery = RelayEnvironmentDiscovery.layer;
+  const layerSandboxEnsure = SandboxEnsure.layer.pipe(Layer.provide(layerRegistry));
   const layerConnectionServices = Layer.mergeAll(
     layerRegistry,
-    RelayEnvironmentDiscovery.layer,
+    layerDiscovery,
+    layerSandboxEnsure,
     layerOnboarding,
     ConnectionResolver.layer,
   );

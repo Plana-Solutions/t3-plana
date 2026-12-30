@@ -1,3 +1,4 @@
+import { isPlanaAuthConfigured } from "../../auth/planaAuthConfig";
 import { useMessages } from "gt-react";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { AuthEnvironmentMaintainScope } from "@t3tools/contracts";
@@ -13,6 +14,8 @@ import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
 import { isProviderSettingsEnvironmentAvailable } from "./ProviderSettingsPanel.logic";
+import { usePrimaryUiSurfaces } from "~/uiSurfaces";
+import { useManagedPolicyEditor } from "./managedPolicyEdit";
 import {
   filterAvailableSettingsSearchItems,
   getThreadAutoSettlementSearchAvailability,
@@ -87,6 +90,8 @@ export function useAvailableSettingsSearchItems() {
   const wslSettingsRowVisible =
     isWslSettingsRowVisible({ state: desktopWsl.data, error: desktopWsl.error }) === true;
 
+  const { settingsSectionVisible, settingRowVisible } = usePrimaryUiSurfaces();
+  const policyEditing = useManagedPolicyEditor() !== null;
   return filterAvailableSettingsSearchItems({
     localEnvironmentDisabled,
     hasCloudPublicConfig: cloudPublicConfig,
@@ -103,5 +108,9 @@ export function useAvailableSettingsSearchItems() {
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
     hasSecretProvidersEnvironment,
     hasMcpGatewayEnvironment,
-  });
+  }).filter(
+    (item) =>
+      (!isPlanaAuthConfigured() || item.id !== "tool-call-visibility") &&
+      (policyEditing || (settingsSectionVisible(item.to) && settingRowVisible(item.id))),
+  );
 }

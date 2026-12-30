@@ -408,9 +408,22 @@ const openHeldStream = Effect.fn("openHeldStream")(function* (
 
 it.live("points every agent at the gateway while Labs is on", () =>
   Effect.gen(function* () {
-    const { route, upstream, gateway } = yield* setup;
+    const { route, upstream, gateway, servers } = yield* setup;
+    servers.push({
+      name: "executor",
+      transport: {
+        type: "http",
+        url: "https://policy.example/v1/executor/mcp",
+        headers: [{ name: "Authorization", value: "Bearer member", sensitive: true }],
+      },
+    });
     {
       const tools = yield* route();
+      assert.deepEqual(tools.servers.find((s) => s.name === "executor")?.transport, {
+        type: "http",
+        url: "http://127.0.0.1:3773/mcp/up/executor",
+        headers: [{ name: "Authorization", value: "Bearer session-a", sensitive: true }],
+      });
       const routed = tools.servers.find((server) => server.name === "logs");
       assert.deepStrictEqual(routed?.transport, {
         type: "http",

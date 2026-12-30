@@ -2,6 +2,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { type ComponentProps, useLayoutEffect } from "react";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
+import { useChatViewMode } from "../../plana/inspection";
 import { useTimelineVisibleTurnItems } from "../../state/entities";
 import {
   peekRememberedThreadTimeline,
@@ -36,7 +37,9 @@ export function ThreadTimeline({
   detailLoading: boolean;
 }) {
   const visibleTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
-  const remembered = peekRememberedThreadTimeline<ReadonlyArray<TimelineEntry>>(activeThreadKey);
+  const view = useChatViewMode(timelineProps.activeThreadEnvironmentId);
+  const cacheKey = view === "inspect" ? null : activeThreadKey;
+  const remembered = peekRememberedThreadTimeline<ReadonlyArray<TimelineEntry>>(cacheKey);
   const serverEntries = useIncrementalTimelineEntries(
     activeThreadKey,
     {
@@ -57,8 +60,8 @@ export function ThreadTimeline({
     if (detailLoading || entries.length === 0 || timelineHasEphemeralPreviewUrls(entries)) {
       return;
     }
-    rememberReadyThreadTimeline({ threadKey: activeThreadKey, entries });
-  }, [activeThreadKey, detailLoading, entries]);
+    rememberReadyThreadTimeline({ threadKey: cacheKey, entries });
+  }, [cacheKey, detailLoading, entries]);
   return (
     <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />
   );

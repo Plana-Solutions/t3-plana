@@ -40,3 +40,31 @@ Shared vocabulary across T3 Code. Architecture and lifecycle constraints belong 
 | Runtime mode      | The thread's permission policy. See [permission modes](../user/permission-modes.md).                         |
 | Interaction mode  | How the agent approaches the task, such as planning. Separate from permission policy.                        |
 | Checkpoint        | A saved workspace state used for diffs and restore, stored as a hidden Git ref.                              |
+
+## Plana
+
+In Plana, **project** means the work an organization undertakes. A property company might call it **Projekt**
+and a permit office **Ärende**. Say **T3 workspace** when you mean the
+[Project](#workspace-and-conversation) where the agent runs.
+
+In the Executor interface, a `case` represents a **Plana project** and a `desk` groups records
+within an app. Neither term introduces a project type for users.
+
+| Term                        | Meaning                                                                                                                                                                              |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Organization (Organisation) | The group whose members share **Plana projects**, files and apps. Use _customer_ for the commercial relationship with Plana.                                                         |
+| Plana project (Projekt)     | A piece of work visible to everyone in the **organization**, with files, **apps** and linked **chats**. It can start empty and link to any number of **properties**, including none. |
+| Property (Fastighet)        | A real estate record, such as Fålhagen 12:3. It can be linked to several **Plana projects** or none.                                                                                 |
+| Product agent               | The assistant people use inside Plana to work on their projects and answer questions.                                                                                                |
+| Coding agent                | An assistant that helps developers build and maintain Plana.                                                                                                                         |
+| Chat (Chatt)                | A conversation, private by default, called a **thread** in T3. It can belong to a **Plana project** or stand on its own.                                                             |
+| Shared chat                 | A live **chat** its owner has explicitly shared with a colleague. The colleague can follow the conversation and propose messages for the owner to approve.                           |
+| Project file                | A file saved to a **Plana project** and visible to everyone in the **organization**.                                                                                                 |
+| Chat attachment             | A file attached to a message in a **chat**. A **project link** alone does not make it a **project file**.                                                                            |
+| Project link                | The lasting connection between a **chat** and its **Plana project**. A link alone grants no one else access to the chat.                                                             |
+| App                         | A set of tools and data for a task, such as managing properties. One app can offer many **pages**.                                                                                   |
+| Page (Sida)                 | A view supplied by an **app**, such as the details of one **property**.                                                                                                              |
+| App selection               | What a person picks in an **app** to share in a message. Selecting a **property** leaves the chat's **project link** unchanged.                                                      |
+| Context chip                | The removable label in the message box that represents an attachment, such as an **app selection**.                                                                                  |
+| Organization bot            | The Executor account shared by members of an **organization**. The **product agent** can use this account in a **chat**.                                                             |
+| T3 workspace (T3 Project)   | The workspace where the **product agent** runs. **Chats** about different **Plana projects** can use the same workspace.                                                             |

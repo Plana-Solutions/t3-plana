@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 import { StarIcon } from "lucide-react";
 
+import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { environmentCatalog } from "../connection/catalog";
 import {
   getLocalStorageItem,
@@ -290,6 +291,7 @@ async function starRepository(environmentId: EnvironmentId) {
  * or once the environment's GitHub account starred the repo.
  */
 export async function recordPromptSent(environmentId: EnvironmentId): Promise<void> {
+  if (isPlanaAuthConfigured()) return;
   if (shownThisSession || promptCheckInFlight || isDismissedAnywhere()) return;
   try {
     const sent = (getLocalStorageItem(SENT_KEY, Schema.Number) ?? 0) + 1;

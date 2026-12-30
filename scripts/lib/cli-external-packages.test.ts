@@ -141,6 +141,7 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
 
       const staged = new Set<string>();
       const queue = Object.keys(selectCliRuntimeExternalDependencies(server.dependencies ?? {}));
+      assert.include(queue, "executor", "worktree resume loads executor/bin.mjs from disk");
       for (const name of queue) {
         if (staged.has(name)) continue;
         staged.add(name);

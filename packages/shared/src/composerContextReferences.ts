@@ -6,6 +6,7 @@ import {
   type ElementContextDetails,
   type EnvironmentId,
   type KnownComposerContextRecord,
+  type McpAppResourceContextRecord,
   type ScopedThreadRef,
   type ThreadContextRecord,
 } from "@t3tools/contracts";
@@ -84,6 +85,29 @@ export function sanitizeComposerContextLabel(label: string, kind: ComposerContex
   if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) end--;
   const cleaned = normalized.slice(0, end);
   return cleaned.length > 0 ? cleaned : kind;
+}
+
+export function mcpAppResourceContextRecord(
+  ref: Pick<
+    McpAppResourceContextRecord,
+    "environmentId" | "appId" | "pageTool" | "arguments" | "modelContext"
+  >,
+  title: string,
+): McpAppResourceContextRecord {
+  const identity = JSON.stringify([
+    ref.environmentId,
+    ref.appId,
+    ref.pageTool,
+    ref.arguments,
+    ref.modelContext,
+  ]);
+  return {
+    ...ref,
+    version: 1,
+    kind: "mcp-app-resource",
+    contextId: toKindScopedComposerContextId("app", fnv1a64(identity)),
+    label: sanitizeComposerContextLabel(title, "mcp-app-resource"),
+  };
 }
 
 /** One record per thread, so re-attaching a renamed thread reuses its chip. */
@@ -442,6 +466,10 @@ function formatComposerContextProviderPayload(record: KnownComposerContextRecord
       );
       return lines.join("\n");
     }
+    case "mcp-app-resource": {
+      const selection = record.modelContext ?? { id: record.arguments.id, name: record.label };
+      return JSON.stringify({ ...selection, app: record.appId }).replaceAll("<", "\\u003c");
+    }
     case "environment":
       return [
         `label: ${record.label}`,
@@ -480,15 +508,18 @@ export function projectComposerContextForProvider(input: {
   const isExample = ({ contextId, start, end }: ComposerContextReferenceOccurrence) =>
     !recordsById.has(contextId) && inline.some((code) => code.start <= start && end <= code.end);
   const body = expandAssistantCitationsForProvider(
-    replaceComposerContextReferences(input.text, (occurrence) =>
-      isExample(occurrence)
-        ? occurrence.source
-        : formatComposerContextProviderMarker(
-            recordsById.get(occurrence.contextId)?.kind ?? occurrence.kind,
-            occurrence.label,
-            occurrence.contextId,
-          ),
-    ),
+    replaceComposerContextReferences(input.text, (occurrence) => {
+      if (isExample(occurrence)) return occurrence.source;
+      const record = recordsById.get(occurrence.contextId);
+      if (record?.kind === "mcp-app-resource" && !("payload" in record)) {
+        return formatComposerContextProviderPayload(record) + " ";
+      }
+      return formatComposerContextProviderMarker(
+        record?.kind ?? occurrence.kind,
+        occurrence.label,
+        occurrence.contextId,
+      );
+    }),
   );
   const seen = new Set<ComposerContextId>();
   const entries: string[] = [];
@@ -496,6 +527,7 @@ export function projectComposerContextForProvider(input: {
     if (seen.has(occurrence.contextId) || isExample(occurrence)) continue;
     seen.add(occurrence.contextId);
     const record = recordsById.get(occurrence.contextId);
+    if (record?.kind === "mcp-app-resource" && !("payload" in record)) continue;
     const entry = formatEnvelopeEntry(
       record?.kind ?? occurrence.kind,
       occurrence.contextId,

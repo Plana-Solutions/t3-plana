@@ -3,6 +3,7 @@ import {
   EMPTY_COMMAND_OUTPUT,
 } from "@t3tools/client-runtime/state/command-output";
 import {
+  guestRoute,
   GUEST_COMMAND_OUTPUT_ROUTE,
   GUEST_ITEM_ROUTE,
   GUEST_SHARE_PARAM,
@@ -33,7 +34,7 @@ const decodeFrame = Schema.decodeUnknownOption(
 );
 
 const itemUrl = (route: string, shareId: string, itemId: string) =>
-  `${route}?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&item=${encodeURIComponent(itemId)}`;
+  `${guestRoute(shareId, route)}?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&item=${encodeURIComponent(itemId)}`;
 
 /** `item` is null when the thread no longer has the item, or the share ended. */
 async function fetchGuestItemDetail(

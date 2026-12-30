@@ -227,6 +227,14 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
     threadId: command.threadId,
     request: { type: "preview.cleanup" },
   });
+  if (projection.thread.guestShare?.colleagues) {
+    effects.push({
+      id: `effect:${command.commandId}:guest-share.cleanup`,
+      commandId: command.commandId,
+      threadId: command.threadId,
+      request: { type: "guest-share.cleanup", shareId: projection.thread.guestShare.id },
+    });
+  }
   const attachmentIds = Array.from(new Set(input.attachmentIds));
   if (attachmentIds.length > 0) {
     effects.push({

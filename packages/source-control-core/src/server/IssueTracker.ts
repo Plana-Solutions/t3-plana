@@ -230,8 +230,12 @@ export interface StandaloneIssueTrackerApi extends IssueTrackerApi {
   /**
    * Who a credential signs in as and which scopes it reaches, asked of the tracker itself. Run on
    * a credential before it is stored, and on the stored one to report connection status.
+   * `refresh` asks a tracker that caches what it reaches to read it again.
    */
-  readonly probeCredential: (credential: IssueTrackerCredential) => Effect.Effect<
+  readonly probeCredential: (
+    credential: IssueTrackerCredential,
+    options?: { readonly refresh?: boolean },
+  ) => Effect.Effect<
     {
       readonly account: string;
       /** What the tracker's issue URLs name the credential's workspace by, where they name one. */

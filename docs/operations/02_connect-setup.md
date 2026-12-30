@@ -1,5 +1,7 @@
 # T3 Connect setup
 
+Plana uses [BetterAuth and sandbox link grants](06_plana-auth.md). Clerk-only settings below apply to upstream T3 Connect and cannot enable sign-in in this fork.
+
 Deployment and client configuration for T3 Connect. See [T3 Connect](../internals/06_t3-connect.md) for trust boundaries and [infra/relay/README.md](../../infra/relay/README.md#deployment) for relay provisioning.
 
 ## Public application configuration
@@ -48,11 +50,13 @@ In Clerk **Native applications > Allowlist for mobile SSO redirect**, allow each
 
 Use Clerk's allowlist or Restricted mode for new sign-ups (an enabled empty allowlist blocks all sign-ups). Ban the account in Clerk to revoke existing sessions.
 
-### Account deletion webhook
+### Account webhook
 
-Under Clerk **Webhooks**, add an endpoint at `https://<relay domain>/v1/webhooks/clerk` subscribed to `user.deleted`, and set its signing secret as `CLERK_WEBHOOK_SIGNING_SECRET` on the relay. Deleting a user in Clerk then records the deletion, and the relay's five-minute cron tears down their managed tunnels and deletes their relay rows, retrying until a pass succeeds after the user's relay tokens have expired. Each deletion is a row in `relay_account_deletions`: pending while `completed_at` is null (`attempts` climbing means it keeps failing), then kept as the record of which account was deleted and when. Before restoring the relay database from a backup, export `relay_account_deletions`: the backup may predate some requests. After the restore, insert the exported rows that are missing, then set `completed_at` back to null on every row so the restored data is deleted again. Without the secret the route answers 404.
+The Plana policy Worker owns accounts (BetterAuth). It posts `user.created`, `user.deleted` and `sandbox.wake` events to `https://<relay domain>/v1/webhooks/plana`, signed per Standard Webhooks with `PLANA_ACCOUNT_WEBHOOK_SECRET`, which both sides share. `user.created` queues the new account's sandbox. Deleting a user records the deletion, and the relay's five-minute cron tears down their managed tunnels and deletes their relay rows, retrying until a pass succeeds after the user's relay tokens have expired. Each deletion is a row in `relay_account_deletions`: pending while `completed_at` is null (`attempts` climbing means it keeps failing), then kept as the record of which account was deleted and when. Before restoring the relay database from a backup, export `relay_account_deletions`: the backup may predate some requests. After the restore, insert the exported rows that are missing, then set `completed_at` back to null on every row so the restored data is deleted again. Without the secret the route answers 404.
 
-Each deletion whose `user.deleted` event carries the user's primary email address gets a notice once it completes, saying the account's data will be gone within 30 days. The address is kept in `notify_email` only until then. The relay sends through Cloudflare Email Sending from `noreply@mail.<RELAY_API_ZONE_NAME>`. The `prod` stage creates that sending subdomain, and every other stage sends from it, so those stages can send only after `prod` has deployed it. A notice that keeps failing is retried on each sweep and given up after a day; `notify_email` is cleared either way.
+Deploy the relay before the policy Worker when enabling shared chat wake. Set `PLANA_RELAY_URL` and `PLANA_ACCOUNT_WEBHOOK_SECRET` on the Worker. After checking both memberships, the Worker sends `sandbox.wake` for the owner. The relay can only wake an existing link. A previous relay version acknowledges unknown events with 204, which the Worker rejects because it does not confirm readiness.
+
+Each deletion whose `user.deleted` event carries the user's email address gets a notice once it completes, saying the account's data will be gone within 30 days. The address is kept in `notify_email` only until then. The relay sends through Cloudflare Email Sending from `noreply@mail.<RELAY_API_ZONE_NAME>`. The `prod` stage creates that sending subdomain, and every other stage sends from it, so those stages can send only after `prod` has deployed it. A notice that keeps failing is retried on each sweep and given up after a day; `notify_email` is cleared either way.
 
 ## Android FCM push setup
 

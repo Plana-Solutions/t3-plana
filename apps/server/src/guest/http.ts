@@ -1,5 +1,8 @@
 import {
   GUEST_ATTACHMENT_ROUTE,
+  GUEST_BAD_REQUEST,
+  guestAccessStatus,
+  isOrganizationShare,
   GUEST_COMMAND_OUTPUT_ROUTE,
   GUEST_HISTORY_ROUTE,
   GUEST_ITEM_ROUTE,
@@ -58,26 +61,19 @@ const errorResponse = (error: GuestShareAccessError) =>
   HttpServerResponse.json(
     { reason: error.reason, message: error.message },
     {
-      status:
-        error.reason === "invalid" || error.reason === "inactive" || error.reason === "unavailable"
-          ? 403
-          : error.reason === "empty" ||
-              error.reason === "too_many_files" ||
-              error.reason === "too_large" ||
-              error.reason === "unsupported_file"
-            ? 400
-            : 409,
+      status: guestAccessStatus(error.reason),
       headers: NO_STORE,
     },
   );
 
-const badRequest = HttpServerResponse.json(
-  { reason: "invalid", message: "The request was not valid." },
-  { status: 400, headers: NO_STORE },
-);
+const badRequest = HttpServerResponse.json(GUEST_BAD_REQUEST, { status: 400, headers: NO_STORE });
 
 const sessionFor = (request: HttpServerRequest.HttpServerRequest, shareId: string | null) =>
-  shareId === null ? "" : (request.cookies[guestSessionCookieName(shareId)] ?? "");
+  shareId === null
+    ? ""
+    : isOrganizationShare(shareId)
+      ? (request.headers["x-plana-guest"] ?? "")
+      : (request.cookies[guestSessionCookieName(shareId)] ?? "");
 
 const requestedShareId = (request: HttpServerRequest.HttpServerRequest) =>
   new URLSearchParams(request.url.split("?", 2)[1] ?? "").get(GUEST_SHARE_PARAM);
@@ -188,10 +184,10 @@ const submitRoute = HttpRouter.add(
     // and store up to 10 MB.
     const shareId = requestedShareId(request);
     const session = sessionFor(request, shareId);
-    yield* guestShares.check(session);
+    const submit = yield* guestShares.prepareSubmission(session);
     const submission = yield* readSubmission;
     if (submission === null || submission.fields.shareId !== shareId) return yield* badRequest;
-    yield* guestShares.submit(session, submission.fields, submission.uploads);
+    yield* submit(submission.fields, submission.uploads);
     return HttpServerResponse.empty({ status: 204, headers: NO_STORE });
   }).pipe(
     Effect.catchTags({ GuestShareAccessError: errorResponse }),

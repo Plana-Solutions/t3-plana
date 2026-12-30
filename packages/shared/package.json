@@ -32,6 +32,18 @@
       "types": "./src/authScopeOptions.ts",
       "import": "./src/authScopeOptions.ts"
     },
+    "./planaRoles": {
+      "types": "./src/planaRoles.ts",
+      "import": "./src/planaRoles.ts"
+    },
+    "./customerShell": {
+      "types": "./src/customerShell.ts",
+      "import": "./src/customerShell.ts"
+    },
+    "./customerProjection": {
+      "types": "./src/customerProjection.ts",
+      "import": "./src/customerProjection.ts"
+    },
     "./orchestrationV2ThreadError": {
       "types": "./src/orchestrationV2ThreadError.ts",
       "import": "./src/orchestrationV2ThreadError.ts"
@@ -268,6 +280,14 @@
       "types": "./src/telemetryId.ts",
       "import": "./src/telemetryId.ts"
     },
+    "./sandboxOutputs": {
+      "types": "./src/sandboxOutputs.ts",
+      "import": "./src/sandboxOutputs.ts"
+    },
+    "./sandboxEnvironmentId": {
+      "types": "./src/sandboxEnvironmentId.ts",
+      "import": "./src/sandboxEnvironmentId.ts"
+    },
     "./relayAuth": {
       "types": "./src/relayAuth.ts",
       "import": "./src/relayAuth.ts"
@@ -380,6 +400,10 @@
       "types": "./src/terminalLabels.ts",
       "import": "./src/terminalLabels.ts"
     },
+    "./cloudflaredRelease": {
+      "types": "./src/cloudflaredRelease.ts",
+      "import": "./src/cloudflaredRelease.ts"
+    },
     "./relayClient": {
       "types": "./src/relayClient.ts",
       "import": "./src/relayClient.ts"
@@ -431,6 +455,14 @@
     "./managedPolicyFile": {
       "types": "./src/managedPolicyFile.ts",
       "import": "./src/managedPolicyFile.ts"
+    },
+    "./planaStartingPolicy": {
+      "types": "./src/planaStartingPolicy.ts",
+      "import": "./src/planaStartingPolicy.ts"
+    },
+    "./managedPolicySettings": {
+      "types": "./src/managedPolicySettings.ts",
+      "import": "./src/managedPolicySettings.ts"
     },
     "./FeatureFlags": {
       "types": "./src/FeatureFlags.ts",
@@ -743,6 +775,18 @@
     "./turnFoldReplies": {
       "types": "./src/turnFoldReplies.ts",
       "import": "./src/turnFoldReplies.ts"
+    },
+    "./planaTheme": {
+      "types": "./src/planaTheme.ts",
+      "import": "./src/planaTheme.ts"
+    },
+    "./planaPolicyToken": {
+      "types": "./src/planaPolicyToken.ts",
+      "import": "./src/planaPolicyToken.ts"
+    },
+    "./planaConfig": {
+      "types": "./src/planaConfig.ts",
+      "import": "./src/planaConfig.ts"
     }
   },
   "scripts": {

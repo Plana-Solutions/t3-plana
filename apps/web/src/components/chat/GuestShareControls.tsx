@@ -1,3 +1,4 @@
+import { isPlanaAuthConfigured } from "~/auth/planaAuthConfig";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
@@ -5,11 +6,13 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
+  PlanaChatRecipients,
   type ChatAttachment,
   type GuestMessageId,
   type ScopedThreadRef,
   type ThreadGuestShare,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { msg, T, useGT, plural, part } from "gt-react";
 import { CheckIcon, CopyIcon, UserIcon } from "lucide-react";
 import { useState } from "react";
@@ -42,6 +45,8 @@ import { GuestMessageAttachments } from "./GuestMessageAttachments";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
 import { guestShareDialogThreadAtom } from "./guestShareDialogState";
 
+const validRecipients = Schema.is(PlanaChatRecipients);
+
 function useThreadGuestShare(threadRef: ScopedThreadRef | null): ThreadGuestShare | null {
   return useQuietThreadProjection(threadRef)?.projection.thread.guestShare ?? null;
 }
@@ -73,6 +78,16 @@ function GuestShareDialog({
 }) {
   const gt = useGT();
   const activeShare = useThreadGuestShare(threadRef);
+  const organization = isPlanaAuthConfigured();
+  const [recipients, setRecipients] = useState(activeShare?.colleagues?.join(", ") ?? "");
+  const colleagues = [
+    ...new Set(
+      recipients
+        .split(",")
+        .map((value) => value.trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  ];
   const canCreate = useAtomValue(
     serverEnvironment.createGuestShare.permissionAtom(threadRef.environmentId),
   );
@@ -92,9 +107,13 @@ function GuestShareDialog({
     setState({ status: "creating" });
     const result = await createGuestShare({
       environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId },
+      input: { threadId: threadRef.threadId, ...(organization ? { colleagues } : {}) },
     });
     if (result._tag === "Success") {
+      if (organization) {
+        onClose();
+        return;
+      }
       setState({ status: "created", url: result.value.url });
       return;
     }
@@ -119,17 +138,35 @@ function GuestShareDialog({
       <DialogPopup className="max-w-lg">
         <DialogHeader>
           <DialogTitle>
-            <T>Share with guest</T>
+            {organization ? <T>Share with colleagues</T> : <T>Share with guest</T>}
           </DialogTitle>
           <DialogDescription>
-            <T>
-              The guest sees the thread as you do, including command output and the agent&apos;s
-              reasoning. Each message they send waits for you.
-            </T>
+            {organization ? (
+              <T>
+                Colleagues can see this chat, including earlier messages, reasoning and command
+                output. You approve or dismiss each proposed message.
+              </T>
+            ) : (
+              <T>
+                The guest sees the thread as you do, including command output and the agent&apos;s
+                reasoning. Each message they send waits for you.
+              </T>
+            )}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          {state.status === "created" ? (
+          {organization ? (
+            <label className="flex flex-col gap-2 text-sm">
+              <T>Work email addresses, separated by commas</T>
+              <Input
+                type="email"
+                multiple
+                autoFocus
+                value={recipients}
+                onChange={(event) => setRecipients(event.target.value)}
+              />
+            </label>
+          ) : state.status === "created" ? (
             <div className="flex items-center gap-2">
               <Input
                 readOnly
@@ -173,9 +210,17 @@ function GuestShareDialog({
               <Button
                 size="sm"
                 onClick={() => void create()}
-                disabled={!canCreate || state.status === "creating"}
+                disabled={
+                  !canCreate ||
+                  state.status === "creating" ||
+                  (organization && !validRecipients(colleagues))
+                }
               >
-                {state.status === "creating" ? gt`Creating...` : gt`Create link`}
+                {state.status === "creating"
+                  ? gt`Creating...`
+                  : organization
+                    ? gt`Share with colleagues`
+                    : gt`Create link`}
               </Button>
             </>
           )}
@@ -218,7 +263,9 @@ export function GuestShareIndicator({ threadRef }: { readonly threadRef: ScopedT
 
 function GuestShareStatus({ share }: { readonly share: ThreadGuestShare }) {
   const gt = useGT();
-  const expired = useDeadlinePassed(Date.parse(share.expiresAt));
+  const expired = useDeadlinePassed(share.colleagues ? null : Date.parse(share.expiresAt));
+  if (share.colleagues)
+    return <span className="hidden max-w-32 truncate sm:inline">{share.guestName}</span>;
   // The share stays on the thread after it expires, until the owner clears it.
   if (expired) {
     return (
@@ -270,7 +317,7 @@ export function GuestPendingMessages({
     }),
   );
   if (share === null || pending.length === 0) return null;
-  const guestName = share.guestName ?? gt`Guest`;
+
   const openImage = (attachment: ChatAttachment) => {
     const preview = buildExpandedImagePreview(
       images.map((image) => ({ ...image, previewUrl: imageUrlById.get(image.id) ?? "" })),
@@ -305,6 +352,7 @@ export function GuestPendingMessages({
       aria-live="polite"
     >
       {pending.map((message) => {
+        const guestName = message.author ?? share.guestName ?? gt`Guest`;
         const busy = busyIds.has(message.id);
         return (
           <li key={message.id} className="flex flex-col items-end gap-1">

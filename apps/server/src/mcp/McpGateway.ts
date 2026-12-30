@@ -8,6 +8,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
+import { workspacePath } from "@t3tools/shared/planaPolicyToken";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -25,6 +26,20 @@ export interface McpGatewayUpstream {
   readonly name: ResolvedMcpServer["name"];
   readonly transport: McpHttpTransport;
 }
+
+// The workspace proxy owns the OAuth grant. T3 holds only the member credential.
+export const workspaceBearer = ({ name, transport }: McpGatewayUpstream) => {
+  if (
+    name !== "executor" ||
+    !transport.url.startsWith("https://") ||
+    new URL(transport.url).pathname !== workspacePath
+  )
+    return undefined;
+  const header = transport.headers.find((h) => h.name.toLowerCase() === "authorization");
+  return header?.sensitive && header.value.startsWith("Bearer ")
+    ? header.value.slice(7) || undefined
+    : undefined;
+};
 
 interface ThreadBinding {
   /** The provider session credential the routed URLs were issued with. */
@@ -166,7 +181,7 @@ const make = Effect.gen(function* () {
         continue;
       }
       candidates.set(server.name, upstream);
-      if (!(yield* oauth.holdsToken(server))) {
+      if (!workspaceBearer(upstream) && !(yield* oauth.holdsToken(server))) {
         servers.push(withoutConfiguredSecret(server));
         continue;
       }

@@ -1,3 +1,4 @@
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import {
   EnvironmentId,
@@ -295,9 +296,9 @@ it.effect("leaves out what a newer linked environment sends that this one cannot
 
 const decodeTurnItem = Schema.decodeUnknownEffect(OrchestrationV2TurnItem);
 
-it.effect(
-  "negotiates compact wire opt-ins and streams live events cleanly behind HTTP compression",
-  () =>
+it.effect.each([false, true])(
+  "negotiates compact wire opt-ins and streams live events cleanly behind HTTP compression (hosted %s)",
+  (hosted) =>
     Effect.scoped(
       Effect.gen(function* () {
         const now = DateTime.makeUnsafe("2026-10-05T00:00:00.000Z");
@@ -311,10 +312,10 @@ it.effect(
           nativeItemRef: null,
           parentItemId: null,
           ordinal: 1,
-          type: "assistant_message",
+          type: hosted ? "reasoning" : "assistant_message",
           status: "completed",
           title: null,
-          messageId: "msg:peer-compact-1",
+          ...(hosted ? { providerSummary: true } : { messageId: "msg:peer-compact-1" }),
           text: "Peer link compacted payload ".repeat(32),
           streaming: false,
           startedAt: now,
@@ -418,6 +419,10 @@ it.effect(
         const page = yield* a.relay.historyPage({ ...input, cursor: "cursor-compact" });
         expect(page.items).toHaveLength(1);
         expect(page.items[0]?.item.id).toBe(turnItem.id);
+        const detail = yield* a.relay.item({ ...input, itemId: turnItem.id });
+        for (const result of [defaultFirst, first, page, detail]) {
+          expect(JSON.stringify(result).includes("Peer link compacted payload")).toBe(!hosted);
+        }
 
         const urls = yield* Ref.get(seenUrls);
         const streamUrls = urls.filter((url) => url.startsWith(PEER_LINK_THREAD_STREAM_ROUTE));
@@ -432,5 +437,11 @@ it.effect(
         expect(compactStreamUrl).toContain("compactIds=1");
         expect(historyUrl).toContain("compactIds=1");
       }),
-    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    ).pipe(
+      Effect.provide(NodeHttpServer.layerTest),
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromEnv({ env: hosted ? { T3CODE_RESTRICT_THREAD_DETAILS: "1" } : {} }),
+      ),
+    ),
 );

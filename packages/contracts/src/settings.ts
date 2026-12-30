@@ -380,6 +380,8 @@ export type EffortDisplay = typeof EffortDisplay.Type;
 export const ToolCallVisibility = Schema.Literals(["showAll", "hideSuccessful", "hideAll", "zen"]);
 export type ToolCallVisibility = typeof ToolCallVisibility.Type;
 
+const ZenActivity = Schema.Literals(["preview", "collapsed"]);
+
 /** What the open thread reads to a screen reader: turn status, the agent's in-between messages too, or every step. */
 export const ScreenReaderAnnouncements = Schema.Literals(["status", "messages", "everything"]);
 export type ScreenReaderAnnouncements = typeof ScreenReaderAnnouncements.Type;
@@ -570,6 +572,7 @@ export const ClientSettingsSchema = Schema.Struct({
   toolCallVisibility: ToolCallVisibility.pipe(
     Schema.withDecodingDefault(Effect.succeed("showAll" as const)),
   ),
+  zenActivity: ZenActivity.pipe(Schema.withDecodingDefault(Effect.succeed("preview" as const))),
   screenReaderAnnouncements: ScreenReaderAnnouncements.pipe(
     Schema.withDecodingDefault(Effect.succeed("status" as const)),
   ),
@@ -800,6 +803,10 @@ export const CodexSettings = makeProviderSettingsSchema(
         title: "Launch arguments",
         description: "Additional CLI arguments passed to codex app-server on session start.",
       }),
+    ),
+    lockedModel: TrimmedString.pipe(
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
     customModels: Schema.Array(CustomModelSetting).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
@@ -1443,6 +1450,20 @@ export const CloudSpeechCredentials = Schema.Struct({
   elevenlabs: CloudSpeechCredential,
 });
 
+/**
+ * Which `mcpServers` entry feeds app pages, and which of its apps are hidden. Lock
+ * `mcpAppPages.hidden` to enforce a hide by policy.
+ */
+const McpAppPagesServer = Schema.Union([Schema.Literal(""), McpServerName]);
+
+export const McpAppPagesSettings = Schema.Struct({
+  /** An `mcpServers` key; empty turns pages off. The entry's `enabled` governs agents only. */
+  server: McpAppPagesServer.pipe(Schema.withDecodingDefault(Effect.succeed("" as const))),
+  /** App ids (tool-name prefix before "."). Hidden apps are listed but never opened or called. */
+  hidden: Schema.Array(TrimmedNonEmptyString).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+});
+export type McpAppPagesSettings = typeof McpAppPagesSettings.Type;
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1709,6 +1730,9 @@ export const ServerSettings = Schema.Struct({
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  mcpAppPages: McpAppPagesSettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed({ server: "" as const, hidden: [] })),
+  ),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -2350,6 +2374,12 @@ export const ServerSettingsPatch = Schema.Struct({
    */
   mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(McpServerConfig))),
   disabledSkills: Schema.optionalKey(DisabledSkills),
+  mcpAppPages: Schema.optionalKey(
+    Schema.Struct({
+      server: Schema.optionalKey(McpAppPagesServer),
+      hidden: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+    }),
+  ),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
@@ -2491,6 +2521,7 @@ export const ClientSettingsPatch = Schema.Struct({
   boringSidebarEnabled: Schema.optionalKey(Schema.Boolean),
   boringSidebarMultilineRows: Schema.optionalKey(Schema.Boolean),
   toolCallVisibility: Schema.optionalKey(ToolCallVisibility),
+  zenActivity: Schema.optionalKey(ZenActivity),
   screenReaderAnnouncements: Schema.optionalKey(ScreenReaderAnnouncements),
   screenReaderWindowTitle: Schema.optionalKey(Schema.Boolean),
   threadDetailsUsageEnabled: Schema.optionalKey(Schema.Boolean),

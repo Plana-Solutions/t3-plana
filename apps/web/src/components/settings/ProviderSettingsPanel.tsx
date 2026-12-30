@@ -1,3 +1,4 @@
+import { usePrimaryUiSurfaces } from "../../uiSurfaces";
 import { SettingsGroup } from "./SettingsGroup";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import {
@@ -225,10 +226,11 @@ const T3_CONNECT_NAME = "T3 Connect";
 function providerEnvironmentDetail(
   environment: EnvironmentPresentation,
   resolve: MessageResolver,
+  showConnect: boolean,
 ): string {
   if (environment.entry.target._tag === "PrimaryConnectionTarget")
     return resolve(msg("Primary device"));
-  if (environment.relayManaged) return T3_CONNECT_NAME;
+  if (environment.relayManaged) return showConnect ? T3_CONNECT_NAME : resolve(msg("Workspace"));
   if (environment.entry.target._tag === "SshConnectionTarget") return "SSH";
   if (isDesktopLocalConnectionTarget(environment.entry.target)) return resolve(msg("Local device"));
   return environment.displayUrl ?? resolve(msg("Remote device"));
@@ -287,6 +289,7 @@ function EnvironmentUnavailablePlaceholder({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const showConnect = usePrimaryUiSurfaces().visible("connect");
   const isLoading = access.kind === "loading";
   const title = isLoading
     ? gt`Loading provider settings`
@@ -298,7 +301,7 @@ function EnvironmentUnavailablePlaceholder({
       ? gt`Checking what this session is allowed to change.`
       : gt`Waiting for ${{ environment: environment.label }}'s configuration.`
     : connectionStatusTitle(environment.connection, m);
-  const error = isLoading ? null : connectionErrorText(environment.connection, m);
+  const error = isLoading || !showConnect ? null : connectionErrorText(environment.connection, m);
   // Wedged devices can remain here indefinitely; a spinner would continuously repaint.
   return (
     <ProviderSettingsPlaceholder
@@ -343,6 +346,7 @@ function ProviderSettingsPanelContent(target: ProviderSettingsTarget) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
+  const showConnect = usePrimaryUiSurfaces().visible("connect");
   const { environments, isReady } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const searchTargetId = useSettingsSearchTargetId();
@@ -415,7 +419,7 @@ function ProviderSettingsPanelContent(target: ProviderSettingsTarget) {
         >
           {options.map((environment) => {
             const machine = resolveEnvironmentMachineKind(environment.serverConfig);
-            const detail = providerEnvironmentDetail(environment, m);
+            const detail = providerEnvironmentDetail(environment, m, showConnect);
             const statusText = connectionStatusTitle(environment.connection, m);
             return (
               <SharedTooltipTrigger
@@ -863,7 +867,7 @@ export function EnvironmentProviderSettings({
       toastManager.add({
         type: "error",
         title: gt`Could not update provider instance`,
-        description: gt`This environment does not support this setting. Update T3 Code on it.`,
+        description: gt`Update the server to use this setting.`,
       });
       return false;
     }

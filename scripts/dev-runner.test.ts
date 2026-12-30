@@ -228,6 +228,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
     // defaults: an explicit T3CODE_BUNDLED_DEV (even "0") must pass through.
     describe("--share spawn wiring", () => {
       const shareSpawned = (input: {
+        readonly mode?: "dev" | "dev:web";
         readonly ambientBundledDev?: string | undefined;
         readonly built?: boolean;
         readonly host?: string;
@@ -280,7 +281,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
 
           yield* runDevRunnerWithInput({
             ...devServerInput,
-            mode: "dev",
+            mode: input.mode ?? "dev",
             port: undefined,
             share: true,
             built: input.built ?? false,
@@ -298,6 +299,21 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
 
           return { env: captured, vpArgs, tailscaleCalls };
         });
+
+      it.effect(
+        "dev:web --share --built serves only the web port, leaving the local backend private",
+        () =>
+          Effect.gen(function* () {
+            const { env, vpArgs, tailscaleCalls } = yield* shareSpawned({
+              mode: "dev:web",
+              built: true,
+            });
+            const serve = tailscaleCalls.find((args) => args.includes("--bg"));
+            assert.equal(serve?.at(-1), `http://127.0.0.1:${env?.PORT}`);
+            assert.include(vpArgs, "preview:built");
+            assert.notInclude(vpArgs, "--filter=t3");
+          }),
+      );
 
       it.effect("--built --host :: targets the IPv6 loopback a v6-only wildcard answers on", () =>
         Effect.gen(function* () {

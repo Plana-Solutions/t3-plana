@@ -92,6 +92,34 @@ describe("reopenClosedView", () => {
     },
   );
 
+  it("reopens a project file as a scoped tab without a workspace or a signed URL", async () => {
+    const panels = useRightPanelStore.getState();
+    const file = {
+      appId: "properties",
+      desk: "general",
+      caseKey: "1",
+      key: "files/a/plan.pdf",
+      name: "plan.pdf",
+    };
+    panels.openProjectFile(threadRef, file);
+    panels.openProjectFile(threadRef, { ...file, key: "files/b/plan.pdf" });
+    panels.openProjectFile(threadRef, file);
+    panels.reconcileFileSurfaces(threadRef, false);
+    const current = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef);
+    expect(current().surfaces).toHaveLength(2);
+    const original = current().activeSurfaceId!;
+    panels.closeSurface(threadRef, original);
+    const entry = useClosedViewStore.getState().entries[0]!;
+    expect(await reopenClosedView(entry, { openPreview: vi.fn(), workspaceAvailable: false })).toBe(
+      true,
+    );
+    expect(current().activeSurfaceId).toBe(original);
+    expect(current().surfaces.find((tab) => tab.id === original)).toMatchObject({
+      projectFile: file,
+    });
+  });
+
   it("recreates a server browser tab with its saved URL, viewport, profile, zoom and appearance, then selects its new ID", async () => {
     using _runtime = vi.spyOn(previewRuntime, "previewRuntimeFor").mockReturnValue("server");
     const openPreview = vi.fn(async () => AsyncResult.success({ ...snapshot, tabId: "new-tab" }));

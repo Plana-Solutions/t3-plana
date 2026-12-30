@@ -21,6 +21,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { reportedCostUsd } from "./reportedCost.ts";
 import type { OpenCodeSettings } from "../settings.ts";
 
 function object(value: unknown): Record<string, unknown> {
@@ -39,7 +40,6 @@ function text(value: unknown): string {
 
 // OpenCode provider IDs whose bare model IDs LiteLLM prices under its own prefix.
 const LITELLM_PREFIXES = new Map([["opencode-go", "opencode_go"]]);
-const OPENCODE_GATEWAYS = new Set(["opencode", "opencode-go"]);
 
 function parseOpenCodeMessage(
   source: string,
@@ -76,7 +76,6 @@ function parseOpenCodeMessage(
   const id = fallback.id || text(message.id);
   const cost = message.cost;
   const prefix = LITELLM_PREFIXES.get(providerId);
-  const free = OPENCODE_GATEWAYS.has(providerId) && model.endsWith("-free");
   return {
     provider: "opencode",
     timestampMs,
@@ -84,12 +83,7 @@ function parseOpenCodeMessage(
     ...(prefix !== undefined && !model.includes("/") ? { rateModel: `${prefix}/${model}` } : {}),
     sessionId: fallback.sessionId || text(message.sessionID),
     totals,
-    // OpenCode records zero for unknown rates and paid subscriptions alike, so only its own
-    // gateways' free models report zero; shared pricing estimates every other zero.
-    reportedCostUsd:
-      typeof cost === "number" && Number.isFinite(cost) && (cost > 0 || (free && cost === 0))
-        ? cost
-        : null,
+    reportedCostUsd: reportedCostUsd(cost, `${providerId}/${model}`) ?? null,
     speed: "standard",
     dedupeKey: id ? `opencode:${id}` : null,
   };

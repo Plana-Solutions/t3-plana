@@ -1,0 +1,47 @@
+:where(main > .property, [data-plana-page]) {
+  --page-width: 1230px;
+  --page-gutter: clamp(16px, 3.125vw, 32px);
+  --section-gap: 24px;
+  --row-height: 44px;
+  --control-height: 32px;
+  --ui-size: var(--font-text-sm-size, 13px);
+  --meta-size: var(--font-text-xs-size, 12px);
+  --corner: var(--border-radius-md, 8px);
+  --divider: 1px solid var(--line);
+  --page-top: 24px;
+  --title-size: 22px;
+  -webkit-font-smoothing: antialiased;
+}
+
+:is(main > .property, [data-plana-page]) h2:not([data-content] *, .prose *) {
+  letter-spacing: -0.015em;
+  font-size: 15px;
+}
+:is(main > .property, [data-plana-page]) h1:not([data-content] *, .prose *) {
+  font-size: var(--title-size);
+  letter-spacing: -0.03em;
+  line-height: 1.3;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  :where(main > .property, [data-plana-page]) {
+    --section-gap: 18px;
+    --page-top: 16px;
+    --title-size: 19px;
+  }
+}
+@media (pointer: coarse) {
+  :where(main > .property, [data-plana-page]) {
+    --row-height: 48px;
+    --control-height: 40px;
+  }
+}
+
+main > .property .project strong,
+main > .portfolio .subject strong,
+[data-plana-page] [data-slot="row-title"] {
+  font-size: 14px;
+  font-weight: 550;
+  letter-spacing: -0.01em;
+}

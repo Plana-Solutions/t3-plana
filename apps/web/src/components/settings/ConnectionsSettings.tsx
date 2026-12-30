@@ -1,3 +1,5 @@
+import { useManagedPolicyEditor } from "./managedPolicyEdit";
+import { usePrimaryUiSurfaces } from "../../uiSurfaces";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
@@ -99,7 +101,7 @@ import {
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
-import { RemoveT3ConnectEnvironmentDialog } from "../clerk/RemoveT3ConnectEnvironmentDialog";
+import { RemoveT3ConnectEnvironmentDialog } from "./RemoveT3ConnectEnvironmentDialog";
 import { authEnvironment } from "~/state/auth";
 import { environmentCatalog } from "~/connection/catalog";
 import {
@@ -1285,6 +1287,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     />
   );
 
+  const editingPolicy = useManagedPolicyEditor() !== null;
+  const showConnect = usePrimaryUiSurfaces().visible("connect") || editingPolicy;
   const accessServerConfig = accessEnvironment?.serverConfig ?? null;
   const renameDialog = renameEnvironment ? (
     <RenameEnvironmentDialog
@@ -1433,7 +1437,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             ) : canManageLocalBackend ? (
               renderDisabledNetworkAccessRow()
             ) : null}
-            {canReadRelay || canManageRelay ? (
+            {showConnect && (canReadRelay || canManageRelay) ? (
               <CloudLinkRow
                 environmentId={accessEnvironmentId}
                 canReadRelay={canReadRelay}
@@ -1538,11 +1542,11 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           ) : null}
           {canReadAccess &&
           connectDevices !== null &&
-          (connectDeviceRequests.length > 0 || connectDevices.length > 0) ? (
+          (connectDeviceRequests.length > 0 || (showConnect && connectDevices.length > 0)) ? (
             <ConnectDeviceApprovalSettings
               environmentId={accessEnvironmentId}
               requests={connectDeviceRequests}
-              devices={connectDevices}
+              devices={showConnect ? connectDevices : null}
               canWrite={canWriteAccess}
               requestRevoke={requestConnectRevoke}
             />

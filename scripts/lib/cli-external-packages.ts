@@ -43,6 +43,9 @@ const CURSOR_RUNTIME_DEPENDENCIES = [
 
 export function isRuntimeExternalCliDependency(id: string): boolean {
   return (
+    // Worktree resume launches the pinned Executor CLI from disk.
+    id === "executor" ||
+    id.startsWith("executor/") ||
     CLI_RUNTIME_EXTERNAL_PREFIXES.some((prefix) => id.startsWith(prefix)) ||
     CURSOR_RUNTIME_DEPENDENCIES.some((name) => id === name || id.startsWith(`${name}/`))
   );

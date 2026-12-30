@@ -14,7 +14,7 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
-import { GUEST_MESSAGE_MAX_LENGTH, GUEST_NAME_MAX_LENGTH } from "./guestShare.ts";
+import { GUEST_MESSAGE_MAX_LENGTH, GuestAttributionName } from "./guestShare.ts";
 
 /** Image and file records reference `ChatAttachment` ids, never bytes. */
 
@@ -29,6 +29,7 @@ export const COMPOSER_CONTEXT_KINDS = [
   "skill",
   "thread",
   "environment",
+  "mcp-app-resource",
   "response",
 ] as const;
 export type KnownComposerContextKind = (typeof COMPOSER_CONTEXT_KINDS)[number];
@@ -236,6 +237,29 @@ export const EnvironmentContextRecord = Schema.Struct({
 });
 export type EnvironmentContextRecord = typeof EnvironmentContextRecord.Type;
 
+export const McpAppContextObject = Schema.Record(Schema.String, Schema.Json).check(
+  Schema.makeFilter(
+    (value) => new TextEncoder().encode(JSON.stringify(value)).byteLength <= 16 * 1024,
+  ),
+);
+
+export const McpAppResourceContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("mcp-app-resource"),
+  environmentId: EnvironmentId,
+  appId: ShortString,
+  pageTool: ShortString,
+  arguments: McpAppContextObject,
+  modelContext: Schema.optionalKey(McpAppContextObject),
+});
+export type McpAppResourceContextRecord = typeof McpAppResourceContextRecord.Type;
+
+export const EnvironmentReferenceRecord = Schema.Union([
+  EnvironmentContextRecord,
+  McpAppResourceContextRecord,
+]);
+export type EnvironmentReferenceRecord = typeof EnvironmentReferenceRecord.Type;
+
 /**
  * An earlier assistant response the user is replying to. Only its identity and opening travel:
  * the agent rereads the rest by item id, so a reply costs the same however long the response is.
@@ -290,7 +314,7 @@ export const KnownComposerContextRecord = Schema.Union([
   MentionContextRecord,
   SkillContextRecord,
   ThreadContextRecord,
-  EnvironmentContextRecord,
+  ...EnvironmentReferenceRecord.members,
   ResponseContextRecord,
 ]);
 export type KnownComposerContextRecord = typeof KnownComposerContextRecord.Type;
@@ -310,7 +334,7 @@ const COMPOSER_CONTEXT_MAX_SERIALIZED_CHARS = 16_000_000;
  */
 export const GuestMessageAttribution = Schema.Struct({
   guestMessageId: GuestMessageId,
-  name: TrimmedNonEmptyString.check(Schema.isMaxLength(GUEST_NAME_MAX_LENGTH)),
+  name: GuestAttributionName,
   text: Schema.String.check(Schema.isMaxLength(GUEST_MESSAGE_MAX_LENGTH)),
   /** The link the guest used. Only that link's guest may load the message's files. */
   shareId: Schema.optional(GuestShareId),

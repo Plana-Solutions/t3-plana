@@ -38,7 +38,7 @@ import type {
   ProjectId,
   PreviewAnnotationPayload,
   ThreadContextRecord,
-  EnvironmentContextRecord,
+  EnvironmentReferenceRecord,
   ResolvedKeybindingsConfig,
   RuntimeMode,
   RuntimeRequestId,
@@ -50,6 +50,7 @@ import {
   EnvironmentRequestInvalidError,
   AuthOrchestrationOperateScope,
   clampManagedRuntimeMode,
+  isUiSurfaceVisible,
   ProviderDriverKind,
   ProviderInstanceId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -76,6 +77,7 @@ import { createModelSelection, normalizeModelSlug } from "@t3tools/shared/model"
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import {
   memo,
+  type ReactNode,
   use,
   useEffect,
   useEffectEvent,
@@ -413,7 +415,7 @@ export interface ChatComposerHandle {
     previewAnnotations: PreviewAnnotationPayload[];
     reviewComments: ReviewCommentContext[];
     threadContexts: ThreadContextRecord[];
-    environmentContexts: EnvironmentContextRecord[];
+    environmentContexts: EnvironmentReferenceRecord[];
     selectedPromptEffort: string | null;
     selectedModelSelection: ModelSelection;
     multipleModelSelections: ReadonlyArray<ModelSelection> | null;
@@ -428,6 +430,9 @@ export interface ChatComposerHandle {
 }
 
 export interface ChatComposerProps {
+  renderContextActions?:
+    | ((disabled: boolean, submit: (context: EnvironmentReferenceRecord) => void) => ReactNode)
+    | undefined;
   composerDraftTarget: ScopedThreadRef | DraftId;
   environmentId: EnvironmentId;
   canOperateThread: boolean;
@@ -535,6 +540,7 @@ export interface ChatComposerProps {
     e?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
     submissionIntent?: ComposerSubmissionIntent,
+    direct?: { context: EnvironmentReferenceRecord },
   ) => void;
   onSteerNextQueuedMessage: () => boolean;
   captureDetachedSend?: () => (
@@ -863,6 +869,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [previewFileId, setPreviewFileId] = useState<string | null>(null);
   const previewFile = composerFiles.find((file) => file.id === previewFileId);
   const composerContextActions = {
+    removeResource: (id: string) => {
+      useComposerDraftStore.getState().setEnvironmentContexts(
+        composerDraftTarget,
+        composerEnvironmentContexts.filter((record) => record.contextId !== id),
+      );
+    },
     environmentId,
     cwd: gitCwd ?? undefined,
     projectId: activeProjectId ?? undefined,
@@ -1440,15 +1452,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     !composerDraftHasUserContent(composerDraft) &&
     !messageHasPreparingImages &&
     !isEditingQueuedMessage;
-  const collapsedComposerPrimaryActionDisabled =
+  const composerActionDisabled =
     phase === "running" ||
     isSendBusy ||
     composerSendHeld ||
     isSendDisabled ||
     noProviderAvailable ||
     projectSelectionRequired ||
-    environmentUnavailable !== null ||
-    (!hasMessageToSend && !showResumeAction);
+    environmentUnavailable !== null;
+  const collapsedComposerPrimaryActionDisabled =
+    composerActionDisabled || (!hasMessageToSend && !showResumeAction);
   const collapsedComposerPrimaryActionLabel = composerSendHeld
     ? gt`Sending when ready`
     : showResumeAction
@@ -2446,6 +2459,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       options?: { readonly afterDictation?: boolean },
     ) => void
   >(() => {});
+  const contextActionDisabled =
+    composerActionDisabled ||
+    showResumeAction ||
+    isEditingQueuedMessage ||
+    voiceInputActive ||
+    activePendingProgress !== null ||
+    messageHasPreparingImages;
   const submitComposer = (
     event?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
@@ -2454,8 +2474,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       readonly afterDictation?: boolean;
       readonly fromShortcut?: boolean;
       readonly ctrlEnter?: boolean;
+      readonly context?: EnvironmentReferenceRecord;
     },
   ) => {
+    if (
+      options?.context &&
+      (contextActionDisabled || composerDraftHasUserContent(getComposerDraft(composerDraftTarget)))
+    )
+      return false;
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
       const queuedOwnerKey = attachmentTargetKey;
@@ -2590,6 +2616,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               canSteer,
             }),
           submissionIntent,
+          options?.context ? { context: options.context } : undefined,
         );
         return !providerInputRejectedRef.current;
       },
@@ -2898,10 +2925,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : composerControlsCollapsed
       ? 0
       : expandedControlsIconOnlyBlockCount;
+  const showModelPicker = isUiSurfaceVisible(managedPolicy?.ui, "modelPicker");
+  const showAccessControls = isUiSurfaceVisible(managedPolicy?.ui, "accessControls");
   const composerControls = (
     <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
       <ComposerControlsBar
         environmentId={environmentId}
+        showModelPicker={showModelPicker}
+        showAccessControls={showAccessControls}
         workspaceCwd={gitCwd}
         routeKind={typeof composerDraftTarget === "string" ? "draft" : routeKind}
         routeThreadRef={routeThreadRef}
@@ -4232,6 +4263,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       data-chat-composer-form="true"
       {...threadContextDropTargetProps()}
     >
+      {props.renderContextActions?.(contextActionDisabled, (context) =>
+        submitComposerStable(undefined, undefined, undefined, { context }),
+      )}
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
@@ -4618,7 +4652,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       dictationTakesFooter && "hidden",
                     )}
                   >
-                    {composerControls}
+                    {showModelPicker || showAccessControls ? composerControls : null}
                   </div>
                   <ComposerFooterPrimaryActions
                     // Stop state belongs to one thread; the composer stays mounted across threads.
@@ -4709,7 +4743,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       !restingControlsVisible && "invisible",
                     )}
                   >
-                    {composerControls}
+                    {showModelPicker || showAccessControls ? composerControls : null}
                   </div>
                 </div>
               </div>

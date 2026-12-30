@@ -9,10 +9,30 @@
       "stopOnSettle": true
     },
     {
+      "name": "Dev (Hosted)",
+      "command": "vp run dev:hosted",
+      "icon": "play",
+      "stopOnSettle": true
+    },
+    {
+      "name": "Dev (Hosted, Share)",
+      "command": "vp run dev:hosted:share",
+      "icon": "play",
+      "stopOnSettle": true
+    },
+    {
       "name": "Setup Worktree",
       "command": "node scripts/setup-worktree.ts",
       "icon": "configure",
-      "runOnWorktreeCreate": true
+      "runOnWorktreeCreate": true,
+      "async": false,
+      "stopOnSettle": true
+    },
+    {
+      "name": "Stop Executor",
+      "command": "vp run executor:seed --settle",
+      "icon": "configure",
+      "runOnSettle": true
     }
   ]
 }

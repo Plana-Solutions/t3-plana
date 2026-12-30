@@ -112,6 +112,15 @@ const knownRecords: Record<(typeof COMPOSER_CONTEXT_KINDS)[number], Record<strin
     threadId: "thread-1",
     title: "Fix login flow",
   },
+  "mcp-app-resource": {
+    ...base,
+    kind: "mcp-app-resource",
+    environmentId: "env-1",
+    appId: "property-base",
+    pageTool: "property-base.show_property",
+    arguments: { id: "prop_1" },
+    label: "Fålhagen 12:3",
+  },
   environment: {
     ...base,
     kind: "environment",

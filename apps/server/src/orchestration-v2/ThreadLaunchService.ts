@@ -17,6 +17,7 @@ import {
   type ProviderDriverKind,
   type ProviderInteractionMode,
   type ThreadToolOverrides,
+  type InitialThreadIssue,
   ProjectId,
   type RunId,
   type RuntimeMode,
@@ -103,6 +104,7 @@ export interface ThreadLaunchInitialMessage {
 }
 
 export interface ThreadLaunchInput {
+  readonly initialIssue?: InitialThreadIssue;
   readonly commandId: CommandId;
   readonly threadId?: ThreadId;
   readonly reuseExistingThread?: boolean;
@@ -1630,6 +1632,7 @@ const make = Effect.gen(function* () {
                 ...(input.importedNativeThread === undefined
                   ? {}
                   : { importedNativeThread: input.importedNativeThread }),
+                ...(input.initialIssue === undefined ? {} : { initialIssue: input.initialIssue }),
                 ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
                 ...(input.delegatedFrom === undefined
                   ? {}

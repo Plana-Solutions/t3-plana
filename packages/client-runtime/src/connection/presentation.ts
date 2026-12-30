@@ -29,7 +29,15 @@ export interface EnvironmentConnectionPresentation {
    * says where to approve it and shows the code, and is not a failure.
    */
   readonly awaitingApproval?: true;
+  /** Set while reconnecting because the account's cloud sandbox is still waking. Not a failure. */
+  readonly wakingSandbox?: true;
 }
+
+/**
+ * Allow a cold restore to finish before showing an error. Thirteen 7 s relay waits
+ * plus twelve 750 ms retries cover about 100 s.
+ */
+export const SANDBOX_WAKE_ATTEMPTS = 13;
 
 /**
  * Provider statuses are pushed every few minutes with fresh `checkedAt` stamps, and every root
@@ -68,6 +76,13 @@ export function presentConnectionState(
       ...failureError(state.lastFailure),
       awaitingApproval: true,
     };
+  }
+  if (
+    (state.phase === "connecting" || state.phase === "backoff") &&
+    state.lastFailure?.reason === "sandbox-waking" &&
+    state.attempt <= SANDBOX_WAKE_ATTEMPTS
+  ) {
+    return { phase: "reconnecting", error: null, traceId: null, wakingSandbox: true };
   }
   switch (state.phase) {
     case "available":
@@ -121,6 +136,7 @@ export function connectionStatusText(
       if (connection.awaitingApproval) {
         return error ?? resolve(msg("Waiting for approval on the host"));
       }
+      if (connection.wakingSandbox) return resolve(msg("Waking your workspace…"));
       return error
         ? resolve(msg`Failed to connect. Reconnecting... Reason: ${{ error }}`)
         : resolve(msg("Reconnecting..."));

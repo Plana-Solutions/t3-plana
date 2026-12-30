@@ -107,6 +107,25 @@ describe("makeMcpAppHost", () => {
     ]);
   });
 
+  it("negotiates page Markdown alongside other capabilities and bounds render requests", async () => {
+    const method = "plana/render-markdown";
+    const { host, sent } = setup({
+      experimentalCapabilities: { "plana/project-file-preview": {} },
+      renderMarkdown: async (text) => "<p>" + text + "</p>",
+    });
+    initialize(host);
+    expect(sent[0]).toMatchObject({
+      result: {
+        hostCapabilities: { experimental: { [method]: {}, "plana/project-file-preview": {} } },
+      },
+    });
+    host.receive({ jsonrpc: "2.0", id: 1, method, params: { text: "a".repeat(65537) } });
+    host.receive({ jsonrpc: "2.0", id: 2, method, params: { text: "hello" } });
+    await flush();
+    expect(sent[1]).toMatchObject({ id: 1, error: { code: -32602 } });
+    expect(sent[2]).toMatchObject({ id: 2, result: { html: "<p>hello</p>" } });
+  });
+
   it("drops null fields providers report, which the MCP Apps SDK rejects", async () => {
     const { host, sent } = setup({
       callTool: async () => ({ content: [], structuredContent: null, _meta: null }),
@@ -154,6 +173,21 @@ describe("makeMcpAppHost", () => {
         method: "ui/notifications/tool-result",
         params: { content: [{ type: "text", text: "Sunny" }] },
       },
+    ]);
+  });
+
+  it("hands a running app a replacement call, input first", () => {
+    const { host, sent } = setup();
+    host.setToolCall({ arguments: { city: "Oslo" }, result: { content: [] } });
+    initialize(host);
+    sent.length = 0;
+    host.replaceToolCall({
+      arguments: { city: "Bergen" },
+      result: { content: [{ type: "text", text: "Rain" }] },
+    });
+    expect(sent.map((message) => [message.method, message.params])).toEqual([
+      ["ui/notifications/tool-input", { arguments: { city: "Bergen" } }],
+      ["ui/notifications/tool-result", { content: [{ type: "text", text: "Rain" }] }],
     ]);
   });
 
@@ -371,5 +405,29 @@ describe("makeMcpAppHost", () => {
       expect(downloads[downloadIndex]?.[0]).toMatchObject({ _tag: "embedded", name: "report.csv" });
       expect(sent.find((m) => m.id === id)?.result).toEqual({});
     }
+  });
+
+  it("forwards ui:// links only to openAppLink", async () => {
+    const opened: Array<string> = [];
+    const { host, sent } = setup({ openAppLink: async (url) => void opened.push(url) });
+    host.receive({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "ui/open-link",
+      params: { url: "ui://executor/plana-mallar/index.html" },
+    });
+    await flush();
+    expect(opened).toEqual(["ui://executor/plana-mallar/index.html"]);
+    expect(sent.find((m) => m.id === 1)?.result).toEqual({});
+
+    // Thread apps, mobile included, have no app pages to open.
+    const thread = setup();
+    thread.host.receive({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "ui/open-link",
+      params: { url: "ui://executor/plana-mallar/index.html" },
+    });
+    expect(thread.sent[0]?.error).toMatchObject({ code: -32602 });
   });
 });

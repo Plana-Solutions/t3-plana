@@ -8,8 +8,9 @@ import {
   deactivateManagedRelayAuthentication,
 } from "./managedAuth";
 
-vi.mock("@clerk/react", () => ({
-  useClerk: vi.fn(),
+vi.mock("../auth/planaAuthClient", () => ({
+  authClient: {},
+  getPlanaRelayToken: vi.fn(),
 }));
 
 vi.mock("../lib/runtime", () => ({

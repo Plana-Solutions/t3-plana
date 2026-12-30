@@ -1,3 +1,5 @@
+import { customerItem } from "@t3tools/shared/customerProjection";
+import { restrictedThreadDetails } from "./RestrictedThreadDetails.ts";
 import {
   OrchestrationV2TurnItemJson,
   type OrchestrationV2ProjectedTurnItem,
@@ -205,6 +207,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
   >,
 ) {
   const sql = yield* SqlClient.SqlClient;
+  const restricted = yield* restrictedThreadDetails;
   const encodeCacheKey = Schema.encodeEffect(
     Schema.fromJsonString(
       Schema.Struct({
@@ -417,7 +420,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         const toolPayloads = data.toolPayloads ?? [];
         const decode = (row: FindPayload) =>
           decodeItem(row.payload).pipe(
-            Effect.map((item) => ({ ...row, item })),
+            Effect.map((item) => ({ ...row, item: restricted ? customerItem(item) : item })),
             Effect.mapError(
               (cause) => new ProjectionStoreReadError({ threadId: input.threadId, cause }),
             ),

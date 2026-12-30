@@ -1046,6 +1046,7 @@ interface ActiveCursorTurn {
   readonly session: CursorAgentSdk.CursorAgentSdkSession;
   /** What Cursor billed for this run, summed over its turn-ended updates. */
   usage: CursorTurnUsage | undefined;
+  reportedModel?: string;
 }
 
 type CursorTurnUsage = NonNullable<Extract<InteractionUpdate, { type: "turn-ended" }>["usage"]>;
@@ -2652,6 +2653,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 turnTokenUsage: {
                   usageScope: "main_agent",
                   usageStatus: input.status === "completed" ? "complete" : "partial",
+                  ...(input.context.reportedModel ? { models: [input.context.reportedModel] } : {}),
                   // Cursor's inputTokens already include cache reads and writes.
                   inputTokens: input.context.usage.inputTokens,
                   cachedInputTokens: input.context.usage.cacheReadTokens,
@@ -3345,6 +3347,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                     );
                   }
                   if (context !== null) {
+                    if (result.model?.id) context.reportedModel = result.model.id;
                     const transportFailure = context.assistantReply.failure;
                     const status =
                       transportFailure === undefined ? terminalStatus(context, result) : "failed";

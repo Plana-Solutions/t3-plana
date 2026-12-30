@@ -160,6 +160,17 @@ describe("wordsHast", () => {
     );
   });
 
+  it("keeps web links in app pages without loading media or enabling local links", () => {
+    const html = wordsHtml(
+      "[Genova](https://genova.se/). [file](file:///a) [relative](./a) ![photo](https://example.org/i) <img src=x>",
+      { extensions: { inert: "app-page" } },
+    );
+    expect(html).not.toContain("context-chip-label");
+    expect(html).toContain('href="https://genova.se/"');
+    expect(html.match(/href=/g)).toHaveLength(1);
+    expect(html).not.toContain("<img");
+  });
+
   it("makes a saved file's Markdown inert", () => {
     expect(
       wordsHtml(

@@ -7,6 +7,7 @@ import {
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { assert, it } from "@effect/vitest";
 
+import { mergeProviderSnapshot } from "./ProviderRegistry.ts";
 import { hydrateCachedProvider } from "./providerStatusCache.ts";
 
 const emptyCapabilities = createModelCapabilities({ optionDescriptors: [] });
@@ -90,5 +91,100 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
         message: cachedCodex.message,
       },
     );
+  });
+
+  it("narrows hydrated and warning-merged catalogs to lockedModel", () => {
+    const previousCodex = makeProvider(CODEX_DRIVER, {
+      status: "ready",
+      models: [
+        {
+          slug: "gpt-5.6-sol",
+          name: "GPT-5.6 Sol",
+          isCustom: false,
+          isDefault: true,
+          capabilities: emptyCapabilities,
+        },
+      ],
+    });
+    const lockedFallback = makeProvider(CODEX_DRIVER, {
+      status: "warning",
+      lockedModel: "gpt-6.3-astra",
+      models: [
+        {
+          slug: "gpt-6.3-astra",
+          name: "gpt-6.3-astra",
+          isCustom: true,
+          isDefault: true,
+          capabilities: null,
+        },
+      ],
+    });
+
+    const hydrated = hydrateCachedProvider({
+      cachedProvider: previousCodex,
+      fallbackProvider: lockedFallback,
+    });
+    assert.deepStrictEqual(
+      hydrated.models.map((model) => ({ slug: model.slug, isDefault: model.isDefault })),
+      [{ slug: "gpt-6.3-astra", isDefault: true }],
+    );
+
+    const merged = mergeProviderSnapshot(previousCodex, lockedFallback);
+    assert.deepStrictEqual(
+      merged.models.map((model) => ({ slug: model.slug, isDefault: model.isDefault })),
+      [{ slug: "gpt-6.3-astra", isDefault: true }],
+    );
+
+    const richCapabilities = createModelCapabilities({
+      optionDescriptors: [
+        {
+          id: "reasoningEffort",
+          type: "select",
+          label: "Reasoning effort",
+          options: [{ id: "high", label: "High", isDefault: true }],
+        },
+      ],
+    });
+    const cachedWithMatchingModel = makeProvider(CODEX_DRIVER, {
+      status: "ready",
+      models: [
+        {
+          slug: "gpt-5.6-sol",
+          name: "GPT-5.6 Sol",
+          isCustom: false,
+          isDefault: true,
+          capabilities: emptyCapabilities,
+        },
+        {
+          slug: "gpt-6.3-astra",
+          name: "GPT 6.3 Astra",
+          isCustom: false,
+          capabilities: richCapabilities,
+        },
+      ],
+    });
+    const hydratedMatch = hydrateCachedProvider({
+      cachedProvider: cachedWithMatchingModel,
+      fallbackProvider: lockedFallback,
+    });
+    assert.deepStrictEqual(hydratedMatch.models, [
+      {
+        slug: "gpt-6.3-astra",
+        name: "GPT 6.3 Astra",
+        isCustom: false,
+        isDefault: true,
+        capabilities: richCapabilities,
+      },
+    ]);
+    const mergedMatch = mergeProviderSnapshot(cachedWithMatchingModel, lockedFallback);
+    assert.deepStrictEqual(mergedMatch.models, [
+      {
+        slug: "gpt-6.3-astra",
+        name: "GPT 6.3 Astra",
+        isCustom: false,
+        isDefault: true,
+        capabilities: richCapabilities,
+      },
+    ]);
   });
 });

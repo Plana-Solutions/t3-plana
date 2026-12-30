@@ -1,0 +1,4 @@
+interface:
+  display_name: "Onboard a Plana company"
+  short_description: "Provision and verify an isolated Plana organization"
+  default_prompt: "Use $plana-onboard to plan a dev company setup without sending invitations."

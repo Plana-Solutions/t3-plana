@@ -365,6 +365,18 @@ async function startSession() {
 describe("recordPromptSent", () => {
   vi.useFakeTimers();
 
+  it("never asks Plana users to star the repository", async () => {
+    vi.stubEnv("VITE_PLANA_AUTH_URL", "https://plana.example");
+    try {
+      setup();
+      const session = await startSession();
+      for (let sent = 0; sent < 7; sent++) await session.send();
+      expect(add).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("asks after five prompts, once per session, and never again once closed", async () => {
     const store = setup();
     let session = await startSession();

@@ -1,3 +1,4 @@
+import { restrictedThreadDetails, threadVisibility } from "../orchestration-v2/ThreadVisibility.ts";
 import {
   CommandId,
   ProviderDriverKind,
@@ -1460,6 +1461,7 @@ function timelineItemsWithinBudget(
 }
 
 const make = Effect.gen(function* () {
+  const viewer = threadVisibility(yield* restrictedThreadDetails);
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -3815,7 +3817,7 @@ const make = Effect.gen(function* () {
       return {
         projectId,
         currentThreadId: parent?.thread.id ?? null,
-        threads: page.map((shell) => listItemFromShell(scope, shell, nowMs)),
+        threads: page.map((shell) => listItemFromShell(scope, viewer.shellRow(shell), nowMs)),
         nextCursor,
         total,
       } satisfies OrchestratorMcpThreadListResult;
@@ -3861,10 +3863,10 @@ const make = Effect.gen(function* () {
       const messagesByThreadId = new Map(sourceMessages);
       const thread = threadDetail(
         scope,
-        target,
+        { ...target, thread: viewer.appThread(target.thread) },
         runCount,
         timeline.totalItems,
-        shell,
+        viewer.shellRow(shell),
         yield* Clock.currentTimeMillis,
         input.afterPosition === undefined &&
           input.itemId === undefined &&
@@ -3884,7 +3886,7 @@ const make = Effect.gen(function* () {
           note: THREAD_READ_TRUNCATED_NOTE,
         },
         timeline.items.map((row) => ({
-          row,
+          row: viewer.row(row),
           maxChars,
           messagesByThreadId,
           ...(input.itemId === undefined ? {} : { textOffset: input.textOffset ?? 0 }),

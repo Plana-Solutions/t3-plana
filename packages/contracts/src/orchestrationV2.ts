@@ -2101,6 +2101,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
     type: Schema.Literal("reasoning"),
+    providerSummary: Schema.optionalKey(Schema.Literal(true)),
     text: Schema.String,
     /** Set on the wire when settled reasoning was clipped to a preview; fetch full text via `getTurnItem`. */
     textOmitted: DedupedBodyMarker,
@@ -2142,6 +2143,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
     type: Schema.Literal("command_execution"),
+    isWorkspacePreparation: Schema.optional(Schema.Literal(true)),
     input: Schema.String,
     output: Schema.optional(Schema.String),
     /** Set on the wire when output was withheld; fetch it with getTurnItem. */
@@ -3155,6 +3157,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
     type: Schema.Literal("reasoning"),
+    providerSummary: Schema.optionalKey(Schema.Literal(true)),
     text: Schema.String,
     streaming: Schema.Boolean,
   }),
@@ -3194,6 +3197,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
     type: Schema.Literal("command_execution"),
+    isWorkspacePreparation: Schema.optional(Schema.Literal(true)),
     input: Schema.String,
     output: Schema.optional(Schema.String),
     /** Set on the wire when output was withheld; fetch it with getTurnItem. */
@@ -3620,6 +3624,15 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
 ]);
 export type OrchestrationV2DomainEventJson = typeof OrchestrationV2DomainEventJson.Type;
 
+/** Link a new thread before its initial message can reach the provider. */
+export const InitialThreadIssue = Schema.Struct({
+  ...ThreadIssueKey.fields,
+  url: TrimmedNonEmptyString,
+  displayKey: TrimmedNonEmptyString,
+  title: TrimmedNonEmptyString,
+});
+export type InitialThreadIssue = typeof InitialThreadIssue.Type;
+
 export const OrchestrationV2Command = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("thread.stop"),
@@ -3634,6 +3647,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("thread.create"),
+    initialIssue: Schema.optional(InitialThreadIssue),
     ...OrchestrationV2CreationFields,
     commandId: CommandId,
     threadId: ThreadId,
@@ -4188,6 +4202,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     shareId: GuestShareId,
     host: TrimmedNonEmptyString,
+    colleagues: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
     expiresAt: IsoDateTime,
   }),
   Schema.Struct({
@@ -4203,6 +4218,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     shareId: GuestShareId,
     guestMessageId: GuestMessageId,
+    author: Schema.optionalKey(TrimmedNonEmptyString),
     text: Schema.String,
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
   }),
@@ -4565,6 +4581,7 @@ export const OrchestrationV2ArchivedShellSnapshot = withCompactShellWire(
 export type OrchestrationV2ArchivedShellSnapshot = typeof OrchestrationV2ArchivedShellSnapshot.Type;
 
 export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
+  initialIssue: Schema.optional(InitialThreadIssue),
   commandId: CommandId,
   creationSource: Schema.optional(OrchestrationV2CreationSource),
   threadId: Schema.optional(ThreadId),

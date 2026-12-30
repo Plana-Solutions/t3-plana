@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   AuthOrchestrationReadScope,
+  AuthOrchestrationInspectScope,
   AuthSessionId,
   CheckpointId,
   CheckpointRef,
@@ -32,6 +33,7 @@ import {
 import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -46,8 +48,10 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
+import { threadVisibility } from "./ThreadVisibility.ts";
 import { subscribeOrchestrationV2Thread } from "../ws.ts";
 import * as OrchestrationHttp from "./http.ts";
+import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -75,6 +79,7 @@ const longRun = RunId.make("run:compact-transport:long");
 const bodiesRun = RunId.make("run:compact-transport:bodies");
 
 const store = Layer.mergeAll(
+  EventStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
   ProjectionStore.layer.pipe(
     Layer.provide(NodeCrypto.layerDigest),
     Layer.provideMerge(SqlitePersistence.layerMemory),
@@ -392,6 +397,7 @@ const seed = Effect.gen(function* () {
     itemUpdated(LONG, longRun, "result", 92, at, "run_interrupt_result"),
     ...bodiesEvents(at),
   ];
+  yield* (yield* EventStore.EventStoreV2).append({ events });
   for (const event of events) yield* projections.apply(event);
 });
 
@@ -406,11 +412,25 @@ const TestLayer = Layer.mergeAll(
   Layer.mock(ProjectEnrichmentService.ProjectEnrichmentService)({}),
 ).pipe(Layer.provideMerge(store));
 
-const withHttp = <A>(use: (get: (path: string) => Promise<Response>) => Promise<A>) =>
+const withHttp = <A>(
+  use: (get: (path: string) => Promise<Response>) => Promise<A>,
+  restricted = false,
+) =>
   Effect.gen(function* () {
     const context = yield* Effect.context<Layer.Success<typeof TestLayer>>();
     const appLayer = HttpApiBuilder.layer(OrchestrationApi).pipe(
-      Layer.provide(OrchestrationHttp.layer),
+      Layer.provide(
+        OrchestrationHttp.layer.pipe(
+          Layer.provide(
+            Layer.succeed(
+              ConfigProvider.ConfigProvider,
+              ConfigProvider.fromEnv({
+                env: restricted ? { T3CODE_RESTRICT_THREAD_DETAILS: "1" } : {},
+              }),
+            ),
+          ),
+        ),
+      ),
       Layer.provide(auth),
       Layer.provide(Layer.succeedContext(context)),
       Layer.provide(NodeHttpPlatform.layer),
@@ -435,8 +455,8 @@ const withHttp = <A>(use: (get: (path: string) => Promise<Response>) => Promise<
     );
   });
 
-const firstSnapshot = (input: Parameters<typeof subscribeOrchestrationV2Thread>[0]) =>
-  subscribeOrchestrationV2Thread(input).pipe(
+const firstSnapshot = (...args: Parameters<typeof subscribeOrchestrationV2Thread>) =>
+  subscribeOrchestrationV2Thread(...args).pipe(
     Effect.flatMap((stream) => Stream.runHead(stream)),
     Effect.map((head) => {
       if (head._tag !== "Some" || head.value.kind !== "snapshot") throw new Error("No snapshot");
@@ -451,6 +471,45 @@ function itemIds(projection: OrchestrationV2ThreadProjection): string[] {
 }
 
 it.layer(TestLayer)("compact bounded snapshot transport", (it) => {
+  it.effect("replaces a cached customer snapshot when inspection becomes available", () =>
+    Effect.gen(function* () {
+      const input = { threadId: LONG, acceptBoundedSnapshot: true, acceptCompactTurnItems: true };
+      const customer = yield* firstSnapshot(
+        input,
+        threadVisibility(true, [AuthOrchestrationReadScope]),
+      );
+      assert.isAbove(customer.decoded.snapshotSequence, 0);
+      assert.notInclude(JSON.stringify(customer.decoded), "echo tool-");
+      const inspector = yield* firstSnapshot(
+        { ...input, afterSequence: customer.decoded.snapshotSequence },
+        threadVisibility(true, [AuthOrchestrationReadScope, AuthOrchestrationInspectScope]),
+      );
+      assert.include(JSON.stringify(inspector.decoded), "echo tool-");
+    }),
+  );
+
+  it.effect("removes command input and output from compact HTTP snapshots and older history", () =>
+    withHttp(async (get) => {
+      const base = `/api/orchestration/threads/${encodeURIComponent(LONG)}`;
+      const body = await (
+        await get(`${base}/bounded?compactTurnItems=1&compactIds=1&dedupeBodies=1`)
+      ).text();
+      const snapshot = decodeBounded(body);
+      assert.isAbove(snapshot.projection.visibleTurnItems.length, 0);
+      assert.isNotNull(snapshot.historyCursor);
+      const older = await (
+        await get(
+          `${base}/history?compactIds=1&cursor=${encodeURIComponent(snapshot.historyCursor ?? "")}`,
+        )
+      ).text();
+      assert.isAbove(decodeHistoryPage(older).items.length, 0);
+      for (const response of [body, older]) {
+        assert.notInclude(response, "echo tool-");
+        assert.notInclude(response, "output tool-");
+      }
+    }, true),
+  );
+
   describe.each([
     ["fork", FORK],
     ["long run with a retained interrupt request", LONG],

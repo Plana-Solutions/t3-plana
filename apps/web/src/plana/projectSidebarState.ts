@@ -390,6 +390,23 @@ async function invoke(
   return result._tag === "Success" && !result.value.isError ? result.value : null;
 }
 
+export async function categorizeFiles(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  app: string,
+  items: ReadonlyArray<{ key: string; preview: string }>,
+) {
+  const result = await invoke(registry, {
+    environmentId,
+    input: {
+      pageTool: app + ".show_files",
+      name: app + ".files.categorize",
+      arguments: { items },
+    },
+  });
+  if (result) refreshApp(registry, environmentId, app);
+}
+
 const appToolResult = Atom.family((request: PageRequest) =>
   Atom.make((get) => {
     const {

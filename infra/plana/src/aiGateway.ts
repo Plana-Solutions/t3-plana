@@ -66,7 +66,8 @@ export interface AzureOpenAiGatewayContext {
 export const gatewayProfile = (stage: string) => ({
   stage,
   // Preserve generated IDs for preview stacks. They must never attach to a shared gateway.
-  id: stage === "prod" ? "plana" : stage === "dev" ? "plana-dev" : undefined,
+  id: stage === "prod" ? "plana-prod" : stage === "dev" ? "plana-internal-dev" : undefined,
+  legacyId: stage === "prod" ? "plana" : stage === "dev" ? "plana-dev" : undefined,
   collectPayload: stage === "dev",
 });
 
@@ -324,9 +325,10 @@ export const gatewayConfiguration = Effect.gen(function* () {
 
 const PlanaAiGatewayStore = Cloudflare.SecretsStore.Store("PlanaAiGatewaySecretsStore");
 
-export const PlanaAiGateway = Effect.gen(function* () {
+const declareGateway = Effect.fn("Plana.declareGateway")(function* (legacy: boolean) {
   const { stage } = yield* Alchemy.Stack;
-  const { id } = gatewayProfile(stage);
+  const profile = gatewayProfile(stage);
+  const id = legacy ? profile.legacyId : profile.id;
   const store = yield* PlanaAiGatewayStore;
   const dailyLimit = Option.getOrUndefined(
     yield* Config.option(
@@ -336,7 +338,7 @@ export const PlanaAiGateway = Effect.gen(function* () {
       ),
     ),
   );
-  return yield* Cloudflare.AI.Gateway("PlanaAiGateway", {
+  return yield* Cloudflare.AI.Gateway(legacy || !id ? "PlanaAiGateway" : "PlanaStageGateway", {
     ...(id === undefined ? {} : { id }),
     ...(dailyLimit === undefined
       ? {}
@@ -355,6 +357,8 @@ export const PlanaAiGateway = Effect.gen(function* () {
     logManagementStrategy: "DELETE_OLDEST",
   });
 });
+
+export const PlanaAiGateway = declareGateway(false);
 
 export const gatewayRunPolicy = (accountId: string, internalId: string) => {
   if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(internalId)) {
@@ -390,38 +394,47 @@ export const PlanaAiGatewayRunToken = Effect.gen(function* () {
   });
 });
 
-export const PlanaAiGatewayAnthropicKey = Effect.gen(function* () {
+export const gatewayProviderKeys = Effect.fn("Plana.gatewayProviderKeys")(function* (
+  providers: ReadonlyArray<ManagedAiGatewayProvider>,
+) {
   const { stage } = yield* Alchemy.Stack;
   const store = yield* PlanaAiGatewayStore;
+  const profile = gatewayProfile(stage);
   const gateway = yield* PlanaAiGateway;
-  const value = yield* Config.schema(
-    Schema.RedactedFromValue(Schema.NonEmptyString),
-    "ANTHROPIC_API_KEY",
-  );
-  return yield* Cloudflare.AI.ProviderKey("PlanaAiGatewayAnthropicKey", {
-    store,
-    gatewayId: gateway.gatewayId,
-    providerSlug: "anthropic",
-    defaultConfig: true,
-    value,
-    comment: `Plana managed anthropic key (${stage})`,
-  });
-});
-
-export const PlanaAiGatewayAzureOpenAiKey = Effect.gen(function* () {
-  const { stage } = yield* Alchemy.Stack;
-  const store = yield* PlanaAiGatewayStore;
-  const gateway = yield* PlanaAiGateway;
-  const value = yield* Config.schema(
-    Schema.RedactedFromValue(Schema.NonEmptyString),
-    "AZURE_OPENAI_API_KEY",
-  );
-  return yield* Cloudflare.AI.ProviderKey("PlanaAiGatewayAzureOpenAiKey", {
-    store,
-    gatewayId: gateway.gatewayId,
-    providerSlug: "azure-openai",
-    defaultConfig: true,
-    value,
-    comment: `Plana managed azure-openai key (${stage})`,
-  });
+  // Retain the old resources for log access without granting the run token access to them.
+  const legacy = profile.legacyId ? yield* declareGateway(true) : undefined;
+  for (const provider of providers) {
+    const azure = provider === "azure-openai";
+    const value = yield* Config.schema(
+      Schema.RedactedFromValue(Schema.NonEmptyString),
+      azure ? "AZURE_OPENAI_API_KEY" : "ANTHROPIC_API_KEY",
+    );
+    const suffix = azure ? "AzureOpenAiKey" : "AnthropicKey";
+    for (const target of legacy ? [legacy, gateway] : [gateway]) {
+      const prefix = target === gateway && profile.id ? "PlanaStageGateway" : "PlanaAiGateway";
+      yield* Cloudflare.AI.ProviderKey(prefix + suffix, {
+        store,
+        gatewayId: target.gatewayId,
+        providerSlug: provider,
+        defaultConfig: true,
+        value,
+        comment: `Plana managed ${provider} key (${stage})`,
+      });
+    }
+  }
+  if (stage === "prod") {
+    // The existing Bedrock key is externally managed in Cloudflare Secrets Store.
+    const alias = "plana-bedrock";
+    const secret = Cloudflare.SecretsStore.Secret.lookup({
+      storeId: store.storeId,
+      name: Output.interpolate`${gateway.gatewayId}_aws-bedrock_${alias}`,
+    });
+    yield* Cloudflare.AI.GatewayProvider("PlanaStageGatewayBedrock", {
+      gatewayId: gateway.gatewayId,
+      providerSlug: "aws-bedrock",
+      alias,
+      secretId: secret.secretId,
+      defaultConfig: true,
+    });
+  }
 });

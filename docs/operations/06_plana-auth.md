@@ -148,13 +148,15 @@ Each Axiom New Values monitor tracks the company and month together, sending one
 
 ## Managed AI Gateway (Anthropic & Azure OpenAI)
 
-The `PlanaPolicy` Alchemy stack manages one authenticated gateway per stage using the same template. Keep the existing IDs because Bedrock and spend reporting reference `PlanaAiGateway`.
+The `PlanaPolicy` Alchemy stack manages the active gateways with one template. Bedrock and spend reporting reference `PlanaStageGateway` in the shared stages. Each preview retains its generated gateway ID.
 
-| Stage   | Gateway      | Usage                                                 | Managed Cloudflare request logs |
-| ------- | ------------ | ----------------------------------------------------- | ------------------------------- |
-| `dev`   | `plana-dev`  | Internal tools, development and the staging dashboard | Metadata and payloads           |
-| `prod`  | `plana`      | Production                                            | Metadata only                   |
-| Preview | Generated ID | Isolated preview                                      | Metadata only                   |
+| Stage   | Gateway              | Usage                                                 | Managed Cloudflare request logs |
+| ------- | -------------------- | ----------------------------------------------------- | ------------------------------- |
+| `dev`   | `plana-internal-dev` | Internal tools, development and the staging dashboard | Metadata and payloads           |
+| `prod`  | `plana-prod`         | Production                                            | Metadata only                   |
+| Preview | Generated ID         | Isolated preview                                      | Metadata only                   |
+
+The old IDs `plana-dev` and `plana` are retired from managed routing. The spend query includes historical production traffic on `plana` so a cutover does not reset month-to-date estimates.
 
 Each stage has its own account-owned token with [Individual AI Gateway Run](https://developers.cloudflare.com/ai-gateway/configuration/authentication/#scope-a-token-to-specific-gateways) on that gateway's immutable internal ID. The permission covers every provider on that gateway. Give independent apps their own scoped tokens. Account-wide tokens still work across gateways. To isolate upstream quotas, configure separate provider resources in each Infisical environment.
 
@@ -168,16 +170,18 @@ Set `PLANA_AI_GATEWAY_DAILY_USD` in the stage's Infisical root to a positive dol
 - **Overrides**: set `PLANA_AI_GATEWAY_PROVIDERS` (e.g. `anthropic,azure-openai`, `anthropic`, or `none`) to override auto-detection.
 - **Org rollout**: new organizations start on `claudeAgent` (`STARTING_ORG_POLICY`). Upgrade the policy Worker before enabling Azure. Until both the host and relay support `x-t3-locked-model: 1`, the host keeps its previous Codex routing so it can reload policy and update. Once both support it, allowing `codex` with Azure enabled locks Codex onto the configured deployment through Cloudflare AI Gateway with per-organization `cf-aig-metadata` attribution and redacted `PLANA_AI_GATEWAY_AUTHORIZATION`.
 
-For gateway-only changes, run the following in `infra/plana` for `dev` first and then `prod`. Review the plan before deploying. Targeted deployment preserves Worker code and previous stack outputs. Worker headers and new outputs take effect with the next policy rollout.
+For gateway-only changes, run the following in `infra/plana` for `dev` first and then `prod`. Review the plan before deploying. Targeted deployment preserves Worker code and previous stack outputs. Until a full policy rollout, use the active gateway IDs above when constructing URLs. Worker headers and new outputs take effect with the next policy rollout.
 
 ```sh
-alchemy plan --stage dev --include PlanaAiGatewayRunToken --include PlanaAiGatewayAzureOpenAiKey/Provider
-alchemy deploy --stage dev --include PlanaAiGatewayRunToken --include PlanaAiGatewayAzureOpenAiKey/Provider
+alchemy plan --stage dev --include PlanaAiGatewayRunToken --include 'PlanaStageGateway*' --include 'PlanaStageGateway*/**'
+alchemy deploy --stage dev --include PlanaAiGatewayRunToken --include 'PlanaStageGateway*' --include 'PlanaStageGateway*/**'
 ```
 
 ## AWS Bedrock on Cloudflare AI Gateway
 
-Deploy `alchemy deploy aiBedrock.run.ts --stage <stage>` from `infra/plana` after `PlanaPolicy` exists for that stage. Keeping `PlanaAiBedrock` separate keeps `@alchemy.run/aws` and AWS credentials out of `PlanaPolicy` and `PlanaPolicyApi`. The stack references `PlanaAiGateway` across stacks via `.ref(...)`, provisions a Bedrock invocation-only IAM user (`BedrockUser`, path `/plana/`) and access key (`BedrockAccessKey`) in the configured AWS profile/region (`AWS_REGION`), and registers `{ accessKeyId, secretAccessKey, region }` as the `aws-bedrock` BYOK provider key on `PlanaAiGateway` (`.../aws-bedrock/bedrock-runtime/{region}`). Claude Code remains on the gateway's Anthropic route, not Bedrock.
+Production uses the existing `plana-bedrock` alias. Pass `cf-aig-byok-alias: plana-bedrock` on Bedrock requests to `plana-prod`. The `PlanaPolicy` stack binds the externally managed Secrets Store entry `plana-prod_aws-bedrock_plana-bedrock`. During rotation, update the active entry directly because a server-side copy does not track the original.
+
+For a separate IAM deployment, deploy `alchemy deploy aiBedrock.run.ts --stage <stage>` from `infra/plana` after `PlanaPolicy` exists for that stage. Keeping `PlanaAiBedrock` separate keeps `@alchemy.run/aws` and AWS credentials out of `PlanaPolicy` and `PlanaPolicyApi`. The stack references the stage gateway across stacks via `.ref(...)`, provisions a Bedrock invocation-only IAM user (`BedrockUser`, path `/plana/`) and access key (`BedrockAccessKey`) in the configured AWS profile/region (`AWS_REGION`), and registers `{ accessKeyId, secretAccessKey, region }` as the `aws-bedrock` BYOK provider key on the stage gateway (`.../aws-bedrock/bedrock-runtime/{region}`). Claude Code remains on the gateway's Anthropic route, not Bedrock.
 
 Stack settings: set required `AWS_BEDROCK_MODELS` (comma-separated foundation model IDs or geographic inference profiles such as `eu.anthropic.claude-sonnet-4-6`; bare inference-profile ARNs without an accompanying foundation-model ARN are rejected so IAM always grants both required resources). Optionally set both `AWS_BEDROCK_MONTHLY_BUDGET_USD` and `AWS_BEDROCK_BUDGET_ALERTS` (up to 10 emails and 1 SNS topic ARN) to provision an account-wide monthly `AWS.Budgets.Budget` (`AwsAccountBudget`, account-wide so AWS Marketplace charges for third-party Bedrock models like Claude are included; use a dedicated AWS account to avoid unrelated spend noise).
 

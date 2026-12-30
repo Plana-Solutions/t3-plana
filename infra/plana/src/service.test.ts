@@ -778,7 +778,7 @@ it.effect(
             reportingId: "a".repeat(64),
             document: applyAiGatewayPolicy(document, {
               accountId: "cf-acct-1",
-              gatewayId: "plana",
+              gatewayId: "plana-prod",
               gatewayToken,
               orgId,
               profile: gatewayProfile("prod"),

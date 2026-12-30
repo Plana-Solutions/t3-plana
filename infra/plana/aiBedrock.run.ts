@@ -27,7 +27,10 @@ export default Alchemy.Stack(
   Effect.gen(function* () {
     const { stage } = yield* Alchemy.Stack;
     const { accountId, region } = yield* AWS.AWSEnvironment.current;
-    const gateway = yield* Cloudflare.AI.Gateway.ref("PlanaAiGateway", { stack: "PlanaPolicy" });
+    const gateway = yield* Cloudflare.AI.Gateway.ref(
+      stage === "dev" || stage === "prod" ? "PlanaStageGateway" : "PlanaAiGateway",
+      { stack: "PlanaPolicy" },
+    );
     const { models, budget } = yield* PlanaAiBedrockConfig;
 
     const user = yield* AWS.IAM.User("BedrockUser", {

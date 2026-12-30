@@ -79,7 +79,7 @@ const baseDocument: ManagedPolicyDocument = {
 const gatewayContext = {
   profile: gatewayProfile("prod"),
   accountId: "cf-account-123",
-  gatewayId: "plana",
+  gatewayId: "plana-prod",
   gatewayToken: "cf-aig-run-token",
   orgId: "org_acme_1",
   anthropic: true,
@@ -156,7 +156,7 @@ it("overlays Codex Azure OpenAI gpt-6.3-astra routing through AI Gateway without
   });
   assert.equal(
     expectedBaseUrl,
-    "https://gateway.ai.cloudflare.com/v1/cf-account-123/plana/azure-openai/plana-solutions-1477-resource/openai/v1",
+    "https://gateway.ai.cloudflare.com/v1/cf-account-123/plana-prod/azure-openai/plana-solutions-1477-resource/openai/v1",
   );
   assert.deepEqual(tokens, [
     "-c",
@@ -224,7 +224,7 @@ it("preserves Braintrust instructions and unrelated pins while replacing conflic
   );
   assert.equal(
     claudePin?.environment?.find((variable) => variable.name === "ANTHROPIC_BASE_URL")?.value,
-    "https://gateway.ai.cloudflare.com/v1/cf-account-123/plana/anthropic",
+    "https://gateway.ai.cloudflare.com/v1/cf-account-123/plana-prod/anthropic",
   );
   assert.equal(
     claudePin?.environment?.find((variable) => variable.name === "ANTHROPIC_API_KEY")?.value,
@@ -280,19 +280,19 @@ it("respects allowedDrivers separately for claudeAgent and codex", () => {
 });
 
 it("shares dev with internal tools while keeping prod and previews separate", () => {
-  assert.equal(gatewayProfile("prod").id, "plana");
+  assert.equal(gatewayProfile("prod").id, "plana-prod");
   assert.isFalse(gatewayProfile("prod").collectPayload);
   assert.isUndefined(gatewayProfile("pr-89").id);
   assert.isFalse(gatewayProfile("pr-89").collectPayload);
   const profile = gatewayProfile("dev");
-  assert.equal(profile.id, "plana-dev");
-  const ctx = { ...azureGatewayContext, gatewayId: "plana-dev", profile };
+  assert.equal(profile.id, "plana-internal-dev");
+  const ctx = { ...azureGatewayContext, gatewayId: "plana-internal-dev", profile };
   const args = applyAiGatewayPolicy(baseDocument, ctx).limits?.providers?.instances?.[codex]
     ?.launchArgs;
   assert.include(args ?? "", '"cf-aig-collect-log-payload"="true"');
   assert.equal(
     aiGatewayAzureEmbeddingsUrl({ ...ctx, resourceName: ctx.azureOpenAi.resourceName }),
-    "https://gateway.ai.cloudflare.com/v1/cf-account-123/plana-dev/azure-openai/plana-solutions-1477-resource/openai/v1/embeddings",
+    "https://gateway.ai.cloudflare.com/v1/cf-account-123/plana-internal-dev/azure-openai/plana-solutions-1477-resource/openai/v1/embeddings",
   );
 });
 

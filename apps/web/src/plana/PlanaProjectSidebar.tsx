@@ -39,6 +39,7 @@ import {
 } from "lucide-react";
 import { use, useId, useLayoutEffect, useState, type ComponentProps, type ReactNode } from "react";
 
+import { useDebouncedValue } from "../state/queries";
 import { BackgroundThreadContext } from "../components/chat/backgroundThread";
 import { Alert, AlertDescription } from "../components/ui/alert";
 import {
@@ -49,6 +50,13 @@ import {
   DialogFooter,
   DialogPanel,
 } from "../components/ui/dialog";
+import {
+  Combobox,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxPopup,
+} from "../components/ui/combobox";
 import { Input } from "../components/ui/input";
 import { Textarea } from "../components/ui/textarea";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../components/ui/menu";
@@ -97,7 +105,9 @@ import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/older
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
 import { ProjectPropertyAction, PropertyDialog } from "./ProjectPropertyAction";
+import { resolvePolicyApiUrl } from "./policyApiUrl";
 import { FolderImport } from "./FolderImport";
+import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
 import {
   OPEN_PROJECTS,
   startingProjectChat,
@@ -132,7 +142,10 @@ import {
   hasDocumentLibrary,
   showMoreItems,
   createBlankProject,
+  checkProperty,
   saveProperty,
+  decodePropertySuggestions,
+  type PropertySuggestion,
   changeProject,
   type ProjectLifecycleChange,
   caseLinks,
@@ -797,7 +810,11 @@ function usePropertyList(target: PlanaSidebarTarget, includeArchived = false) {
     list.page && typeof list.page === "object" && "supportsPropertyUpdates" in list.page
       ? list.page.supportsPropertyUpdates === true
       : list.items.some((item) => typeof item.archived === "boolean");
-  return { ...list, supportsUpdates };
+  const lookup =
+    list.page && typeof list.page === "object" && "supportsPropertyLookup" in list.page
+      ? list.page.supportsPropertyLookup === true
+      : undefined;
+  return { ...list, supportsUpdates, lookup };
 }
 
 export function ProjectTrash({ target }: { readonly target: PlanaSidebarTarget }) {
@@ -1136,9 +1153,97 @@ function PropertyRow({
   );
 }
 
+const noSuggestions = Atom.make(AsyncResult.success<unknown>(null));
+function PropertySearch({
+  target,
+  kind,
+  label,
+  value,
+  disabled,
+  onChange,
+}: {
+  readonly target: PlanaSidebarTarget;
+  readonly kind: PropertySuggestion["kind"];
+  readonly label: string;
+  readonly value: string;
+  readonly disabled: boolean;
+  readonly onChange: (value: string, match?: PropertySuggestion) => void;
+}) {
+  const { environmentId, app } = target;
+  const [open, setOpen] = useState(false);
+  const query = useDebouncedValue(value.trim(), 250);
+  const searching = open && query === value.trim() && query.length >= 3;
+  const response = useAtomValue<AsyncResult.AsyncResult<unknown, unknown>>(
+    searching
+      ? appTool(environmentId, app.showPropertyTool, app.id + ".properties.suggest", {
+          kind,
+          query,
+        })
+      : noSuggestions,
+  );
+  const results = decodePropertySuggestions(AsyncResult.getOrElse(response, () => null));
+  const items = results?.filter((item) => item.kind === kind) ?? [];
+  return (
+    <>
+      <Combobox
+        items={items.map((item) => item.id)}
+        filter={null}
+        value={null}
+        inputValue={value}
+        open={open && items.length > 0}
+        onOpenChange={(next) => {
+          if (!next) setOpen(false);
+        }}
+        onInputValueChange={(input, details) => {
+          if (details.reason !== "input-change") return;
+          setOpen(true);
+          onChange(input);
+        }}
+        onValueChange={(id) => {
+          const match = items.find((item) => item.id === id);
+          if (!match) return;
+          onChange(query, match);
+          setOpen(false);
+        }}
+      >
+        <ComboboxInput
+          aria-label={label}
+          placeholder={label}
+          disabled={disabled}
+          showTrigger={false}
+          autoComplete="off"
+          maxLength={100}
+        />
+        <ComboboxPopup>
+          <ComboboxList>
+            {items.map((item) => (
+              <ComboboxItem key={item.id} value={item.id}>
+                {item.label}
+              </ComboboxItem>
+            ))}
+          </ComboboxList>
+        </ComboboxPopup>
+      </Combobox>
+      {open && value.trim().length >= 3 && !items.length && (
+        <span role="status" className="text-sm text-muted-foreground">
+          {!searching || AsyncResult.isInitial(response) ? (
+            <T>Searching…</T>
+          ) : results === null ? (
+            <T>Search failed</T>
+          ) : (
+            <T>No results found.</T>
+          )}
+        </span>
+      )}
+    </>
+  );
+}
+
 function ItemDialog(
   props: {
     readonly target: PlanaSidebarTarget;
+    readonly lookup?: boolean | undefined;
+    readonly onNavigate?: () => void;
     readonly onClose: () => void;
   } & (
     | {
@@ -1153,6 +1258,10 @@ function ItemDialog(
 ) {
   const gt = useGT();
   const formId = useId();
+  const router = useRouter();
+  const [selection, setSelection] = useState<(PropertySuggestion & { query: string }) | null>(null);
+  const lookup = props.kind === "property" && !props.property && props.lookup;
+  const [searchKind, setSearchKind] = useState<PropertySuggestion["kind"] | "manual">("property");
   const existing = props.kind === "property" ? props.property : props.project;
   const [name, setName] = useState(existing?.title ?? "");
   const project = props.kind === "project" ? props.project : undefined;
@@ -1171,25 +1280,61 @@ function ItemDialog(
   const disabled =
     saving ||
     !name.trim() ||
+    (lookup && searchKind !== "manual" && !selection) ||
     (name.trim() === initial.name && body === initial.body && !detailsChanged);
   const [error, setError] = useState<string | null>(null);
   const property = props.kind === "property";
-  const label = property ? gt`Property name or designation` : gt`Project name`;
+  const designation = gt`Property designation`;
+  const address = gt`Address`;
+  const label = property
+    ? existing || !lookup || searchKind === "manual"
+      ? gt`Property name or designation`
+      : searchKind === "property"
+        ? designation
+        : address
+    : gt`Project name`;
   const { environmentId, app } = props.target;
-  const submit = async () => {
-    if (disabled) return;
+  const folder =
+    "Properties/" +
+    name
+      .trim()
+      .replace(/[\\/\p{Cc}]/gu, "-")
+      .replace(/^\.+/, "")
+      .slice(0, 90)
+      .normalize("NFC");
+  const openProperty = (id: string) => {
+    props.onClose();
+    props.onNavigate?.();
+    void router.navigate({
+      to: "/$environmentId/pages/$pageTool",
+      params: { environmentId, pageTool: app.showPropertyTool },
+      search: { args: { id } },
+    });
+  };
+  const submit = async (sourceFolder?: string) => {
+    if (disabled) return false;
     setSaving(true);
     setError(null);
     if (props.kind === "property") {
-      if (
-        await saveProperty(
-          appAtomRegistry,
-          environmentId,
-          app,
-          props.property ? { id: props.property.id, title: name.trim() } : { title: name.trim() },
-        )
-      )
-        return props.onClose();
+      const saved = await saveProperty(
+        appAtomRegistry,
+        environmentId,
+        app,
+        props.property
+          ? { id: props.property.id, title: name.trim() }
+          : {
+              title: name.trim(),
+              ...(sourceFolder && { sourceFolder }),
+              ...(selection && {
+                selection: { query: selection.query, kind: selection.kind, id: selection.id },
+              }),
+            },
+      );
+      if (saved) {
+        if (typeof saved === "object") openProperty(saved.id);
+        else props.onClose();
+        return true;
+      }
       setError(existing ? gt`Could not update property.` : gt`Could not create property.`);
     } else if (props.project) {
       const change = {
@@ -1211,7 +1356,111 @@ function ItemDialog(
       setError(gt`Could not create project.`);
     }
     setSaving(false);
+    return false;
   };
+  const input =
+    lookup && searchKind !== "manual" ? (
+      <PropertySearch
+        key={searchKind}
+        kind={searchKind}
+        target={props.target}
+        label={label}
+        value={name}
+        disabled={saving}
+        onChange={(query, match) => {
+          setName(match?.label ?? query);
+          setSelection(match ? { ...match, query } : null);
+          setError(null);
+        }}
+      />
+    ) : (
+      <Input
+        id={formId + "-name"}
+        aria-label={label}
+        placeholder={label}
+        value={name}
+        onChange={(event) => {
+          setName(event.target.value);
+          setError(null);
+        }}
+        disabled={saving}
+        required
+      />
+    );
+  const nameField = lookup ? (
+    <div className="grid gap-2">
+      <ToggleGroup
+        className="max-w-full flex-wrap"
+        aria-label={gt`Address or property designation`}
+        value={[searchKind]}
+        disabled={saving}
+        onValueChange={([next]) => {
+          if (next !== "property" && next !== "address" && next !== "manual") return;
+          setSearchKind(next);
+          if (next !== "manual") setName("");
+          setSelection(null);
+          setError(null);
+        }}
+      >
+        <ToggleGroupItem value="property">{designation}</ToggleGroupItem>
+        <ToggleGroupItem value="address">{address}</ToggleGroupItem>
+        <ToggleGroupItem value="manual">
+          <T>Enter manually</T>
+        </ToggleGroupItem>
+      </ToggleGroup>
+      {input}
+    </div>
+  ) : (
+    input
+  );
+  if (property && !existing && isPlanaAuthConfigured() && resolvePolicyApiUrl()) {
+    return (
+      <FolderImport
+        environmentId={environmentId}
+        app={app.id}
+        destination={{
+          title: gt`New property`,
+          folder,
+          allowFolders: true,
+          close: props.onClose,
+          form: {
+            fields: (
+              <div className="grid gap-3">
+                {nameField}
+                {error && (
+                  <Alert variant="error">
+                    <AlertDescription>{error}</AlertDescription>
+                  </Alert>
+                )}
+              </div>
+            ),
+            disabled: !!disabled,
+            prepare: async () => {
+              if (props.lookup === undefined) return true;
+              const duplicate = await checkProperty(
+                appAtomRegistry,
+                environmentId,
+                app,
+                name.trim(),
+                selection,
+              );
+              setError(
+                duplicate === null
+                  ? gt`Search failed`
+                  : duplicate
+                    ? gt`Property already exists. Check archived properties too.`
+                    : null,
+              );
+              return duplicate === false;
+            },
+            label: gt`Create property`,
+            submit: async (signal, sourceFolder) =>
+              !signal.aborted && (await submit(sourceFolder)) === true,
+          },
+        }}
+      />
+    );
+  }
   return (
     <Dialog
       open
@@ -1241,18 +1490,7 @@ function ItemDialog(
             }}
           >
             {details && <label htmlFor={formId + "-name"}>{label}</label>}
-            <Input
-              id={formId + "-name"}
-              aria-label={label}
-              placeholder={label}
-              value={name}
-              onChange={(event) => {
-                setName(event.target.value);
-                setError(null);
-              }}
-              disabled={saving}
-              required
-            />
+            {nameField}
             {details && (
               <>
                 <label className="grid gap-1.5">
@@ -1474,6 +1712,7 @@ function usePropertyEntries(props: RootProps) {
     ),
   });
   return {
+    lookup: properties.lookup,
     entries: properties.items.map(propertyEntry),
     propertyEntry,
     title: gt`Properties`,
@@ -1582,6 +1821,8 @@ function RootView(props: RootProps & { account?: readonly (string | null)[] }) {
       {creating ? (
         <ItemDialog
           kind={creating}
+          lookup={properties.lookup}
+          onNavigate={props.onNavigate}
           target={target}
           onClose={() => setCreating(null)}
           onCreate={openProject}

@@ -127,7 +127,7 @@ shows bold text and a clickable link. Reopen the editor to verify the source is 
 
 ### Attaching the current selection
 
-Maintainers use [Executor Apps v2](https://github.com/UsefulSoftwareCo/executor/blob/6b94a18563b3bece3f81e94ea87c6583a486217e/packages/apps-next/skills/app-authoring/SKILL.md) with their own authorized connection. Standalone pages publish a named JSON object through `ui/update-model-context`. Opening a chat snapshots that selection into a removable attachment. The chip reopens the page, while the agent receives the selection and the app slug. No property link is stored on the thread.
+Maintainers use [Executor Apps v2](https://github.com/UsefulSoftwareCo/executor/blob/6b94a18563b3bece3f81e94ea87c6583a486217e/packages/apps-next/skills/app-authoring/SKILL.md) with their own authorized connection. Standalone pages publish a named JSON object through `ui/update-model-context`. Opening a chat snapshots that selection into a removable attachment. The chip reopens the page, while the agent receives the selection and the app slug. No property link is stored on the thread. When the host advertises `plana/chat-about`, a page can put `inlineChat: true` in its `plana/page` metadata and open `ui://plana/chat-about` on click. This moves the chat action into the page and uses the same selected record.
 
 ## 2. Populate sidebar rows with `<app-slug>.list_items`
 
@@ -204,7 +204,21 @@ Plana keeps visited app frames mounted and pushes fresh data without reloading t
 
 - **In-app clicks and agent edits** refresh the affected app’s sidebar rows. Agent edits and edits inside a project page also refresh the active page and mark other visited pages of that app stale. The sidebar uses the project page result for its header. Executor discovery (`search`, `describe`, `skills`) leaves pages alone. Calls with an unknown scope, mixed-app batches and `execute` refresh all apps.
 - **Installing or changing apps:** while a user has Plana open, T3 holds one `subscriptions/listen` stream open to Executor and re-lists the sidebar when the server sends `notifications/tools/list_changed` (a burst counts once). It needs no public URL and makes no polling calls. Open pages keep their data. If the stream drops, T3 reconnects after 15 seconds and re-lists once for anything missed. A server that answers `subscriptions/listen` with "method not found" is asked once per connection, then left alone.
-- **External changes (webhooks, cron jobs, teammates):** declare and emit an `McpServer.event` inside your app's write transaction. While a user has Plana open, T3 subscribes to Executor's `executor.app_event` webhook (`events/subscribe`) and triggers the same sidebar + in-place page refresh automatically (and unsubscribes when no clients are connected so paused sandboxes stay idle).
+- **External changes (webhooks, cron jobs, teammates)** refresh the sidebar and active page. Emit an `McpServer.event` inside the app's write transaction. By default T3 subscribes to `executor.app_event` while a client is connected and unsubscribes when the last one leaves.
+
+### Run a task on an app event
+
+Choose one running server per organization. It needs a public HTTPS callback reachable by Executor. A local web preview uses the signed-in user's hosted server. Configuring a task on every member's server would run it once per member.
+
+1. Create a [webhook task](../user/project-settings.md#webhook-automations) on that server. Leave the optional task signing secret unset. The bridge verifies the Executor signature before invoking the task. Name the installed app and skill in the prompt. For property enrichment, pass `{{body.data.data.id}}`, require that ID to exist, filter `body.data.data.change` to equal `created`, and set the duplicate request key to `{{body.data.app}}:{{body.data.data.id}}`. This excludes edits made by the skill itself.
+2. Set the server secret `T3CODE_MCP_APP_EVENT_TASK` to a JSON object with `serverUrl` (the exact configured Executor MCP URL), `app` (the organization's installed slug), `event` (`property.changed`), and the decoded `hookId` and `token` from the task's `/api/hooks/<hookId>/<token>` path. Keep the token out of prompts and client configuration.
+3. Restart the server. It maintains the signed subscription without viewers and delivers matching events to the local task. Check **Deliveries** for accepted, filtered and duplicate events. Pause the task to stop execution. Remove the secret and restart to restore viewer-only subscriptions.
+
+The server must stay online. Executor does not replay events missed while the subscription was offline.
+
+For Property Base, enable `PROPERTY_ENRICHMENT=on` in the installed app only after the task is ready. This setting controls the progress message. The creation event itself is independent of it. Give the runner access to that property app, organization files, the stage's Lantmäteriet app (`lantmateriet-ver` outside production, `lantmateriet` in production), `google-maps-plana` and `scb-afr`.
+
+Address and designation suggestions use the signed policy lookup independently of the agent. Set `PLANA_PROPERTY_LOOKUP_APP` to a comma-separated list of provisioned property app IDs and configure `LANTMATERIET_VER_CLIENT_ID` and `LANTMATERIET_VER_CLIENT_SECRET` on the policy worker (omit `_VER` in production). Enable `PROPERTY_LOOKUP=on` in that app after checking both search types. Leave it off for free-text creation.
 
 ## 5. Keep cases that T3 lists as issues
 

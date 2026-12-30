@@ -11,10 +11,12 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import { companyFileId, orgPrefix } from "../projectFiles.ts";
 import { Executor, OrgId, Stage, Storage, type Runtime } from "./model.ts";
+import { lookup, searchFields, type RegistryClient } from "./propertyRegistry.ts";
 import { readFileCredential } from "./storage.ts";
 
 const common = { app: Executor.fields.app, timestamp: Schema.Int };
 const command = Schema.Union([
+  Schema.Struct({ ...common, ...searchFields }),
   Schema.Struct({ ...common, operation: Schema.Literal("scope") }),
   Schema.Struct({
     ...common,
@@ -106,6 +108,7 @@ export const fileApi = Effect.fn("AppFiles.fetch")(
     stage: string,
     token: Redacted.Redacted<string>,
     runtimeFor: (id: string) => Effect.Effect<Runtime | null>,
+    registry?: RegistryClient,
   ) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     if (request.method !== "POST") return denied;
@@ -145,6 +148,23 @@ export const fileApi = Effect.fn("AppFiles.fetch")(
       active.storage.bucket === row.storage.bucket &&
       active.storage.reader === row.storage.reader;
     if (!ready && (row.step !== "verify" || row.blocked !== null)) return denied;
+    if (input.operation === "lookup") {
+      if (
+        !ready ||
+        !registry ||
+        !registry.apps.has(app) ||
+        registry.production !== (environment === "prod")
+      )
+        return denied;
+      const result = yield* lookup(registry, input).pipe(Effect.result);
+      if (result._tag === "Failure") {
+        yield* Effect.logWarning("Property registry lookup failed", input.kind);
+        return HttpServerResponse.empty({ status: 503 });
+      }
+      return HttpServerResponse.jsonUnsafe(result.success, {
+        headers: { "cache-control": "no-store" },
+      });
+    }
     if (input.operation === "scope") return reply(orgPrefix(row.orgId));
     const path = input.operation === "list" ? input.prefix : input.key;
     if (!allowedFilePath(row.orgId, path, input.operation === "list", ready)) return denied;

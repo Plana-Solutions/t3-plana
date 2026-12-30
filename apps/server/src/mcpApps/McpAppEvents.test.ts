@@ -5,10 +5,12 @@ import {
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -17,7 +19,9 @@ import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { appEventTask } from "./appEventTask.ts";
 import {
   makeMcpAppEvents,
   matchMcpAppPageToolCall,
@@ -218,6 +222,95 @@ describe("matchMcpAppPageToolCall", () => {
 });
 
 describe("McpAppEvents", () => {
+  it.effect(
+    "keeps an opted-in task subscribed without viewers and forwards only its signed app event",
+    () =>
+      Effect.gen(function* () {
+        const pages = yield* makeFakeMcpAppPages();
+        const settings = yield* makeFakeServerSettings();
+        const sink = yield* makeFakeEventSink();
+        const deliveries: string[] = [];
+        const binding = {
+          serverUrl: TEST_SERVER.url,
+          app: "inbox",
+          event: "item.changed",
+          hookId: "test",
+          token: "local",
+        };
+        const task = yield* appEventTask.pipe(
+          Effect.provide(
+            Layer.merge(
+              ConfigProvider.layer(
+                ConfigProvider.fromUnknown({
+                  T3CODE_MCP_APP_EVENT_TASK: JSON.stringify(binding),
+                }),
+              ),
+              Layer.mock(ScheduledTaskService)({
+                triggerWebhook: (request) => {
+                  deliveries.push(request.bodyText);
+                  return Effect.succeed({ _tag: "rate_limited", outcome: "queue_full" });
+                },
+              }),
+            ),
+          ),
+        );
+        let secret = "";
+        const http = makeFakeHttpClient(({ body }) => {
+          if (body.method === "events/subscribe") secret = body.params.delivery.secret;
+          return { status: 200, body: { jsonrpc: "2.0", id: body.id, result: { id: "sub" } } };
+        });
+        let available = false;
+        let configured = true;
+        const events = yield* makeMcpAppEvents({
+          task,
+          resolvePublicBaseUrl: Effect.succeed("https://env.example.test"),
+        }).pipe(
+          Effect.provideService(McpAppPages, {
+            ...pages.service,
+            activeServer: Effect.sync(() =>
+              configured ? { ...TEST_SERVER, hidden: new Set<string>() } : undefined,
+            ),
+            resolveActiveServer: Effect.sync(() => (available ? TEST_SERVER : undefined)),
+          }),
+          Effect.provideService(ServerSettingsService, settings.service),
+          Effect.provideService(EventSink.EventSinkV2, sink.service),
+          Effect.provideService(HttpClient.HttpClient, http),
+        );
+        yield* events.syncSubscription;
+        assert.isEmpty(secret);
+        available = true;
+        yield* TestClock.adjust(Duration.seconds(15));
+        assert.isNotEmpty(secret);
+        const webhookTimestamp = String(Math.floor((yield* Clock.currentTimeMillis) / 1000));
+        const send = (app: string, event: string, key = secret) => {
+          const input = {
+            webhookTimestamp,
+            webhookId: "msg",
+            rawBody: JSON.stringify({
+              name: "executor.app_event",
+              data: { app, event, data: { id: "record" } },
+            }),
+          };
+          return events.handleWebhook({
+            ...input,
+            webhookSignature: signStandardWebhook({ ...input, secret: key }),
+          });
+        };
+        assert.equal((yield* send(binding.app, binding.event, "wrong")).status, 401);
+        assert.equal((yield* send("other", binding.event)).status, 200);
+        assert.equal((yield* send(binding.app, "other")).status, 200);
+        assert.isEmpty(deliveries);
+        assert.equal((yield* send(binding.app, binding.event)).status, 503);
+        assert.lengthOf(deliveries, 1);
+        available = false;
+        yield* events.syncSubscription;
+        assert.equal((yield* send(binding.app, binding.event)).status, 503);
+        configured = false;
+        yield* events.syncSubscription;
+        assert.equal((yield* send(binding.app, binding.event)).status, 401);
+      }),
+  );
+
   it.effect(
     "Layer 1 emits pagesChanged when an agent completes a configured MCP server tool call",
     () =>

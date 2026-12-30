@@ -301,6 +301,20 @@ export const layer = PolicyApi.make(
       );
     const parentToken = Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_PARENT_READER"));
     const provisioningConfig = yield* Provisioning.loadProvisioningConfig;
+    const registry = yield* Effect.gen(function* () {
+      const app = yield* nonEmptyStringConfig("PLANA_PROPERTY_LOOKUP_APP");
+      if (Option.isNone(app)) return undefined;
+      const prefix = isProd ? "LANTMATERIET" : "LANTMATERIET_VER";
+      const id = yield* nonEmptyRedactedConfig(prefix + "_CLIENT_ID");
+      const secret = yield* nonEmptyRedactedConfig(prefix + "_CLIENT_SECRET");
+      if (Option.isNone(id) || Option.isNone(secret)) return undefined;
+      return {
+        apps: new Set(app.value.split(",").map((value) => value.trim())),
+        production: isProd,
+        id: id.value,
+        secret: secret.value,
+      };
+    });
     const provisioningEnabled = provisioningConfig !== null;
     const fileDb = yield* Cloudflare.D1.QueryDatabase(yield* Provisioning.PlanaAuthDb);
     const runtimeFor = Effect.fn("PolicyWorker.runtimeFor")(function* (orgId: string) {
@@ -628,9 +642,13 @@ export const layer = PolicyApi.make(
             .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
         ).pipe(Effect.provide(FetchHttpClient.layer));
       if (pathname === "/v1/app-files" && provisioningConfig)
-        return yield* fileApi(fileDb, stage, provisioningConfig.infisicalToken, runtimeFor).pipe(
-          Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
-        );
+        return yield* fileApi(
+          fileDb,
+          stage,
+          provisioningConfig.infisicalToken,
+          runtimeFor,
+          registry,
+        ).pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
       if (
         chats &&
         (pathname === "/v1/internal/share-chat" ||

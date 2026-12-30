@@ -32,18 +32,29 @@ it("closes the old UTC month without counting midnight twice and rechecks late u
   ]);
 });
 
-it("resolves enabled AI Gateway providers with stage-safe Azure auto-detection", () => {
-  assert.deepEqual(resolveEnabledAiGatewayProviders(undefined), ["anthropic"]);
-  assert.deepEqual(resolveEnabledAiGatewayProviders(undefined, { azureConfigured: true }), [
+it("keeps Anthropic production-only even with explicit provider overrides", () => {
+  const prod = { stage: "prod" };
+  assert.deepEqual(resolveEnabledAiGatewayProviders(undefined, prod), ["anthropic"]);
+  assert.deepEqual(
+    resolveEnabledAiGatewayProviders(undefined, { ...prod, azureConfigured: true }),
+    ["anthropic", "azure-openai"],
+  );
+  assert.deepEqual(resolveEnabledAiGatewayProviders("anthropic,azure", prod), [
     "anthropic",
     "azure-openai",
   ]);
-  assert.deepEqual(resolveEnabledAiGatewayProviders("anthropic,azure"), [
-    "anthropic",
-    "azure-openai",
-  ]);
-  assert.deepEqual(resolveEnabledAiGatewayProviders("azure-openai"), ["azure-openai"]);
-  assert.deepEqual(resolveEnabledAiGatewayProviders("none"), []);
+  assert.deepEqual(resolveEnabledAiGatewayProviders("azure-openai", prod), ["azure-openai"]);
+  assert.deepEqual(resolveEnabledAiGatewayProviders("none", prod), []);
+  for (const stage of ["dev", "pr-89"]) {
+    const options = { stage, azureConfigured: true };
+    assert.deepEqual(resolveEnabledAiGatewayProviders(undefined, options), ["azure-openai"]);
+    assert.deepEqual(resolveEnabledAiGatewayProviders("anthropic,azure", options), [
+      "azure-openai",
+    ]);
+    assert.deepEqual(resolveEnabledAiGatewayProviders("anthropic", options), []);
+    assert.deepEqual(resolveEnabledAiGatewayProviders(undefined, { stage }), []);
+    assert.deepEqual(resolveEnabledAiGatewayProviders("none", options), []);
+  }
 });
 
 it.effect("defaults blank AZURE_OPENAI_DEPLOYMENT_NAME to gpt-6.3-astra", () =>

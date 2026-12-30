@@ -22,15 +22,19 @@ const AI_GATEWAY_PROVIDER_ALIASES: Readonly<Record<string, ManagedAiGatewayProvi
 };
 
 export interface ResolveAiGatewayProvidersOptions {
+  readonly stage: string;
   readonly azureConfigured?: boolean;
 }
 
 export const resolveEnabledAiGatewayProviders = (
   raw: string | undefined,
-  options?: ResolveAiGatewayProvidersOptions,
+  options: ResolveAiGatewayProvidersOptions,
 ): ReadonlyArray<ManagedAiGatewayProvider> => {
+  const allowed = MANAGED_AI_GATEWAY_PROVIDERS.filter(
+    (provider) => options.stage === "prod" || provider === "azure-openai",
+  );
   if (!raw?.trim()) {
-    return options?.azureConfigured ? MANAGED_AI_GATEWAY_PROVIDERS : ["anthropic"];
+    return allowed.filter((provider) => provider !== "azure-openai" || options.azureConfigured);
   }
   const tokens = raw
     .split(",")
@@ -38,21 +42,23 @@ export const resolveEnabledAiGatewayProviders = (
     .filter(Boolean);
   if (tokens.includes("none")) return [];
   const normalized = new Set(tokens.map((token) => AI_GATEWAY_PROVIDER_ALIASES[token] ?? token));
-  return MANAGED_AI_GATEWAY_PROVIDERS.filter((provider) => normalized.has(provider));
+  return allowed.filter((provider) => normalized.has(provider));
 };
 
-export const EnabledAiGatewayProviders = Config.all({
-  raw: Config.option(Config.String("PLANA_AI_GATEWAY_PROVIDERS")),
-  azureResourceName: Config.option(Config.String("AZURE_OPENAI_RESOURCE_NAME")),
-}).pipe(
-  Config.map(({ raw, azureResourceName }) =>
-    resolveEnabledAiGatewayProviders(Option.getOrUndefined(raw), {
-      azureConfigured: Option.isSome(
-        Option.filter(azureResourceName, (value) => value.trim().length > 0),
-      ),
-    }),
-  ),
-);
+const enabledAiGatewayProviders = (stage: string) =>
+  Config.all({
+    raw: Config.option(Config.String("PLANA_AI_GATEWAY_PROVIDERS")),
+    azureResourceName: Config.option(Config.String("AZURE_OPENAI_RESOURCE_NAME")),
+  }).pipe(
+    Config.map(({ raw, azureResourceName }) =>
+      resolveEnabledAiGatewayProviders(Option.getOrUndefined(raw), {
+        stage,
+        azureConfigured: Option.isSome(
+          Option.filter(azureResourceName, (value) => value.trim().length > 0),
+        ),
+      }),
+    ),
+  );
 
 export const AZURE_GPT63_ASTRA_MODEL = "gpt-6.3-astra";
 export const PLANA_AZURE_CODEX_PROVIDER_ID = "plana-azure";
@@ -315,7 +321,7 @@ export const applyAiGatewayPolicy = (
 
 export const gatewayConfiguration = Effect.gen(function* () {
   const { stage } = yield* Alchemy.Stack;
-  const providers = yield* EnabledAiGatewayProviders;
+  const providers = yield* enabledAiGatewayProviders(stage);
   const azureOpenAi = providers.includes("azure-openai")
     ? yield* PlanaAzureOpenAiConfig
     : undefined;

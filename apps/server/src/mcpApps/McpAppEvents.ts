@@ -28,7 +28,6 @@ import {
 import * as CloudManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { appEventTask } from "./appEventTask.ts";
 import { McpAppPages, type McpAppPagesResolvedServer } from "./McpAppPages.ts";
 
 const MCP_APP_EVENTS_WEBHOOK_PATH = "/api/mcp-apps/events";
@@ -233,7 +232,6 @@ interface ActiveSubscription {
 
 export interface McpAppEventsOptions {
   readonly resolvePublicBaseUrl?: Effect.Effect<string | null>;
-  readonly task?: Effect.Success<typeof appEventTask>;
 }
 
 export class McpAppEvents extends Context.Service<
@@ -325,7 +323,7 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
   const renewHandle = yield* FiberHandle.make<void, never>();
   const listener = yield* FiberHandle.make<void, never>();
   let active: ActiveSubscription | undefined;
-  let pending: Pick<ActiveSubscription, "server" | "secret"> | undefined;
+  let pendingSecret: string | undefined;
   let listeningTo: string | undefined;
   let nextRpcId = 1;
 
@@ -363,8 +361,7 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
   const unsubscribeCurrent = Effect.gen(function* () {
     yield* FiberHandle.clear(renewHandle);
     const current = active;
-    active = undefined;
-    pending = undefined;
+    active = pendingSecret = undefined;
     if (!current) return;
     yield* postJsonRpc(current.server, "events/unsubscribe", current.unsubscribe, "5 seconds").pipe(
       Effect.ignoreCause,
@@ -394,14 +391,18 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
     }
     const webhookUrl = `${publicBaseUrl}${MCP_APP_EVENTS_WEBHOOK_PATH}`;
     const nowMs = yield* Clock.currentTimeMillis;
-    const same =
-      active?.server.fingerprint === server.fingerprint && active.webhookUrl === webhookUrl;
-    if (same && active && nowMs < active.renewAtMs)
-      return yield* scheduleNextSync(active.renewAtMs - nowMs);
-    // Executor cannot replay events missed between unsubscribe and subscribe.
-    if (active && (!same || options.task?.serverUrl !== server.url)) yield* unsubscribeCurrent;
-    const secret = active?.secret ?? `whsec_${NodeCrypto.randomBytes(32).toString("base64")}`;
-    pending = { secret, server };
+    if (
+      active &&
+      active.server.fingerprint === server.fingerprint &&
+      active.webhookUrl === webhookUrl &&
+      nowMs < active.renewAtMs
+    ) {
+      return;
+    }
+    if (active) yield* unsubscribeCurrent;
+
+    const secret = `whsec_${NodeCrypto.randomBytes(32).toString("base64")}`;
+    pendingSecret = secret;
     const subscribed = yield* postJsonRpc(
       server,
       "events/subscribe",
@@ -412,13 +413,12 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
       },
       "15 seconds",
     ).pipe(Effect.result);
-    pending = undefined;
+    pendingSecret = undefined;
     if (Result.isFailure(subscribed)) return yield* scheduleNextSync(RETRY_DELAY_MS);
 
     const { status, body } = subscribed.success;
     if (isUnsupportedSubscribeResponse(status, body)) {
       unsupportedFingerprints.add(server.fingerprint);
-      if (active) yield* unsubscribeCurrent;
       return;
     }
     const result =
@@ -513,9 +513,8 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
 
   const syncSubscription: Effect.Effect<void> = syncLock.withPermits(1)(
     Effect.gen(function* () {
-      const viewing = (yield* pages.activeSubscriberCount) > 0;
-      const resolved = viewing || options.task ? yield* pages.resolveActiveServer : undefined;
-      const server = viewing ? resolved : undefined;
+      const server =
+        (yield* pages.activeSubscriberCount) > 0 ? yield* pages.resolveActiveServer : undefined;
       if (!server || unsupportedListeners.has(server.fingerprint)) {
         yield* FiberHandle.clear(listener);
       } else if (
@@ -526,21 +525,7 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
         listeningTo = server.fingerprint;
         yield* FiberHandle.run(listener, listenLoop(server));
       }
-      if (options.task && !resolved) {
-        if (active) {
-          const configured = yield* pages.activeServer;
-          if (
-            configured?.fingerprint !== active.server.fingerprint ||
-            configured.url !== options.task.serverUrl
-          )
-            yield* unsubscribeCurrent;
-        }
-        yield* scheduleNextSync(RETRY_DELAY_MS);
-      } else if (resolved && (viewing || resolved.url === options.task?.serverUrl)) {
-        yield* syncWebhook(resolved);
-      } else {
-        yield* unsubscribeCurrent;
-      }
+      yield* server ? syncWebhook(server) : unsubscribeCurrent;
     }),
   );
 
@@ -557,14 +542,12 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
   return McpAppEvents.of({
     syncSubscription,
     handleWebhook: Effect.fn("McpAppEvents.handleWebhook")(function* (input) {
-      if (!active && !pending) {
+      const secrets = [active?.secret, pendingSecret].filter((s): s is string => s !== undefined);
+      if (secrets.length === 0) {
         return { status: 401, body: { error: "No active event subscription" } };
       }
       const nowSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1000);
-      const source = [active, pending].find(
-        (item) => item && verifyStandardWebhook({ ...input, secret: item.secret, nowSeconds }),
-      );
-      if (!source) {
+      if (!secrets.some((secret) => verifyStandardWebhook({ ...input, secret, nowSeconds }))) {
         return { status: 401, body: { error: "Invalid webhook signature" } };
       }
       const parsed = decodeUnknownJson(input.rawBody);
@@ -575,20 +558,12 @@ export const makeMcpAppEvents = Effect.fn("McpAppEvents.make")(function* (
         return { status: 200, body: { challenge: parsed.value.challenge } };
       }
       yield* pages.notifyChanged(extractAppFromEventPayload(parsed.value));
-      if (options.task && source.server.url === options.task.serverUrl) {
-        if (!(yield* options.task.deliver(parsed.value, input.rawBody))) {
-          return { status: 503, body: { error: "Task delivery unavailable" } };
-        }
-      }
       return { status: 200, body: { ok: true } };
     }),
   });
 });
 
-export const layer = Layer.effect(
-  McpAppEvents,
-  appEventTask.pipe(Effect.flatMap((task) => makeMcpAppEvents({ task }))),
-);
+export const layer = Layer.effect(McpAppEvents, makeMcpAppEvents());
 
 export const routeLayer = Layer.unwrap(
   Effect.map(McpAppEvents, (events) =>

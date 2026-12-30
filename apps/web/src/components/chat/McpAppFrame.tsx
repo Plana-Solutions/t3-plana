@@ -112,7 +112,7 @@ export interface McpAppFrameHandlers {
   /** Opens a `ui://` link, reached only from a click in the app. Only pages have one. */
   readonly openAppLink?: (url: string) => Promise<void>;
   /** Runs after a tool that is not read-only succeeds. */
-  readonly afterChange?: () => void;
+  readonly afterChange?: (name: string, result: McpAppCallToolResult) => void;
   readonly skipToolConfirmation?: (name: string, args: Record<string, unknown>) => boolean;
   readonly sharedRead?: (
     name: string,
@@ -534,7 +534,7 @@ export function McpAppFrameView(props: {
           input: { ...input, name, arguments: args },
         });
         if (result._tag !== "Success") throw commandFailure(result);
-        if (!info.value.readOnly) readLive().props.handlers.afterChange?.();
+        if (!info.value.readOnly) current.handlers.afterChange?.(name, result.value);
         return result.value;
       },
       readResource: async ({ uri }) => {

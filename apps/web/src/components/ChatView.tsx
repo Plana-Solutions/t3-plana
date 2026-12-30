@@ -340,6 +340,7 @@ import { ProjectPageFilePanel } from "../plana/ProjectPageFilePanel";
 import { projectPageFile } from "../plana/projectSidebarState";
 import { usePlanaChat } from "../plana/PlanaProjectSidebar";
 import { ChatShortcuts } from "../plana/ChatShortcuts";
+import { ProjectSkillShortcuts } from "../plana/ProjectSkillShortcuts";
 import { useUiSurfaces } from "../uiSurfaces";
 import { withoutHiddenKeybindings } from "../uiSurfaces.logic";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
@@ -2293,18 +2294,15 @@ export default function ChatView(props: ChatViewProps) {
       : null;
   const canvasPreview = useThreadPreviewCanvasSource(activeThreadRef, shownPreviewMiniPlayer);
   const detailsCardThread = embedded ? null : activeThreadRef;
-  const projectHome =
-    isDraftHeroState &&
-    !embedded &&
-    !planaChat?.sendBlock &&
-    planaChat?.details?.project.supportsCompactView
-      ? planaChat.details
-      : null;
+  const projectDraft =
+    isDraftHeroState && !embedded && !planaChat?.sendBlock ? planaChat?.details : null;
+  const projectHome = projectDraft?.project.supportsCompactView ? projectDraft : null;
   const shortcuts = isDraftHeroState && !embedded ? planaChat?.shortcuts : null;
   const hasChatHome = !!projectHome || !!shortcuts;
   const showChatHome = useComposerDraftStore(
     (store) =>
-      hasChatHome && !composerDraftHasUserContent(store.getComposerDraft(composerDraftTarget)),
+      (hasChatHome || !!projectDraft?.project.chatShortcuts?.length) &&
+      !composerDraftHasUserContent(store.getComposerDraft(composerDraftTarget)),
   );
   const projectFile = useAtomValue(projectPageFile);
   const projectFileOpen =
@@ -4196,6 +4194,25 @@ export default function ChatView(props: ChatViewProps) {
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
                     {isLocalDraftThread && planaChat?.retryRow}
+                    {showChatHome && projectDraft && !composerBannerItems.length ? (
+                      <ProjectSkillShortcuts
+                        environmentId={environmentId}
+                        app={projectDraft.app}
+                        project={projectDraft.project}
+                        draft={composerDraftTarget}
+                        disabled={
+                          isSendBusy ||
+                          threadDetailLoading ||
+                          !clientSettingsHydrated ||
+                          isEnvironmentChanging ||
+                          activeEnvironmentUnavailable ||
+                          needsLoadBalancing ||
+                          missingWorkspace !== null ||
+                          !canOperateThread
+                        }
+                        onSend={onComposerSendStable}
+                      />
+                    ) : null}
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host

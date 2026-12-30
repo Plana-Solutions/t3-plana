@@ -90,6 +90,15 @@ const ProjectCase = Schema.Struct({
   ),
   supportsPropertyLinks: Schema.optional(Schema.Boolean),
   supportsCompactView: Schema.optional(Schema.Boolean),
+  chatShortcuts: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        label: Schema.NonEmptyString,
+        icon: Schema.optionalKey(Schema.String),
+        modelContext: McpAppContextObject,
+      }),
+    ),
+  ),
   body: Schema.optional(Schema.String),
   projectDetails: Schema.optional(
     Schema.Struct({

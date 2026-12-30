@@ -25,7 +25,7 @@ export default AiSpendWorker.make(
     workersDev: false,
   },
   Effect.gen(function* () {
-    const gateway = yield* Cloudflare.AI.Gateway.ref("PlanaAiGateway", { stack: "PlanaPolicy" });
+    const gateway = yield* Cloudflare.AI.Gateway.ref("PlanaStageGateway", { stack: "PlanaPolicy" });
     const analytics = yield* Cloudflare.ApiToken.AccountApiToken("AiSpendAnalytics", {
       name: "plana-ai-spend-analytics",
       policies: [

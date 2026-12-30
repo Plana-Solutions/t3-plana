@@ -21,7 +21,7 @@ import {
   type ScopedProjectRef,
 } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
-import { Link, useRouter } from "@tanstack/react-router";
+import { deepEqual, Link, useRouter } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { part, plural, T, useGT } from "gt-react";
 import {
@@ -88,6 +88,7 @@ import {
   AppPagesMenu,
   prefetchAppPage,
   useAppPageLink,
+  useActiveAppPageArgs,
   ManageAppsButton,
   McpAppPagesSidebarGroup,
 } from "../mcpAppPages/McpAppPagesSidebarGroup";
@@ -1690,14 +1691,17 @@ function usePropertyEntries(props: RootProps) {
   const { environmentId, app } = target;
   const gt = useGT();
   const properties = usePropertyList(target);
-  const link = useAppPageLink(environmentId);
+  const activePageArgs = useActiveAppPageArgs(environmentId);
+  const activeArgs = activePageArgs(app.showPropertyTool);
+  const id = activeArgs?.["id"];
+  const activeId = typeof id === "string" && deepEqual(activeArgs, { id }) ? id : null;
   const propertyEntry = (
     property: PropertySelection & { subtitle?: string | null | undefined },
   ): SidebarEntry => ({
     target: { kind: "property", id: property.id, title: property.title },
     id: "property:" + property.id,
     title: [property.title, property.subtitle].join(" "),
-    active: link(app.showPropertyTool, undefined, { args: { id: property.id } }).isActive,
+    active: property.id === activeId,
     render: (visit, star) => (
       <PropertyRow
         supportsUpdates={properties.supportsUpdates}

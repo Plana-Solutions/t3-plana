@@ -2,7 +2,7 @@ import { ThreadId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";
 import { ChevronRightIcon, SearchIcon, StarIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { SidebarSection } from "../components/sidebar/SidebarSection";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
@@ -94,13 +94,18 @@ function CollectionRow({
   }, star);
 }
 
+const SEARCH_PAGE_SIZE = 50;
+
 function CollectionSearch(props: CollectionData & { onVisit: () => void }) {
   const gt = useGT();
   const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(SEARCH_PAGE_SIZE);
+  const results = useRef<HTMLDivElement>(null);
   const filter = query.trim().toLocaleLowerCase();
   const matches = filter
     ? props.entries.filter((entry) => entry.title.toLocaleLowerCase().includes(filter))
     : props.entries;
+  const hasMoreMatches = matches.length > limit;
   return (
     <>
       <Input
@@ -108,11 +113,15 @@ function CollectionSearch(props: CollectionData & { onVisit: () => void }) {
         aria-label={props.title}
         placeholder={gt`Search` + " · " + props.title}
         value={query}
-        onChange={(event) => setQuery(event.target.value)}
+        onChange={(event) => {
+          setQuery(event.target.value);
+          setLimit(SEARCH_PAGE_SIZE);
+          results.current?.scrollTo(0, 0);
+        }}
       />
-      <div className="mt-2 min-h-0 overflow-y-auto">
+      <div ref={results} className="mt-2 min-h-0 overflow-y-auto">
         <SidebarMenu>
-          {matches.map((entry) => (
+          {matches.slice(0, limit).map((entry) => (
             <CollectionRow
               key={entry.id}
               entry={entry}
@@ -128,8 +137,23 @@ function CollectionSearch(props: CollectionData & { onVisit: () => void }) {
                   <p className="px-2 py-1 text-xs text-muted-foreground">{gt`No results found.`}</p>
                 </SidebarMenuItem>
               )}
-          {props.more}
+          {!hasMoreMatches && props.more}
         </SidebarMenu>
+        {hasMoreMatches && (
+          <div
+            ref={(end) => {
+              if (!end) return;
+              const observer = new IntersectionObserver(
+                ([entry]) => {
+                  if (entry?.isIntersecting) setLimit((count) => count + SEARCH_PAGE_SIZE);
+                },
+                { root: end.parentElement, rootMargin: "0px 0px 240px" },
+              );
+              observer.observe(end);
+              return () => observer.disconnect();
+            }}
+          />
+        )}
       </div>
     </>
   );

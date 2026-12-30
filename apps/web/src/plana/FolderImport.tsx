@@ -293,6 +293,16 @@ function MemberImport(props: Props & { readonly apiUrl: string }) {
   ) : null;
 }
 
+async function readDrop(sources: (File | FileSystemEntry | null)[], signal: AbortSignal) {
+  const picked: PickedFile[] = [];
+  for (const source of sources) {
+    if (!source) throw new Error("Unreadable file");
+    if (source instanceof File) picked.push({ file: source, relativePath: source.name });
+    else await readEntry(source, "", picked, signal);
+  }
+  return picked;
+}
+
 function FolderPicker(
   props: Props & {
     readonly organizationName: string;
@@ -480,22 +490,13 @@ function FolderPicker(
     const controller = new AbortController();
     active.current = controller;
     setReading(true);
-    try {
-      const picked: PickedFile[] = [];
-      for (const source of sources) {
-        if (!source) throw new Error("Unreadable file");
-        if (source instanceof File) picked.push({ file: source, relativePath: source.name });
-        else await readEntry(source, "", picked, controller.signal);
-      }
-      if (!controller.signal.aborted) choose(picked);
-    } catch {
-      if (!controller.signal.aborted) toastManager.add({ type: "error", title: gt`Upload failed` });
-    } finally {
-      if (active.current === controller) {
-        active.current = null;
-        setReading(false);
-      }
-    }
+    const picked = await readDrop(sources, controller.signal).catch(() => null);
+    if (active.current !== controller) return;
+    active.current = null;
+    setReading(false);
+    if (controller.signal.aborted) return;
+    if (picked) choose(picked);
+    else toastManager.add({ type: "error", title: gt`Upload failed` });
   };
   const pick = (input: HTMLInputElement) => {
     choose(
@@ -657,7 +658,7 @@ function FolderPicker(
             )}
             {uploadFolderName && (
               <p className="mt-2 break-all text-xs text-muted-foreground">
-                <T>Shared files</T> / {uploadFolderName}
+                {gt`Shared files`} / {uploadFolderName}
               </p>
             )}
             {selection && selection.omitted.length > 0 && (

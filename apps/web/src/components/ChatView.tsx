@@ -421,6 +421,7 @@ import {
   dismissBranchMismatchForSession,
   shouldRenderPreviewMiniPlayer,
   deriveLockedProvider,
+  hasComposerProvider,
   resolveFileAttachmentUrl,
   resolveComposerProviderSelection,
   resolveThreadMetadataUpdateForNextTurn,
@@ -4200,7 +4201,11 @@ export default function ChatView(props: ChatViewProps) {
                         app={projectDraft.app}
                         project={projectDraft.project}
                         draft={composerDraftTarget}
+                        composerRef={composerRef}
                         disabled={
+                          !composerMounted ||
+                          !hasComposerProvider(selectedProviderEntry, multipleModelSelections) ||
+                          multipleModelSelections?.length === 0 ||
                           isSendBusy ||
                           threadDetailLoading ||
                           !clientSettingsHydrated ||

@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
 import { ArrowUpIcon, ScaleIcon } from "lucide-react";
+import type { RefObject } from "react";
 import { flushSync } from "react-dom";
 
 import {
@@ -9,6 +10,7 @@ import {
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { Button } from "../components/ui/button";
+import type { ChatComposerHandle } from "../components/chat/ChatComposer";
 import type { ProjectCase, PropertyApp } from "./projectSidebar.logic";
 
 export function ProjectSkillShortcuts({
@@ -16,6 +18,7 @@ export function ProjectSkillShortcuts({
   app,
   project,
   draft,
+  composerRef,
   disabled,
   onSend,
 }: {
@@ -23,6 +26,7 @@ export function ProjectSkillShortcuts({
   app: PropertyApp;
   project: ProjectCase;
   draft: ComposerThreadTarget;
+  composerRef: RefObject<ChatComposerHandle | null>;
   disabled: boolean;
   onSend: () => void;
 }) {
@@ -38,6 +42,7 @@ export function ProjectSkillShortcuts({
           size="compact"
           disabled={disabled}
           onClick={() => {
+            if (!composerRef.current?.getSendContext().providerAvailable) return;
             const store = useComposerDraftStore.getState();
             if (composerDraftHasUserContent(store.getComposerDraft(draft))) return;
             const selection = mcpAppResourceContextRecord(

@@ -13,6 +13,7 @@ import { BraintrustPromptSecrets } from "./src/braintrustDeployment.ts";
 import { companyFileBuckets, orgPrefix } from "./src/projectFiles.ts";
 import { planaStackSecrets } from "./src/stackSecrets.ts";
 import * as SandboxReleases from "./src/sandboxReleases.ts";
+import { PromoteDevPolicy } from "./src/policyRollout.ts";
 import * as PolicyWorker from "./src/worker.ts";
 
 export default Alchemy.Stack(
@@ -68,6 +69,14 @@ export default Alchemy.Stack(
       });
     }
     const api = yield* PolicyWorker.PolicyApi;
+    if (yield* PolicyWorker.isDevPolicyDeployment) {
+      yield* PromoteDevPolicy({
+        accountId: api.accountId,
+        scriptName: api.workerName,
+        versionId: api.versionId,
+        urls: api.urls,
+      });
+    }
 
     return {
       ...(aiGateway === undefined ? {} : { aiGatewayId: aiGateway.gatewayId }),

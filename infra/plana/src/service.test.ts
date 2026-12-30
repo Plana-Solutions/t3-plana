@@ -26,6 +26,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 
 import { applyAiGatewayPolicy, gatewayProfile } from "./aiGateway.ts";
+import { checkPolicy } from "./policyRollout.ts";
 import { PlanaTokenRejected } from "./auth/planaToken.ts";
 import type { OrgRole } from "@t3tools/shared/planaRoles";
 import * as PolicyHttp from "./http.ts";
@@ -244,6 +245,12 @@ it.effect(
           ),
         );
 
+      yield* checkPolicy("https://policy.plana.local").pipe(
+        Effect.provide(FetchHttpClient.layer),
+        Effect.provideService(FetchHttpClient.Fetch, (input, init) =>
+          handler(new Request(input, init)),
+        ),
+      );
       const unauth = yield* runRequest({ method: "GET", url: "/v1/orgs/acme/policy" });
       assert.equal(unauth.status, 401);
 
@@ -782,7 +789,7 @@ it.effect(
               gatewayToken,
               orgId,
               profile: gatewayProfile("prod"),
-              anthropic: true,
+              claudeRoute: { kind: "gateway" },
               supportsLockedModel,
             }),
           })),
@@ -938,7 +945,7 @@ it("locks Executor without overriding the organization’s app visibility policy
   }
 });
 
-it.effect("each organization's sandboxes get only their own scoped Executor connection", () =>
+it.effect("CPAMP routing preserves each sandbox's organization-scoped Executor connection", () =>
   Effect.gen(function* () {
     const { layer } = makeTestLayer();
     const policySigningKey = Redacted.make("policy-hmac-signing-key");
@@ -961,7 +968,23 @@ it.effect("each organization's sandboxes get only their own scoped Executor conn
             connections,
           });
           return {
-            document: applyPlanaReadOverlay(document, executor === undefined ? {} : { executor }),
+            document: applyAiGatewayPolicy(
+              applyPlanaReadOverlay(document, executor === undefined ? {} : { executor }),
+              {
+                orgId,
+                accountId: "account",
+                gatewayId: "gateway",
+                gatewayToken: "unused",
+                profile: gatewayProfile("dev"),
+                supportsLockedModel: true,
+                claudeRoute: {
+                  kind: "proxy",
+                  baseUrl: "https://cpa-public.planasolutions.ai",
+                  key: Redacted.make("test-key"),
+                  headers: Redacted.make("Access: test"),
+                },
+              },
+            ),
           };
         }),
     };
@@ -991,10 +1014,9 @@ it.effect("each organization's sandboxes get only their own scoped Executor conn
     const acmeToken = yield* sandboxToken("acme");
     const acme = yield* read("acme", acmeToken);
     assert.equal(acme.status, 200);
-    assert.equal(
-      connectionUrl(yield* Effect.promise(() => acme.json())),
-      "https://executor.example/mcp?connection=acme-id",
-    );
+    const body = yield* Effect.promise(() => acme.json());
+    assert.include(JSON.stringify(body), "https://cpa-public.planasolutions.ai");
+    assert.equal(connectionUrl(body), "https://executor.example/mcp?connection=acme-id");
 
     const beta = yield* read("beta", yield* sandboxToken("beta"));
     assert.equal(

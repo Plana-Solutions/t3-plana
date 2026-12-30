@@ -14,6 +14,7 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import { sharedChats } from "./sharedChats.ts";
@@ -182,15 +183,22 @@ export function applyPlanaReadOverlay(
   return { ...document, themes, settings };
 }
 
+export const isDevPolicyDeployment = Effect.gen(function* () {
+  const { stage, name } = yield* Alchemy.Stack;
+  const context = yield* Effect.serviceOption(Alchemy.AlchemyContext);
+  return stage === "dev" && name === "PlanaPolicy" && Option.isSome(context) && !context.value.dev;
+});
+
 export const layer = PolicyApi.make(
-  Alchemy.Stack.pipe(
-    Effect.map(({ stage, name }) => ({
+  Effect.all([Alchemy.Stack, isDevPolicyDeployment]).pipe(
+    Effect.map(([{ stage, name }, guarded]) => ({
       name:
         stage === "prod"
           ? "plana-policy-api"
           : name === "PlanaPolicy"
             ? `plana-policy-api-${stage}`
             : `${name.toLowerCase()}-${stage}`,
+      ...(guarded ? { version: { traffic: 0 } } : {}),
       main: import.meta.filename,
       compatibility: { date: "2026-09-11", flags: ["nodejs_compat"] },
       observability: POLICY_WORKER_OBSERVABILITY,
@@ -401,7 +409,7 @@ export const layer = PolicyApi.make(
       setupToken: Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_AUTH_SETUP_TOKEN")),
     });
     const { profile, providers, azureOpenAi } = yield* PlanaAiGateway.gatewayConfiguration;
-    const anthropic = providers.includes("anthropic");
+    const claudeRoute = yield* PlanaAiGateway.resolveClaudeRoute(stage, providers);
     const aiGatewayBindings =
       providers.length > 0
         ? yield* Effect.gen(function* () {
@@ -522,7 +530,7 @@ export const layer = PolicyApi.make(
           gatewayToken: Redacted.value(token),
           orgId: input.orgId,
           profile,
-          anthropic,
+          claudeRoute,
           supportsLockedModel: input.supportsLockedModel,
           ...(azureOpenAi === undefined ? {} : { azureOpenAi }),
         }),
@@ -611,6 +619,7 @@ export const layer = PolicyApi.make(
           ),
         })
       : undefined;
+    const version = stage === "dev" ? yield* Cloudflare.Workers.VersionMetadata() : undefined;
     const fetch = Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
       const { pathname } = new URL(request.url, "https://policy.plana.local");
@@ -656,12 +665,22 @@ export const layer = PolicyApi.make(
               .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
         ).pipe(Effect.provide(appLayer));
       }
-      return pathname.startsWith(`${PlanaAuth.PLANA_AUTH_BASE_PATH}/`)
-        ? yield* guardAuthRateLimit(request, pathname, {
-            allow: allowAuthRequest,
-            onAllow: auth.fetch,
-          })
-        : yield* policyFetch;
+      if (pathname.startsWith(`${PlanaAuth.PLANA_AUTH_BASE_PATH}/`)) {
+        return yield* guardAuthRateLimit(request, pathname, {
+          allow: allowAuthRequest,
+          onAllow: auth.fetch,
+        });
+      }
+      const policy = yield* policyFetch;
+      if (!version) return policy;
+      const metadata = yield* version.pipe(
+        Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+      );
+      return policy.pipe(
+        Effect.map((response) =>
+          HttpServerResponse.setHeader(response, "x-plana-version", metadata.id),
+        ),
+      );
     });
 
     return { fetch };
@@ -669,6 +688,7 @@ export const layer = PolicyApi.make(
     Effect.provide([
       Provisioning.layer,
       CloudflareD1(Provisioning.PlanaAuthDb),
+      Cloudflare.Workers.VersionMetadataBinding,
       Cloudflare.Workers.RateLimitBinding,
       Cloudflare.R2.ReadBucketBinding,
       Cloudflare.R2.WriteBucketBinding,

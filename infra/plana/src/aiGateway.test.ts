@@ -3,6 +3,8 @@ import { ProviderDriverKind, type ManagedPolicyDocument } from "@t3tools/contrac
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Redacted from "effect/Redacted";
 
 import {
   aiGatewayAnthropicBaseUrl,
@@ -16,6 +18,7 @@ import {
   PLANA_AZURE_CODEX_PROVIDER_ID,
   PlanaAzureOpenAiConfig,
   resolveEnabledAiGatewayProviders,
+  resolveClaudeRoute,
 } from "./aiGateway.ts";
 import { spendWindows } from "./aiSpend.ts";
 
@@ -93,7 +96,7 @@ const gatewayContext = {
   gatewayId: "plana-prod",
   gatewayToken: "cf-aig-run-token",
   orgId: "org_acme_1",
-  anthropic: true,
+  claudeRoute: { kind: "gateway" as const },
   supportsLockedModel: true,
 };
 
@@ -297,7 +300,12 @@ it("shares dev with internal tools while keeping prod and previews separate", ()
   assert.isFalse(gatewayProfile("pr-89").collectPayload);
   const profile = gatewayProfile("dev");
   assert.equal(profile.id, "plana-internal-dev");
-  const ctx = { ...azureGatewayContext, gatewayId: "plana-internal-dev", profile };
+  const ctx = {
+    ...azureGatewayContext,
+    gatewayId: "plana-internal-dev",
+    profile,
+    claudeRoute: { kind: "disabled" as const },
+  };
   const args = applyAiGatewayPolicy(baseDocument, ctx).limits?.providers?.instances?.[codex]
     ?.launchArgs;
   assert.include(args ?? "", '"cf-aig-collect-log-payload"="true"');
@@ -319,4 +327,71 @@ it("limits a run token to one immutable gateway and rejects wildcard or slug sco
     },
   });
   for (const id of ["", "plana", "*"]) assert.throws(() => gatewayRunPolicy("acct", id));
+});
+
+it.effect("keeps staging Claude on CPAMP with an Azure-only gateway", () =>
+  Effect.gen(function* () {
+    const load = (stage: string, enabled: boolean, env: Record<string, string>) =>
+      resolveClaudeRoute(
+        stage,
+        resolveEnabledAiGatewayProviders(enabled ? undefined : "none", {
+          stage,
+          azureConfigured: true,
+        }),
+      ).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))));
+    assert.deepEqual(yield* load("dev", false, {}), { kind: "disabled" });
+    assert.deepEqual(yield* load("prod", true, {}), { kind: "gateway" });
+    assert.deepEqual(yield* load("staging", true, {}), { kind: "disabled" });
+    const env = {
+      PLANA_CLAUDE_PROXY_URL: "https://cpa-public.planasolutions.ai",
+      PLANA_CLAUDE_PROXY_KEY: "test-key",
+      PLANA_CLAUDE_PROXY_HEADERS: "Access: test",
+    };
+    assert.deepEqual(yield* load("prod", true, env), { kind: "gateway" });
+    assert.equal((yield* load("dev", true, env)).kind, "proxy");
+    for (const invalid of [
+      {},
+      { ...env, PLANA_CLAUDE_PROXY_KEY: " " },
+      { ...env, PLANA_CLAUDE_PROXY_HEADERS: "" },
+      { ...env, PLANA_CLAUDE_PROXY_URL: "https://cpa-public.planasolutions.ai/other" },
+      { ...env, PLANA_CLAUDE_PROXY_URL: "https://evil.example" },
+    ]) {
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(load("dev", true, invalid))));
+    }
+  }),
+);
+
+it("routes Claude through CPAMP once, preserves Azure and respects disabled and allowed drivers", () => {
+  const claudeRoute = {
+    kind: "proxy",
+    baseUrl: "https://cpa-public.planasolutions.ai",
+    key: Redacted.make("test-key"),
+    headers: Redacted.make("Access: test"),
+  } as const;
+  const effective = applyAiGatewayPolicy(baseDocument, { ...azureGatewayContext, claudeRoute });
+  assert.deepEqual(effective.limits?.providers?.instances?.[claude]?.environment, [
+    { name: "CLAUDE_CODE_ENTRYPOINT", value: "sdk-ts" },
+    { name: "CLAUDE_AGENT_SDK_CLIENT_APP", value: "plana-t3-code" },
+    { name: "ANTHROPIC_BASE_URL", value: "https://cpa-public.planasolutions.ai" },
+    { name: "ANTHROPIC_API_KEY", value: "test-key", sensitive: true },
+    { name: "ANTHROPIC_AUTH_TOKEN", value: "" },
+    { name: "ANTHROPIC_CUSTOM_HEADERS", value: "Access: test", sensitive: true },
+  ]);
+  assert.equal(
+    effective.limits?.providers?.instances?.[codex]?.lockedModel,
+    AZURE_GPT63_ASTRA_MODEL,
+  );
+  const disabled = applyAiGatewayPolicy(baseDocument, {
+    ...gatewayContext,
+    claudeRoute: { kind: "disabled" },
+  });
+  assert.deepEqual(disabled, baseDocument);
+  const codexOnly: ManagedPolicyDocument = {
+    ...baseDocument,
+    limits: { providers: { allowedDrivers: [codex] } },
+  };
+  assert.isUndefined(
+    applyAiGatewayPolicy(codexOnly, { ...azureGatewayContext, claudeRoute }).limits?.providers
+      ?.instances?.[claude],
+  );
 });

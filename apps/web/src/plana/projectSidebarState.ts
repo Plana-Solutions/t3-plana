@@ -390,6 +390,33 @@ async function invoke(
   return result._tag === "Success" && !result.value.isError ? result.value : null;
 }
 
+const readCategories = Schema.decodeUnknownOption(
+  Schema.Struct({
+    items: Schema.Array(Schema.Struct({ key: Schema.String, category: Schema.NonEmptyString })),
+  }),
+);
+
+export async function categorizeFiles(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  app: string,
+  items: ReadonlyArray<{ key: string; preview: string }>,
+) {
+  const result = await invoke(registry, {
+    environmentId,
+    input: {
+      pageTool: app + ".show_files",
+      name: app + ".files.categorize",
+      arguments: { items },
+    },
+  });
+  const parsed = readCategories(result?.structuredContent);
+  if (Option.isNone(parsed)) return null;
+  const keys = new Set(parsed.value.items.map((item) => item.key));
+  if (keys.size) refreshApp(registry, environmentId, app);
+  return keys;
+}
+
 const appToolResult = Atom.family((request: PageRequest) =>
   Atom.make((get) => {
     const {

@@ -33,6 +33,8 @@ import type { ControlPlaneConnection } from "./companyPolicy.logic";
 import { authClient, getPlanaToken } from "../auth/planaAuthClient";
 import { randomUUID } from "../lib/utils";
 import { resolvePolicyApiUrl } from "./policyApiUrl";
+import { categorizeUploads } from "./categorizeUploads";
+import { categorizeFiles } from "./projectSidebarState";
 
 interface Props {
   readonly environmentId: EnvironmentId;
@@ -215,6 +217,7 @@ export async function uploadFolder(
   { added, skipped }: Progress,
   signal: AbortSignal,
   onProgress: (progress: Progress) => void,
+  onAdded?: (item: { file: File; path: string }) => void,
 ) {
   try {
     let token = await getBearerToken();
@@ -241,6 +244,7 @@ export async function uploadFolder(
       if (response.status === 409) skipped++;
       else if (response.status === 201) {
         added++;
+        onAdded?.({ file, path });
       } else return response.status;
       if (!signal.aborted) onProgress({ added, skipped });
     }
@@ -394,16 +398,36 @@ function FolderPicker(
       return;
     }
     if (controller.signal.aborted) return;
+    const addedFiles: Array<{ file: File; path: string }> = [];
     let completed = done;
     const result =
       files.length > done
-        ? await uploadFolder(props.connection, uploads, progress, controller.signal, (next) => {
-            completed = next.added + next.skipped;
-            uncertain.current = undefined;
-            if (form) setUploadFolderName(folder);
-            setProgress(next);
-          })
+        ? await uploadFolder(
+            props.connection,
+            uploads,
+            progress,
+            controller.signal,
+            (next) => {
+              completed = next.added + next.skipped;
+              uncertain.current = undefined;
+              if (form) setUploadFolderName(folder);
+              setProgress(next);
+            },
+            (item) => addedFiles.push(item),
+          )
         : progress;
+    if (addedFiles.length) {
+      void categorizeUploads(props.connection.orgId, addedFiles, (items) =>
+        categorizeFiles(appAtomRegistry, props.environmentId, props.app, items),
+      ).then((failed) => {
+        if (failed) {
+          toastManager.add({
+            type: "warning",
+            title: gt`Some uploaded files could not be categorized. You can still find them by name.`,
+          });
+        }
+      });
+    }
     if (files.length > done)
       mcpAppPages.applyPagesChanged(appAtomRegistry, props.environmentId, { app: props.app });
     if (controller.signal.aborted) return;

@@ -2,7 +2,9 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as Clock from "effect/Clock";
 import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import { workspaceMcp, workspaceToken } from "./workspace.ts";
-import { allowedFilePath, authenticateFileRequest } from "./appFiles.ts";
+import { allowedFilePath } from "./appFiles.ts";
+import { authenticateAppRequest, parseAppRequest } from "./appApi.ts";
+import { makeRegistry } from "./propertyRegistry.ts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -431,8 +433,29 @@ it.effect("uses running Apps v2 source and reconciles a lost create without anot
       repository: null,
       hostDeployment: null,
     };
-    const files = [{ path: "index.ts", content: "approved" }];
-    const input = { ...company, expected: undefined, commit: "approved", intent: null };
+    const source = [
+      { path: "index.ts", content: "approved" },
+      {
+        path: "policy.ts",
+        content:
+          'export const policyOrigin = "https://plana-policy-api-dev.plana-marketing-site.workers.dev";\n',
+      },
+    ];
+    const files = [
+      source[0],
+      {
+        path: "policy.ts",
+        content: 'export const policyOrigin = "https://policy.planasolutions.ai";\n',
+      },
+    ];
+    const input = {
+      ...company,
+      stage: "prod",
+      expected: undefined,
+      requireLegacyPolicy: true,
+      commit: "approved",
+      intent: null,
+    } as const;
     const writes: string[] = [];
     let intent: string | null = null;
     let available = false;
@@ -453,7 +476,7 @@ it.effect("uses running Apps v2 source and reconciles a lost create without anot
           return { apps: (available ? [base, copy] : [base]).map((app) => ({ app })) };
         }
         if (path.endsWith("/app_base/source"))
-          return { files, id: "running", sourceCommit: "approved" };
+          return { files: source, id: "running", sourceCommit: "approved" };
         if (path.endsWith("/app_north/workspace"))
           return {
             files: drift ? [{ path: "index.ts", content: "draft" }] : files,
@@ -476,6 +499,13 @@ it.effect("uses running Apps v2 source and reconciles a lost create without anot
           }),
         { ...input, intent },
       );
+    const policy = source[1]!;
+    const original = policy.content;
+    policy.content += "export const changed = true;";
+    assert.equal(yield* Effect.flip(run()), "Incompatible property template");
+    assert.equal(intent, null);
+    assert.deepEqual(writes, []);
+    policy.content = original;
     assert.equal(yield* Effect.flip(run()), "lost response");
     drift = true;
     assert.equal(yield* Effect.flip(run()), "Working files changed");
@@ -528,7 +558,10 @@ it.effect("only the registered app can request short-lived reads under its compa
       };
     });
     const check = (body: string, app: string, time: number) =>
-      authenticateFileRequest(body, signature, app, publicKey, time).pipe(Effect.isSuccess);
+      parseAppRequest(body).pipe(
+        Effect.flatMap((signed) => authenticateAppRequest(signed, signature, app, publicKey, time)),
+        Effect.isSuccess,
+      );
     assert.isTrue(yield* check(message, "app_north", now));
     assert.isFalse(yield* check(message, "app_south", now));
     assert.isFalse(yield* check(message.replace("one", "two"), "app_north", now));
@@ -547,6 +580,65 @@ it.effect("only the registered app can request short-lived reads under its compa
       assert.isFalse(allowedFilePath("north", key, false, true));
     }
   }),
+);
+
+it.effect(
+  "reuses completed registry grants and resolves mixed address features after a rejected grant",
+  () =>
+    Effect.gen(function* () {
+      let grants = 0;
+      const client = HttpClient.make((request) =>
+        Effect.sync(() => {
+          const authorize = request.method === "POST";
+          const rejected = !authorize && request.headers.authorization === "Bearer grant-1";
+          const body = authorize
+            ? { access_token: "grant-" + ++grants, expires_in: 3600 }
+            : request.url.endsWith("/address")
+              ? {
+                  features: [
+                    {
+                      id: "unrelated",
+                      properties: { registerenhetsreferens: { typ: "Samfällighet" } },
+                    },
+                    {
+                      id: "address",
+                      properties: {
+                        registerenhetsreferens: {
+                          typ: "Fastighet",
+                          objektidentitet: "id",
+                          beteckning: "Test 1:2",
+                        },
+                      },
+                    },
+                  ],
+                }
+              : [{ adress: "Test", objektidentitet: "address" }];
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json(body, { status: rejected ? 401 : 200 }),
+          );
+        }),
+      );
+      const registry = yield* makeRegistry({
+        apps: new Set(["app_north"]),
+        production: false,
+        id: Redacted.make("test"),
+        secret: Redacted.make("test"),
+      });
+      const lookup = registry.lookup({ operation: "lookup", kind: "address", query: "Test" });
+      const short = yield* registry
+        .lookup({ operation: "lookup", kind: "address", query: ",,,", id: "address" })
+        .pipe(Effect.provideService(HttpClient.HttpClient, client), Effect.flip);
+      assert.strictEqual(short, "Selection outside search results");
+      assert.strictEqual(grants, 0);
+      const [suggestions, parcel] = yield* Effect.all([
+        lookup,
+        registry.lookup({ operation: "lookup", kind: "address", query: "Test", id: "address" }),
+      ]).pipe(Effect.provideService(HttpClient.HttpClient, client));
+      assert.deepEqual(suggestions, { items: [{ id: "address", label: "Test" }] });
+      assert.deepEqual(parcel, { id: "id", property: "Test 1:2", address: "Test" });
+      assert.strictEqual(grants, 2);
+    }),
 );
 
 it.effect("only a current workspace member can forward MCP to the assigned company", () =>

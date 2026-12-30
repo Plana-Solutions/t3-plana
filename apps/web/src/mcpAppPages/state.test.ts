@@ -483,7 +483,8 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
     const unsubActiveNotion = registry.subscribe(atoms.activePageTracker(poolKeyNotion), () => {});
 
     // pagesChanged for "linear" marks background Linear stale without bumping its refreshGeneration.
-    atoms.applyPagesChanged(registry, ENV_ID, { app: "linear" });
+    atoms.applyPagesChanged(registry, ENV_ID, {}, false);
+    expect(registry.get(atoms.refreshGeneration(poolKeyNotion))).toBe(0);
     expect(registry.get(atoms.appChanges(ENV_ID))).toBe(2);
     expect(registry.get(atoms.stalePages)).toContain(poolKeyLinear);
     expect(registry.get(atoms.refreshGeneration(poolKeyLinear))).toBe(1);

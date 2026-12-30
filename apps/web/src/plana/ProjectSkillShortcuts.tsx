@@ -1,70 +1,51 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
-import { ArrowUpIcon, ScaleIcon } from "lucide-react";
-import type { RefObject } from "react";
-import { flushSync } from "react-dom";
-
-import {
-  composerDraftHasUserContent,
-  type ComposerThreadTarget,
-  useComposerDraftStore,
-} from "../composerDraftStore";
+import { ArrowUpIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
-import type { ChatComposerHandle } from "../components/chat/ChatComposer";
-import type { ProjectCase, PropertyApp } from "./projectSidebar.logic";
+import type { ChatComposerProps } from "../components/chat/ChatComposer";
+import type { ProjectCase } from "./projectSidebar.logic";
 
-export function ProjectSkillShortcuts({
-  environmentId,
-  app,
-  project,
-  draft,
-  composerRef,
-  disabled,
-  onSend,
-}: {
-  environmentId: EnvironmentId;
-  app: PropertyApp;
-  project: ProjectCase;
-  draft: ComposerThreadTarget;
-  composerRef: RefObject<ChatComposerHandle | null>;
-  disabled: boolean;
-  onSend: () => void;
-}) {
+export function projectSkillShortcuts(
+  environmentId: EnvironmentId,
+  appId: string,
+  pageTool: string,
+  project: ProjectCase,
+  blocked: boolean,
+): ChatComposerProps["renderContextActions"] {
   const shortcuts = project.chatShortcuts;
-  if (!shortcuts?.length) return null;
-  return (
-    <div className="flex flex-wrap gap-1.5 px-3 pb-2">
-      {shortcuts.map(({ label, icon, modelContext }) => (
-        <Button
-          key={label}
-          type="button"
-          variant="outline"
-          size="compact"
-          disabled={disabled}
-          onClick={() => {
-            if (!composerRef.current?.getSendContext().providerAvailable) return;
-            const store = useComposerDraftStore.getState();
-            if (composerDraftHasUserContent(store.getComposerDraft(draft))) return;
-            const selection = mcpAppResourceContextRecord(
-              {
-                environmentId,
-                appId: app.id,
-                pageTool: app.showCaseTool,
-                arguments: { desk: project.desk, key: project.key },
-                modelContext,
-              },
-              label,
-            );
-            // Send reads the mounted composer's context, which updates on render.
-            flushSync(() => store.addEnvironmentContexts(draft, [selection]));
-            onSend();
-          }}
-        >
-          {icon === "scale" && <ScaleIcon aria-hidden="true" />}
-          {label}
-          <ArrowUpIcon aria-hidden="true" />
-        </Button>
-      ))}
+  if (!shortcuts?.length) return;
+  const actions = new Map(
+    shortcuts.map(({ label, modelContext }) => {
+      const selection = mcpAppResourceContextRecord(
+        {
+          environmentId,
+          appId,
+          pageTool,
+          arguments: { desk: project.desk, key: project.key },
+          modelContext,
+        },
+        label,
+      );
+      return [selection.contextId + ":" + label, { label, selection }] as const;
+    }),
+  );
+  return (disabled, onSend) => (
+    <div role="group" aria-label={project.title} className="flex flex-wrap gap-1.5 px-3 pt-2">
+      {Array.from(actions, ([key, { label, selection }]) => {
+        return (
+          <Button
+            key={key}
+            type="button"
+            variant="outline"
+            size="compact"
+            disabled={blocked || disabled}
+            onClick={() => onSend(selection)}
+          >
+            {label}
+            <ArrowUpIcon aria-hidden="true" />
+          </Button>
+        );
+      })}
     </div>
   );
 }

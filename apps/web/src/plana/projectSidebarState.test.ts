@@ -7,6 +7,9 @@ import { assert, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   caseDisplayKey,
+  decodeProjectCase,
+  decodeProjectCases,
+  legacyProjectLink,
   decodeProjectFileAccess,
   caseIssueKey,
   openProjectView,
@@ -54,6 +57,26 @@ const succeed = () =>
   );
 
 describe("Plana project sidebar", () => {
+  it("keeps projects available when an app returns malformed optional shortcuts", () => {
+    const valid = { label: "Review", modelContext: { action: "review" } };
+    const item = {
+      ...project,
+      chatShortcuts: [
+        { ...valid, label: "" },
+        { ...valid, modelContext: { text: "a".repeat(17_000) } },
+        { ...valid, icon: null },
+      ],
+    };
+    const expected = [{ ...project, chatShortcuts: [valid] }];
+    expect(decodeProjectCase(item)).toEqual(expected);
+    expect(decodeProjectCases({ items: [item] })).toEqual(expected);
+    expect(decodeProjectCase({ ...project, chatShortcuts: null })).toEqual([project]);
+    expect(legacyProjectLink("app.show_case", { view: "case", case: item })).toEqual({
+      title: project.title,
+      arguments: { desk: project.desk, key: project.key },
+    });
+  });
+
   it("only parses reordered cache entries during pruning and expires both formats together", () => {
     const entries = new Map<string, string>();
     const store: Storage = {
@@ -131,7 +154,7 @@ describe("Plana project sidebar", () => {
     const listing = {
       items: [{ name: "plan.pdf" }],
       nextCursor: "next",
-      supportsPropertyLookup: true,
+      supportsPropertyUpdates: true,
     };
     const second = { items: [{ name: "map.pdf" }] };
     const registry = AtomRegistry.make({
@@ -148,7 +171,7 @@ describe("Plana project sidebar", () => {
       showMoreItems(registry, environmentId, page, tool, args);
       expect(registry.get(appTool(environmentId, page, tool, args))).toMatchObject({
         _tag: "Success",
-        value: { items: [...listing.items, ...second.items], supportsPropertyLookup: true },
+        value: { items: [...listing.items, ...second.items], supportsPropertyUpdates: true },
       });
     } finally {
       registry.dispose();

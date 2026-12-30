@@ -340,7 +340,7 @@ import { ProjectPageFilePanel } from "../plana/ProjectPageFilePanel";
 import { projectPageFile } from "../plana/projectSidebarState";
 import { usePlanaChat } from "../plana/PlanaProjectSidebar";
 import { ChatShortcuts } from "../plana/ChatShortcuts";
-import { ProjectSkillShortcuts } from "../plana/ProjectSkillShortcuts";
+import { projectSkillShortcuts } from "../plana/ProjectSkillShortcuts";
 import { useUiSurfaces } from "../uiSurfaces";
 import { withoutHiddenKeybindings } from "../uiSurfaces.logic";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
@@ -421,7 +421,6 @@ import {
   dismissBranchMismatchForSession,
   shouldRenderPreviewMiniPlayer,
   deriveLockedProvider,
-  hasComposerProvider,
   resolveFileAttachmentUrl,
   resolveComposerProviderSelection,
   resolveThreadMetadataUpdateForNextTurn,
@@ -2299,11 +2298,10 @@ export default function ChatView(props: ChatViewProps) {
     isDraftHeroState && !embedded && !planaChat?.sendBlock ? planaChat?.details : null;
   const projectHome = projectDraft?.project.supportsCompactView ? projectDraft : null;
   const shortcuts = isDraftHeroState && !embedded ? planaChat?.shortcuts : null;
-  const hasChatHome = !!projectHome || !!shortcuts;
+  const hasChatHome = !!projectHome || !!shortcuts || !!projectDraft?.project.chatShortcuts?.length;
   const showChatHome = useComposerDraftStore(
     (store) =>
-      (hasChatHome || !!projectDraft?.project.chatShortcuts?.length) &&
-      !composerDraftHasUserContent(store.getComposerDraft(composerDraftTarget)),
+      hasChatHome && !composerDraftHasUserContent(store.getComposerDraft(composerDraftTarget)),
   );
   const projectFile = useAtomValue(projectPageFile);
   const projectFileOpen =
@@ -4195,29 +4193,6 @@ export default function ChatView(props: ChatViewProps) {
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
                     {isLocalDraftThread && planaChat?.retryRow}
-                    {showChatHome && projectDraft && !composerBannerItems.length ? (
-                      <ProjectSkillShortcuts
-                        environmentId={environmentId}
-                        app={projectDraft.app}
-                        project={projectDraft.project}
-                        draft={composerDraftTarget}
-                        composerRef={composerRef}
-                        disabled={
-                          !composerMounted ||
-                          !hasComposerProvider(selectedProviderEntry, multipleModelSelections) ||
-                          multipleModelSelections?.length === 0 ||
-                          isSendBusy ||
-                          threadDetailLoading ||
-                          !clientSettingsHydrated ||
-                          isEnvironmentChanging ||
-                          activeEnvironmentUnavailable ||
-                          needsLoadBalancing ||
-                          missingWorkspace !== null ||
-                          !canOperateThread
-                        }
-                        onSend={onComposerSendStable}
-                      />
-                    ) : null}
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
@@ -4251,6 +4226,17 @@ export default function ChatView(props: ChatViewProps) {
                             ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
+                                renderContextActions={
+                                  showChatHome && projectDraft && !composerBannerItems.length
+                                    ? projectSkillShortcuts(
+                                        environmentId,
+                                        projectDraft.app.id,
+                                        projectDraft.app.showCaseTool,
+                                        projectDraft.project,
+                                        !clientSettingsHydrated || needsLoadBalancing,
+                                      )
+                                    : undefined
+                                }
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}
                                 multipleModelSelections={multipleModelSelections}

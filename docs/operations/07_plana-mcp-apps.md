@@ -131,7 +131,7 @@ Maintainers use [Executor Apps v2](https://github.com/UsefulSoftwareCo/executor/
 
 ## 2. Populate sidebar rows with `<app-slug>.list_items`
 
-A hosted catalog can supply apps and chats without a property provider. Plana still recognizes the original project and property pages for project-specific chat navigation. On that provider, ordinary `show_case` and `show_property` rows already appear in Projects and Properties. Other rows and create actions use the same Apps menu as every other provider.
+A hosted catalog can supply apps and chats without a property provider. Plana still recognizes the original project and property pages for project-specific chat navigation. On that provider, ordinary `show_case` and `show_property` rows already appear in Projects and Properties. The `show_property` create action also appears in Properties. Other rows and actions use the Apps menu.
 
 To list dynamic records in Plana's sidebar (for example, individual _fastigheter_), expose a `list_items` tool on the app returning:
 
@@ -181,6 +181,24 @@ A `create` row opens a form. Its target must be a model-visible, app-callable pa
 
 ### Property lifecycle
 
+Publish a `create` row targeting `show_property` to open the app's creation form from
+the Properties section. Older apps get a title-only creation dialog. The app owns
+registry search, duplicate checks and folder assignment.
+
+On the `new_property` page, hosts advertising `plana/create-result` can open the
+saved record when `properties.create` returns a nonempty `title` and matching
+nonempty `id` and `pageLink.arguments.id`. To offer uploads before opening the
+record, also return `uploadAfterCreate: true` and the assigned `sourceFolder`.
+Retries resume on that record. Cancelling stops further uploads and keeps saved
+files eligible for indexing.
+
+Before rendering previews, the browser calls `files.categorize` with an empty
+`items` array. The app returns `{ "items": [], "configured": false }` when Decision
+is unavailable by configuration. Set `AZURE_DECISION_ENDPOINT` and the secret
+`AZURE_DECISION_API_KEY` in Executor to enable it. Older apps may omit `configured`.
+The app owns classification retries and returns saved `{ key, category }` pairs.
+Only newly committed categories emit `files.changed`.
+
 Property apps can advertise `supportsPropertyUpdates` on `properties.list`. An explicit
 false disables the actions. For older apps, Plana treats a boolean `archived` on list
 records as the lifecycle contract. Omit it for read-only lists without update support.
@@ -208,11 +226,36 @@ Plana keeps visited app frames mounted and pushes fresh data without reloading t
 
 ### Enrich a property after creation
 
-In managed Plana, set `PROPERTY_ENRICHMENT=on` in the installed Property Base app to return `enrichPropertyId` when `properties.create` or `cases.linkProperties` creates a property. The web client starts a private turn in the creator's scratch project with the new property attached. The overview stays open. The app's `enrich-property` skill saves shared facts and the cover. Give the creator access to organization files and the stage's registry integration.
+In managed Plana, set `PROPERTY_ENRICHMENT=on` in the installed Property Base app to return `enrichPropertyId` when `properties.create` or `cases.linkProperties` creates a property. The web client starts a private turn in the creator's scratch project with the new property attached. The turn respects the creator's runtime mode. When approval is required, the notification links to the private thread. The app's `enrich-property` skill saves shared facts and the cover. Give the creator access to organization files and the stage's registry integration.
 
-The launch happens on a confirmed UI result. Linking an existing property, editing, reading and receiving a refresh do not launch a turn. For imports or direct tool calls, ask the agent to run the skill explicitly.
+The launch happens on a confirmed UI result. Cancelling an upload closes the dialog
+immediately. Enrichment waits for classification of already saved files. Return the property's
+`modelContext` to supply the skill's selection. Linking an existing property, editing,
+reading and receiving a refresh do not launch a turn. For imports or direct tool
+calls, ask the agent to run the skill explicitly.
 
-Address and designation suggestions use the signed policy lookup independently of the agent. Set `PLANA_PROPERTY_LOOKUP_APP` to a comma-separated list of provisioned property app IDs and configure `LANTMATERIET_VER_CLIENT_ID` and `LANTMATERIET_VER_CLIENT_SECRET` on the policy worker (omit `_VER` in production). Enable `PROPERTY_LOOKUP=on` in that app after checking both search types. Leave it off for free-text creation.
+### Project chat shortcuts
+
+An app can return `chatShortcuts` on a case. Each item supplies a nonempty `label`
+and a `modelContext` JSON object up to 16 KiB. The host ignores malformed shortcuts and keeps the
+project available. A click submits the app context through the normal composer
+in an empty project draft. Opening the project alone never sends a turn.
+
+### Registry lookup
+
+Provisioning sets `PLANA_POLICY_STAGE` on new copies that declare this setting.
+When upgrading an existing copy manually, set it to the **Policy Worker's Alchemy
+stage** before enabling the new version. The hosted staging dashboard uses `dev`,
+production uses `prod`, and only a separate Policy stack deployed with
+`--stage staging` uses `staging`. File requests also use this setting.
+
+For native registry lookup, link the app-level Lantmäteriet OAuth account in
+Executor. Use `lantmateriet-ver` in dev and staging and `lantmateriet` in production.
+Set `PROPERTY_LOOKUP_PROVIDER=executor` and `PROPERTY_LOOKUP=on`, then verify
+both address and designation searches. Leave lookup off for free-text creation.
+
+The default `policy` provider keeps signed lookups working for existing deployments.
+Set `PLANA_PROPERTY_LOOKUP_APP` to a comma-separated list of provisioned property app IDs and configure `LANTMATERIET_VER_CLIENT_ID` and `LANTMATERIET_VER_CLIENT_SECRET` on the policy worker (omit `_VER` in production).
 
 ## 5. Keep cases that T3 lists as issues
 

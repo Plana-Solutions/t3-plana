@@ -188,17 +188,18 @@ export function createMcpAppPagesAtoms<R, E>(
   const sidebarRows = (get: Atom.AtomContext, input: RowTarget, server: string) => {
     const { environmentId, rowApps } = input;
     if (rowApps.length === 1) {
-      const result = AsyncResult.getOrElse(
-        get(pages({ environmentId, input: { rowApps } })),
-        () => null,
-      );
+      const response = get(pages({ environmentId, input: { rowApps } }));
+      if (AsyncResult.isInitial(response)) return undefined;
+      const result = AsyncResult.getOrElse(response, () => null);
       return result?._tag === "ready" && result.server === server
         ? new Map(result.apps.map((app) => [app.id, app.rows]))
         : null;
     }
     const scope = get(rowScope(input));
     const session = get(lastRowSession(environmentId));
-    const result = AsyncResult.getOrElse(get(batchedRows({ environmentId, input })), () => null);
+    const response = get(batchedRows({ environmentId, input }));
+    if (AsyncResult.isInitial(response)) return undefined;
+    const result = AsyncResult.getOrElse(response, () => null);
     return result?.revision.scope === scope &&
       result.session.deref() === session &&
       result.server === server
@@ -316,6 +317,7 @@ export function createMcpAppPagesAtoms<R, E>(
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
     event: McpAppPagesChangedEvent,
+    refreshActive = true,
   ) => {
     if (event.catalog === true) {
       clearPreviews(environmentId);
@@ -329,8 +331,8 @@ export function createMcpAppPagesAtoms<R, E>(
       if (entry.environmentId !== environmentId) continue;
       if (event.app !== undefined && pageAppId(entry.pageTool) !== event.app) continue;
       const key = poolKey(entry);
-      if (key === activeKey) refreshInPlace(registry, key);
-      else stale.add(key);
+      if (key !== activeKey) stale.add(key);
+      else if (refreshActive) refreshInPlace(registry, key);
     }
     if (stale.size) registry.update(stalePages, (c) => [...new Set([...c, ...stale])]);
   };

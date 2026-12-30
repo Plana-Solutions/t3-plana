@@ -3,7 +3,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import { ProjectSlug, type SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
 import {
-  isTemporaryPlanaUpload,
+  planaUploadPathStatus,
   PLANA_REPORTING_HEADER,
   PolicyAccessLevel,
   PolicyActor,
@@ -498,12 +498,7 @@ const uploadSource = (auth: PolicyHttpAuthConfig) =>
       if (!upload) return HttpServerResponse.empty({ status: 503 });
       const url = new URL(request.url, "https://policy.plana.local");
       const path = url.searchParams.get("path")?.normalize("NFC");
-      if (
-        !path ||
-        isTemporaryPlanaUpload(path) ||
-        path.split("/").some((part) => !part || part.startsWith(".")) ||
-        /[\\\p{Cc}]/u.test(path)
-      )
+      if (!path || planaUploadPathStatus(path) !== "valid")
         return HttpServerResponse.empty({ status: 400 });
       const key = projectFileKey(orgId, undefined, path);
       if (new TextEncoder().encode(key).length > 1024)

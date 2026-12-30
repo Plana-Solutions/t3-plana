@@ -422,10 +422,11 @@ const fromGateway = (
   name: string,
   result: McpSchema.CallToolResult,
   structuredOnly: boolean,
-): ProviderAdapter.ProviderAdapterV2McpCallToolResult => {
+): ProviderAdapter.ProviderAdapterV2McpCallToolResult | undefined => {
   if (result.isError === true) return toCallResult(result);
   const unwrapped = unwrapExecutorCall(name, result.structuredContent);
   if (!unwrapped.ok) {
+    if (unwrapped.unknownTool) return undefined;
     const rawMsg = Predicate.isObject(unwrapped.error) ? unwrapped.error["message"] : undefined;
     const text =
       unwrapped.message ??
@@ -944,11 +945,13 @@ const make = Effect.gen(function* () {
           // Executor lists only page tools; an app's data tools run through its gateway.
           const path = gatewayPathOf(appId, name);
           if (gateway === undefined || path === undefined) return yield* fail("tool-not-callable");
-          return fromGateway(
+          const result = fromGateway(
             name,
             yield* callTool(server, gateway, { calls: { path, input: args } }),
             structuredOnly,
           );
+          if (!result) return yield* fail("tool-not-callable");
+          return result;
         }),
         readResource: (uri) =>
           appPageUris.has(uri) ||

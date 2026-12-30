@@ -156,7 +156,7 @@ The `PlanaPolicy` Alchemy stack manages the active gateways with one template. B
 | `prod`  | `plana-prod`         | Production                                            | Metadata only                   |
 | Preview | Generated ID         | Isolated preview                                      | Metadata only                   |
 
-The old IDs `plana-dev` and `plana` are retired from managed routing. The spend query includes historical production traffic on `plana` so a cutover does not reset month-to-date estimates.
+The old gateways `plana-dev` and `plana` were deleted after migration. Keep `plana` in the spend query for historical production usage only.
 
 Each stage has its own account-owned token with [Individual AI Gateway Run](https://developers.cloudflare.com/ai-gateway/configuration/authentication/#scope-a-token-to-specific-gateways) on that gateway's immutable internal ID. The permission covers every provider on that gateway. Give independent apps their own scoped tokens. Account-wide tokens still work across gateways. To isolate upstream quotas, configure separate provider resources in each Infisical environment.
 

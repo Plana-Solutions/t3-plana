@@ -311,8 +311,7 @@ const target = {
 };
 
 describe("PlanaProjectSidebar in Chromium", () => {
-  it("drills into a project, starts a linked chat there, and returns to every project", async () => {
-    using stack = new DisposableStack();
+  async function renderProjectSidebar(stack: AsyncDisposableStack) {
     stack.defer(() => appAtomRegistry.set(planaSidebarView(environmentId, APP_ID), ROOT_VIEW));
     const style = document.createElement("style");
     style.textContent = appCss;
@@ -371,21 +370,31 @@ describe("PlanaProjectSidebar in Chromium", () => {
       kind: "server",
       threadRef: scopeThreadRef(environmentId, threadId),
     });
-    stack.defer(() => vi.mocked(useThreadRouteTarget).mockReset());
+    stack.defer(() => {
+      vi.mocked(useThreadRouteTarget).mockReset();
+    });
 
-    await using screen = await render(
-      <AppAtomRegistryProvider>
-        <SidebarProvider>
-          <ConfirmDialogHost />
-          <div className="w-72 bg-sidebar text-sidebar-foreground">
-            <PlanaProjectSidebar target={target} onNavigate={onNavigate} />
-          </div>
-        </SidebarProvider>
-      </AppAtomRegistryProvider>,
-      { locale: "sv" },
+    const screen = stack.use(
+      await render(
+        <AppAtomRegistryProvider>
+          <SidebarProvider>
+            <ConfirmDialogHost />
+            <div className="w-72 bg-sidebar text-sidebar-foreground">
+              <PlanaProjectSidebar target={target} onNavigate={onNavigate} />
+            </div>
+          </SidebarProvider>
+        </AppAtomRegistryProvider>,
+        { locale: "sv" },
+      ),
     );
     const heading = (name: string) => screen.getByRole("heading", { name, exact: true });
 
+    return { screen, heading, threadId, newThreadId, startThread };
+  }
+
+  it("creates a property from the collapsed section and manages loose chats", async () => {
+    await using stack = new AsyncDisposableStack();
+    const { screen, heading, threadId } = await renderProjectSidebar(stack);
     for (const name of ["Projekt", "Fastigheter", "Appar", "Chattar"]) {
       await expect.element(heading(name)).toBeVisible();
     }
@@ -473,7 +482,11 @@ describe("PlanaProjectSidebar in Chromium", () => {
       params: { environmentId: EnvironmentId.make("other"), threadId },
     });
     await expect.element(looseChat).toHaveAttribute("data-active", "false");
+  });
 
+  it("drills into a project, starts a linked chat there, and returns to every project", async () => {
+    await using stack = new AsyncDisposableStack();
+    const { screen, heading, newThreadId, startThread } = await renderProjectSidebar(stack);
     await userEvent.click(screen.getByText(cases[0]!.title));
 
     const ref = scopeThreadRef(environmentId, newThreadId);

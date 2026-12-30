@@ -4264,7 +4264,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       {...threadContextDropTargetProps()}
     >
       {props.renderContextActions?.(contextActionDisabled, (context) =>
-        submitComposer(undefined, undefined, undefined, { context }),
+        submitComposerStable(undefined, undefined, undefined, { context }),
       )}
       <ComposerBanner.Dock>
         <ComposerBanner.Column>

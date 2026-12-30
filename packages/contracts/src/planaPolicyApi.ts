@@ -150,3 +150,10 @@ export const PolicyHttpApi = HttpApi.make("PlanaPolicyApi").add(
 );
 
 export const isTemporaryPlanaUpload = (name: string) => /\.(?:part|tmp)$/iu.test(name.trimEnd());
+
+export function planaUploadPathStatus(path: string) {
+  const segments = path.split("/");
+  if (!path || isTemporaryPlanaUpload(path) || segments.some((part) => part.startsWith(".")))
+    return "skip";
+  return segments.includes("") || /[\\\p{Cc}]/u.test(path) ? "invalid" : "valid";
+}

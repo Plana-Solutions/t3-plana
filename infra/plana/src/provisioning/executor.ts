@@ -334,12 +334,15 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
   const copyKey = "COPY_" + id.toUpperCase();
   const intent = yield* secret("/executor-bots", copyKey);
   const profile = input.outcomeProfile;
-  if (profile && !expected && !intent) {
+  let requireLegacyPolicy = false;
+  if (!expected && !intent) {
     // Check compatibility before recording a copy intent that cannot be replayed.
     setStep("settings");
     const { settings } = yield* decodeSettings(yield* admin(settingsPath(source)));
+    requireLegacyPolicy = !settings.some((s) => s.name === "PLANA_POLICY_STAGE");
     if (
-      !settings.some((s) => s.name === "ASSESSMENT_OUTCOMES" && s.kind === "text") ||
+      (profile && !settings.some((s) => s.name === "ASSESSMENT_OUTCOMES" && s.kind === "text")) ||
+      settings.some((s) => s.name === "PLANA_POLICY_STAGE" && s.kind !== "text") ||
       !settings.some((s) => s.name === "PLANA_FILE_SIGNING_SEED" && s.kind === "generated")
     )
       return yield* Effect.fail("Incompatible property template");
@@ -351,6 +354,7 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
     source,
     commit,
     expected: expected ?? undefined,
+    requireLegacyPolicy,
     stage,
     ...(input.displayName ? { displayName: input.displayName } : {}),
     intent,
@@ -361,16 +365,20 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
   let acl = yield* access(yield* admin(path));
   if (acl.creator !== owner || acl.app !== copy.id)
     return yield* Effect.fail("Unexpected app owner");
-  if (profile) {
-    setStep("settings");
-    const path = settingsPath(copy.id);
-    const { settings } = yield* decodeSettings(yield* admin(path));
-    const field = settings.find((s) => s.name === "ASSESSMENT_OUTCOMES");
-    if (field?.kind !== "text" || (field.set ? field.value !== profile : expected !== null))
-      return yield* Effect.fail("Wrong assessment profile");
-    if (!field.set) {
-      yield* admin(path + "/ASSESSMENT_OUTCOMES", { value: profile }, "PUT");
-    }
+  setStep("settings");
+  const configPath = settingsPath(copy.id);
+  const { settings } = yield* decodeSettings(yield* admin(configPath));
+  for (const [name, value] of [
+    ["PLANA_POLICY_STAGE", stage],
+    ["ASSESSMENT_OUTCOMES", profile],
+  ] as const) {
+    if (!value) continue;
+    const field = settings.find((s) => s.name === name);
+    if (!field && name === "PLANA_POLICY_STAGE") continue;
+    const actual = name === "PLANA_POLICY_STAGE" ? field?.value?.trim() : field?.value;
+    if (field?.kind !== "text" || (field.set ? actual !== value : expected !== null))
+      return yield* Effect.fail("Unexpected app setting " + name);
+    if (!field.set) yield* admin(configPath + "/" + name, { value }, "PUT");
   }
 
   setStep("audience");

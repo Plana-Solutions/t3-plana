@@ -15,6 +15,11 @@ const workspace = Schema.decodeUnknownEffect(
   Schema.Struct({ revision: Schema.Struct({ commit: Schema.NonEmptyString }), files }),
 );
 const created = Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.NonEmptyString }));
+const legacyOrigins = {
+  prod: "https://policy.planasolutions.ai",
+  staging: "https://plana-policy-api-staging.plana-marketing-site.workers.dev",
+  dev: "https://plana-policy-api-dev.plana-marketing-site.workers.dev",
+};
 const managed = Schema.decodeUnknownEffect(
   Schema.Struct({
     apps: Schema.Array(
@@ -58,6 +63,7 @@ export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, 
     api: string;
     key: string;
     displayName?: string;
+    requireLegacyPolicy?: boolean;
     stage?: "dev" | "staging" | "prod";
     source: string;
     commit: string;
@@ -99,15 +105,16 @@ export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, 
   const running = yield* deployment(yield* request(root + "/" + source + "/source"));
   if (running.id !== base.hostDeployment || running.sourceCommit !== commit)
     return yield* Effect.fail("Base deployment changed");
+  // Only pinned legacy copies used a one-line policy.ts. Settings-based copies stay byte-identical.
+  const policy = running.files.find((file) => file.path === "policy.ts" && !file.encoding);
+  const legacy = Object.values(legacyOrigins).find(
+    (origin) => policy?.content.trim() === `export const policyOrigin = "${origin}";`,
+  );
+  if (input.requireLegacyPolicy && !legacy)
+    return yield* Effect.fail("Incompatible property template");
   const snapshotFiles = running.files.map((file) =>
-    file.path === "policy.ts" && input.stage && input.stage !== "prod"
-      ? {
-          ...file,
-          content: file.content.replace(
-            "https://policy.planasolutions.ai",
-            "https://plana-policy-api-" + input.stage + ".plana-marketing-site.workers.dev",
-          ),
-        }
+    input.stage && legacy && file === policy
+      ? { ...file, content: file.content.replace(legacy, legacyOrigins[input.stage]) }
       : file,
   );
   let copy = matches[0];

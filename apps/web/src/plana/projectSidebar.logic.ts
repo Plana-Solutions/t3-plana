@@ -2,6 +2,8 @@ import {
   isListedThreadLineage,
   EXECUTOR_TRACKER,
   EXECUTOR_HOST,
+  ForwardCompatibleArray,
+  ForwardCompatibleOptional,
   executorDeskScope,
   McpAppContextObject,
   threadIssueKeysEqual,
@@ -56,14 +58,14 @@ export function sidebarAppEntries(entry: McpAppPagesApp, primary: PropertyApp): 
     rows: entry.rows.filter(
       (row) =>
         !isOverview(row.pageTool) &&
-        (row.action === "create" ||
-          (row.pageTool !== primary.showCaseTool && row.pageTool !== primary.showPropertyTool)),
+        row.pageTool !== primary.showPropertyTool &&
+        (row.action === "create" || row.pageTool !== primary.showCaseTool),
     ),
   };
 }
 
 const Text = Schema.optional(Schema.NullOr(Schema.String));
-const PropertyRef = Schema.Struct({
+export const PropertyRef = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
   modelContext: Schema.optionalKey(McpAppContextObject),
@@ -90,11 +92,10 @@ const ProjectCase = Schema.Struct({
   ),
   supportsPropertyLinks: Schema.optional(Schema.Boolean),
   supportsCompactView: Schema.optional(Schema.Boolean),
-  chatShortcuts: Schema.optionalKey(
-    Schema.Array(
+  chatShortcuts: ForwardCompatibleOptional(
+    ForwardCompatibleArray(
       Schema.Struct({
-        label: Schema.NonEmptyString,
-        icon: Schema.optionalKey(Schema.String),
+        label: Schema.Trimmed.check(Schema.isMinLength(1)),
         modelContext: McpAppContextObject,
       }),
     ),
@@ -135,7 +136,7 @@ export const decodeProjectCases = decodeItems(ProjectCase);
 const decodeOneCase = Schema.decodeUnknownOption(ProjectCase);
 export const decodeProjectCase = (structured: unknown): ReadonlyArray<ProjectCase> =>
   Option.toArray(decodeOneCase(structured));
-const isCasePage = Schema.is(
+const decodeCasePage = Schema.decodeUnknownOption(
   Schema.Struct({
     view: Schema.Literal("case"),
     case: ProjectCase,
@@ -145,10 +146,15 @@ const isCasePage = Schema.is(
 
 // Earlier Executor replies carry the resolved project but no pageLink.
 export function legacyProjectLink(tool: string, data: unknown) {
-  if (!tool.endsWith(".show_case") || !isCasePage(data)) return undefined;
-  const { desk, key, title, deletedAt } = data.case;
+  if (!tool.endsWith(".show_case")) return undefined;
+  const page = decodeCasePage(data);
+  if (Option.isNone(page)) return undefined;
+  const {
+    case: { desk, key, title, deletedAt },
+    section,
+  } = page.value;
   if (deletedAt || !desk || !key || !title) return undefined;
-  return { title, arguments: { desk, key, ...(data.section ? { section: data.section } : {}) } };
+  return { title, arguments: { desk, key, ...(section ? { section } : {}) } };
 }
 
 export const decodeProperties = decodeItems(Property);

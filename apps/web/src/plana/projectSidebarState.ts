@@ -307,7 +307,15 @@ function readPlanaCatalog(get: Atom.AtomContext, environmentId: EnvironmentId | 
     const cached = readCachedSidebarCatalog(only);
     if (cached) {
       const app = findPropertyApp(cached.apps);
-      if (app) return { environmentId: only, pages: cached, hidden: [], shown: cached.apps, app };
+      if (app)
+        return {
+          environmentId: only,
+          pages: cached,
+          hidden: [],
+          shown: cached.apps,
+          app,
+          loadingPropertyRow: true,
+        };
     }
     return { environmentId: only, app: null, loading: true };
   }
@@ -332,7 +340,15 @@ function readPlanaCatalog(get: Atom.AtomContext, environmentId: EnvironmentId | 
         const hidden = settings?.mcpAppPages.hidden ?? [];
         const visible = cached.apps.filter((entry) => !hidden.includes(entry.id));
         const app = findPropertyApp(visible);
-        if (app) return { environmentId, pages: cached, hidden, shown: visible, app };
+        if (app)
+          return {
+            environmentId,
+            pages: cached,
+            hidden,
+            shown: visible,
+            app,
+            loadingPropertyRow: true,
+          };
       }
     }
     return {
@@ -360,7 +376,15 @@ function readPlanaCatalog(get: Atom.AtomContext, environmentId: EnvironmentId | 
         return rows ? { ...entry, rows } : entry;
       })
     : visible;
-  return { environmentId, pages, hidden, shown, app, livePages };
+  return {
+    environmentId,
+    pages,
+    hidden,
+    shown,
+    app,
+    livePages,
+    loadingPropertyRow: rowApps.includes(app.id) && detail === undefined,
+  };
 }
 
 export const planaChatEnvironment = Atom.map(
@@ -389,43 +413,7 @@ async function invoke(
     label: "environment-command:plana:app-tool",
   });
   if (result._tag !== "Success" || result.value.isError) return null;
-  const { input, environmentId } = request;
-  if ("pageTool" in input && "name" in input)
-    onPropertyCreated(
-      registry,
-      environmentId,
-      pageAppId(input.pageTool),
-      input.name,
-      result.value.structuredContent,
-    );
   return result.value;
-}
-
-const readCategories = Schema.decodeUnknownOption(
-  Schema.Struct({
-    items: Schema.Array(Schema.Struct({ key: Schema.String, category: Schema.NonEmptyString })),
-  }),
-);
-
-export async function categorizeFiles(
-  registry: AtomRegistry.AtomRegistry,
-  environmentId: EnvironmentId,
-  app: string,
-  items: ReadonlyArray<{ key: string; preview: string }>,
-) {
-  const result = await invoke(registry, {
-    environmentId,
-    input: {
-      pageTool: app + ".show_files",
-      name: app + ".files.categorize",
-      arguments: { items },
-    },
-  });
-  const parsed = readCategories(result?.structuredContent);
-  if (Option.isNone(parsed)) return null;
-  const keys = new Set(parsed.value.items.map((item) => item.key));
-  if (keys.size) refreshApp(registry, environmentId, app);
-  return keys;
 }
 
 const appToolResult = Atom.family((request: PageRequest) =>
@@ -435,9 +423,7 @@ const appToolResult = Atom.family((request: PageRequest) =>
       input: { pageTool, name, arguments: args },
     } = request;
     const guarded =
-      name === pageAppId(pageTool) + ".show_files" ||
-      name === pageAppId(pageTool) + ".properties.suggest" ||
-      name.endsWith(".artifacts.library");
+      name === pageAppId(pageTool) + ".show_files" || name.endsWith(".artifacts.library");
     if (guarded) get(mcpAppPages.catalogChanges(environmentId));
     get(mcpAppPages.changesFor(environmentId));
     get(mcpAppPages.changesFor(environmentId, pageAppId(pageTool)));
@@ -451,10 +437,7 @@ const appToolResult = Atom.family((request: PageRequest) =>
           : { environmentId, input: { ...request.input, structuredOnly: true } },
       ),
     );
-  }).pipe(
-    Atom.setIdleTTL(request.input.name.endsWith(".properties.suggest") ? 0 : "5 minutes"),
-    Atom.withLabel(`plana:app-tool:${request.input.name}`),
-  ),
+  }).pipe(Atom.setIdleTTL("5 minutes"), Atom.withLabel(`plana:app-tool:${request.input.name}`)),
 );
 
 export function projectCaseRead(
@@ -505,11 +488,7 @@ const pageLimits = Atom.family((key: PageRequest) =>
   Atom.make(1).pipe(Atom.withLabel(`plana:page-limit:${key.input.name}`)),
 );
 
-const pageFlags = [
-  "supportsPropertyUpdates",
-  "supportsPropertyLookup",
-  "supportsProjectDeletion",
-] as const;
+const pageFlags = ["supportsPropertyUpdates", "supportsProjectDeletion"] as const;
 
 const pageChain = Atom.family((key: PageRequest) =>
   Atom.make((get) => {
@@ -695,48 +674,26 @@ export async function saveAnswer(
   return true;
 }
 
-const suggestion = Schema.Struct({
-  id: Schema.NonEmptyString,
-  label: Schema.NonEmptyString,
-  kind: Schema.Literals(["property", "address"]),
-});
-const readSuggestions = Schema.decodeUnknownOption(
-  Schema.Struct({ items: Schema.Array(suggestion) }),
-);
-export type PropertySuggestion = typeof suggestion.Type;
+const createdProperty = Schema.is(Schema.Struct({ id: Schema.NonEmptyString }));
 
-export function decodePropertySuggestions(page: unknown) {
-  const parsed = readSuggestions(page);
-  return Option.isSome(parsed) ? parsed.value.items : null;
-}
-
-export async function checkProperty(
+export async function createProperty(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
   app: { readonly id: string; readonly showPropertyTool: string },
   title: string,
-  selection: (PropertySuggestion & { query: string }) | null,
 ) {
+  const pageTool = app.showPropertyTool;
+  const name = app.id + ".properties.create";
   const result = await invoke(registry, {
     environmentId,
-    input: {
-      pageTool: app.showPropertyTool,
-      readOnlyName: app.id + ".properties.check",
-      arguments: {
-        title,
-        ...(selection && {
-          selection: { query: selection.query, kind: selection.kind, id: selection.id },
-        }),
-      },
-    },
+    input: { pageTool, name, arguments: { title } },
   });
-  const data = result?.structuredContent;
-  return data &&
-    typeof data === "object" &&
-    "duplicate" in data &&
-    typeof data.duplicate === "boolean"
-    ? data.duplicate
-    : null;
+  if (!result) return null;
+  refreshApp(registry, environmentId, app.id);
+  const data = result.structuredContent;
+  if (!createdProperty(data)) return null;
+  void onPropertyCreated(registry, environmentId, app.id, name, data);
+  return data.id;
 }
 
 export async function saveProperty(
@@ -744,15 +701,6 @@ export async function saveProperty(
   environmentId: EnvironmentId,
   app: { readonly id: string; readonly showPropertyTool: string },
   change:
-    | {
-        readonly title: string;
-        readonly sourceFolder?: string;
-        readonly selection?: {
-          readonly kind: PropertySuggestion["kind"];
-          readonly query: string;
-          readonly id: string;
-        };
-      }
     | { readonly id: string; readonly title: string }
     | { readonly id: string; readonly archived: boolean },
 ) {
@@ -760,22 +708,12 @@ export async function saveProperty(
     environmentId,
     input: {
       pageTool: app.showPropertyTool,
-      name: `${app.id}.properties.${"id" in change ? "update" : "create"}`,
+      name: app.id + ".properties.update",
       arguments: change,
     },
   });
   if (!result) return false;
   refreshApp(registry, environmentId, app.id);
-  const data = result.structuredContent;
-  if (
-    !("id" in change) &&
-    data &&
-    typeof data === "object" &&
-    "id" in data &&
-    typeof data.id === "string" &&
-    data.id
-  )
-    return { id: data.id };
   return true;
 }
 
@@ -827,6 +765,14 @@ export async function changeProject(
     },
   });
   if (!result) return false;
+  if (action === "linkProperties" && change.create)
+    void onPropertyCreated(
+      registry,
+      environmentId,
+      appId,
+      appId + ".cases.linkProperties",
+      result.structuredContent,
+    );
   refreshApp(registry, environmentId, appId);
   return true;
 }

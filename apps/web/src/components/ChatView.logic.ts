@@ -515,13 +515,6 @@ export function buildLocalDraftThread(
   });
 }
 
-export function hasComposerProvider(
-  selectedProviderEntry: ProviderInstanceEntry | undefined,
-  multipleModelSelections: ReadonlyArray<ModelSelection> | null,
-) {
-  return multipleModelSelections !== null || selectedProviderEntry !== undefined;
-}
-
 export function resolveComposerProviderSelection(input: {
   entries: ReadonlyArray<ProviderInstanceEntry>;
   candidateInstanceIds: ReadonlyArray<ProviderInstanceId | null | undefined>;

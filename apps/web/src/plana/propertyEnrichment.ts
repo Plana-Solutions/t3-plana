@@ -1,10 +1,14 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
+  clampManagedRuntimeMode,
   CommandId,
+  isManagedDriverAllowed,
+  isRuntimeModeAbove,
   MessageId,
   ThreadId,
   type EnvironmentId,
+  type McpAppResourceContextRecord,
 } from "@t3tools/contracts";
 import {
   formatComposerContextReference,
@@ -15,51 +19,92 @@ import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import type { AtomRegistry } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
+import { createElement } from "react";
+import { resolveCompatibleRuntimeMode } from "../components/chat/runtimeModeConfig";
+import { ThreadContextChip } from "../components/ThreadContextChip";
 import { toastManager } from "../components/ui/toast";
 import { m } from "../i18n/messages";
-import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
+import {
+  isProviderInstancePickerReady,
+  providerInstanceEntriesFor,
+  resolveProjectDefaultProviderModelSelection,
+} from "../providerInstances";
 import { projectEnvironment } from "../state/projects";
-import { environmentServerConfigsAtom, serverEnvironment } from "../state/server";
+import { environmentServerConfigsAtom } from "../state/server";
 import { readEnvironmentScope } from "../state/session";
 import { threadEnvironment } from "../state/threads";
 import { isManagedExecutor } from "./pageConfirmation";
+import { PropertyRef, type PropertyApp, type PropertySelection } from "./projectSidebar.logic";
 
-const isProperty = Schema.is(Schema.Struct({ id: Schema.String, title: Schema.String }));
+const isProperty = Schema.is(PropertyRef);
 
-export function onPropertyCreated(
+export function propertyReference(
+  {
+    environmentId,
+    app,
+  }: { environmentId: EnvironmentId; app: Pick<PropertyApp, "id" | "showPropertyTool"> },
+  property: PropertySelection,
+) {
+  return mcpAppResourceContextRecord(
+    {
+      environmentId,
+      appId: app.id,
+      pageTool: app.showPropertyTool,
+      arguments: { id: property.id },
+      ...(property.modelContext ? { modelContext: property.modelContext } : {}),
+    },
+    property.title,
+  );
+}
+
+// Only creator-side write results from the managed app may request this skill.
+function enrichmentTarget(appId: string, name: string, result: unknown) {
+  const created = name === appId + ".properties.create";
+  if (!created && name !== appId + ".cases.linkProperties") return;
+  if (!result || typeof result !== "object" || !("enrichPropertyId" in result)) return;
+  const id = result.enrichPropertyId;
+  if (typeof id !== "string" || !/^prop_[a-f0-9]{12}$/.test(id)) return;
+  const property = created
+    ? result
+    : "properties" in result && Array.isArray(result.properties)
+      ? result.properties.find((item: unknown) => isProperty(item) && item.id === id)
+      : undefined;
+  if (!isProperty(property) || property.id !== id) return;
+  return property;
+}
+
+export async function onPropertyCreated(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
   appId: string,
   name: string,
   result: unknown,
 ) {
-  if (name !== appId + ".properties.create" && name !== appId + ".cases.linkProperties") return;
-  if (!result || typeof result !== "object" || !("enrichPropertyId" in result)) return;
-  const id = result.enrichPropertyId;
-  if (typeof id !== "string" || !/^prop_[a-f0-9]{12}$/.test(id)) return;
-  const property =
-    name === appId + ".properties.create"
-      ? result
-      : "properties" in result && Array.isArray(result.properties)
-        ? result.properties.find((item: unknown) => isProperty(item) && item.id === id)
-        : undefined;
-  if (!isProperty(property) || property.id !== id) return;
-  const settings = registry.get(serverEnvironment.settingsValueAtom(environmentId));
+  const property = enrichmentTarget(appId, name, result);
+  if (!property) return;
   const config = registry.get(environmentServerConfigsAtom).get(environmentId);
-  if (!config || !isManagedExecutor(settings, config.managedPolicy)) return;
-  const failed = () => toastManager.add({ type: "error", title: m(msg("Could not start thread")) });
-  void launch(registry, environmentId, appId, id, property.title).then((ok) => {
-    if (!ok) failed();
-  }, failed);
+  if (!config || !isManagedExecutor(config.settings, config.managedPolicy)) return;
+  const { id, title } = property;
+  const record = propertyReference(
+    { environmentId, app: { id: appId, showPropertyTool: appId + ".show_property" } },
+    { ...property, modelContext: property.modelContext ?? { type: "property", id, name: title } },
+  );
+  const ok = await launch(
+    registry,
+    record,
+    "property-enrichment-" + appId + "-" + id,
+    "Run the enrich-property skill from " + appId + " for property " + id + ".",
+  ).catch(() => false);
+  if (!ok) toastManager.add({ type: "error", title: m(msg("Could not start thread")) });
 }
 
 async function launch(
   registry: AtomRegistry.AtomRegistry,
-  environmentId: EnvironmentId,
-  appId: string,
-  id: string,
-  title: string,
+  record: McpAppResourceContextRecord,
+  key: string,
+  prompt: string,
 ) {
+  const { environmentId } = record;
   if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
   const scratch = await runAtomCommand(
     registry,
@@ -70,12 +115,24 @@ async function launch(
   const config = registry.get(environmentServerConfigsAtom).get(environmentId);
   if (scratch._tag !== "Success" || !config) return false;
   const projectId = scratch.value.id;
-  const { settings, providers } = config;
+  const { settings, managedPolicy } = config;
   const defaults = resolveProjectSettings(settings, projectId).settings;
+  const providers = providerInstanceEntriesFor(config.providers, settings, projectId)
+    .filter(
+      (entry) =>
+        isManagedDriverAllowed(managedPolicy, entry.driverKind) &&
+        entry.snapshot.enabled &&
+        entry.installed &&
+        entry.snapshot.auth.status !== "unauthenticated" &&
+        isProviderInstancePickerReady(entry),
+    )
+    .map((entry) => entry.snapshot);
+  const preferred = defaults.defaultModelSelection;
   const { selection: modelSelection } = resolveNewThreadModelSelection({
     defaultSelection:
-      defaults.defaultModelSelection ??
-      resolveProjectDefaultProviderModelSelection(providers, settings, projectId),
+      preferred && providers.some((p) => p.instanceId === preferred.instanceId)
+        ? preferred
+        : resolveProjectDefaultProviderModelSelection(providers, settings, projectId),
     fallbackSelection: settings.fallbackModelSelection ?? null,
     providers,
     settings,
@@ -83,19 +140,16 @@ async function launch(
     now: Date.now(),
   });
   if (!modelSelection) return false;
-  const record = mcpAppResourceContextRecord(
-    {
-      environmentId,
-      appId,
-      pageTool: appId + ".show_property",
-      arguments: { id },
-      modelContext: { type: "property", id, name: title },
-    },
-    title,
+  const provider = providers.find((p) => p.instanceId === modelSelection.instanceId);
+  if (!provider) return false;
+  const { mode, modes } = resolveCompatibleRuntimeMode(
+    defaults.defaultRuntimeMode,
+    provider.supportedRuntimeModes,
   );
-  const key = "property-enrichment-" + appId + "-" + id;
+  const runtimeMode = clampManagedRuntimeMode(managedPolicy, mode, modes);
+  if (!runtimeMode || isRuntimeModeAbove(runtimeMode, defaults.defaultRuntimeMode)) return false;
   const createdAt = new Date().toISOString();
-  const runtimeMode = defaults.defaultRuntimeMode;
+  const threadId = ThreadId.make(key);
   const turn = await runAtomCommand(
     registry,
     threadEnvironment.startTurn,
@@ -103,7 +157,7 @@ async function launch(
       environmentId,
       input: {
         commandId: CommandId.make(key),
-        threadId: ThreadId.make(key),
+        threadId,
         createdAt,
         runtimeMode,
         interactionMode: "default",
@@ -111,13 +165,7 @@ async function launch(
           messageId: MessageId.make(key),
           role: "user",
           attachments: [],
-          text:
-            "Run the enrich-property skill from " +
-            appId +
-            " for property " +
-            id +
-            ". " +
-            formatComposerContextReference(record),
+          text: prompt + " " + formatComposerContextReference(record),
           context: { version: 1, records: [record] },
         },
         bootstrap: {
@@ -136,5 +184,16 @@ async function launch(
     },
     { reportFailure: false },
   );
-  return turn._tag === "Success";
+  if (turn._tag !== "Success") return false;
+  if (runtimeMode !== "full-access") {
+    toastManager.add({
+      type: "info",
+      title: m(msg("Open thread")),
+      description: createElement(ThreadContextChip, {
+        record: { environmentId, threadId, title: record.label },
+        projectId,
+      }),
+    });
+  }
+  return true;
 }

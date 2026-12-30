@@ -32,6 +32,10 @@ import { useQuietThreadShells, useServerConfigs } from "../state/entities";
 import { useEnvironmentQuery } from "../state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { makeThreadFixture } from "../test-fixtures";
+import { resolvePolicyApiUrl } from "./policyApiUrl";
+import { usePropertyPageActions } from "./usePropertyPageActions";
+import { onPropertyCreated } from "./propertyEnrichment";
+import { categorizeUploads } from "./categorizeUploads";
 import { PlanaProjectSidebar, ProjectTrash, usePlanaChat } from "./PlanaProjectSidebar";
 import {
   findPropertyApp,
@@ -45,6 +49,7 @@ import {
   showMoreItems,
   changeProject,
   saveProperty,
+  createProperty,
   caseLinks,
   planaSidebarView,
   type planaCatalog,
@@ -92,6 +97,7 @@ vi.mock(import("./projectSidebarState"), async (original) => {
     showMoreItems: vi.fn(),
     changeProject: vi.fn(),
     saveProperty: vi.fn(),
+    createProperty: vi.fn(),
     planaCatalog: catalog,
     planaCatalogFor: () => catalog,
     caseLinks: actual.createCaseLinkAtoms({
@@ -104,7 +110,14 @@ vi.mock(import("./projectSidebarState"), async (original) => {
 const environmentId = EnvironmentId.make("env-spike");
 const hiddenProjectId = ProjectId.make("plana-hidden-t3-project");
 vi.mock("../auth/planaAuthConfig", { spy: true });
-vi.mock("../auth/planaAuthClient", () => ({ usePlanaAuth: () => ({ userId: null }) }));
+vi.mock("../auth/planaAuthClient", () => ({
+  usePlanaAuth: () => ({ userId: null }),
+  authClient: { useActiveOrganization: () => ({ data: { id: "org", name: "Team" } }) },
+  getPlanaToken: async () => "test",
+}));
+vi.mock("./policyApiUrl", { spy: true });
+vi.mock("./propertyEnrichment", { spy: true });
+vi.mock("./categorizeUploads", () => ({ categorizeUploads: vi.fn() }));
 vi.mock("../hooks/useThreadRouteTarget", () => ({ useThreadRouteTarget: vi.fn(() => null) }));
 
 const APP_ID = "zz-property-spike";
@@ -396,7 +409,10 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await expect.element(section("Checklistor")).toHaveAttribute("aria-expanded", "false");
     await section("Checklistor").click();
     await expect.element(screen.getByRole("link", { name: "Ny checklista" })).toBeVisible();
-    const create = vi.mocked(saveProperty).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const create = vi
+      .mocked(createProperty)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce("new-property");
     await userEvent.click(screen.getByRole("button", { name: "Ny fastighet" }));
     const newProperty = page.getByRole("dialog");
     const save = newProperty.getByRole("button", { name: "Skapa", exact: true });
@@ -409,9 +425,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await expect.element(newProperty).not.toBeInTheDocument();
     await expect.element(propertiesToggle).toHaveAttribute("aria-expanded", "false");
     await propertiesToggle.click();
-    expect(create).toHaveBeenLastCalledWith(appAtomRegistry, environmentId, app, {
-      title: "Ängen 2:1",
-    });
+    expect(create).toHaveBeenLastCalledWith(appAtomRegistry, environmentId, app, "Ängen 2:1");
     expect(changeProject).not.toHaveBeenCalled();
     await expect.element(screen.getByText(cases[0]!.title)).toBeVisible();
     await expect.element(screen.getByText(cases[1]!.title)).toBeVisible();
@@ -766,6 +780,101 @@ describe("PlanaProjectSidebar in Chromium", () => {
     ]);
   });
 
+  it("retries uploads in the saved folder without creating a second property", async () => {
+    using stack = new DisposableStack();
+    vi.mocked(isPlanaAuthConfigured).mockReturnValue(true);
+    vi.mocked(resolvePolicyApiUrl).mockReturnValue("https://policy.example");
+    stack.defer(() => vi.mocked(isPlanaAuthConfigured).mockReset());
+    stack.defer(() => vi.mocked(resolvePolicyApiUrl).mockReset());
+    const enrich = vi.mocked(onPropertyCreated).mockClear();
+    stack.defer(() => enrich.mockReset());
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    await page.viewport(920, 820);
+    const events: string[] = [];
+    stack.defer(() => vi.mocked(categorizeUploads).mockReset());
+    vi.mocked(categorizeUploads).mockImplementation(async () => {
+      events.push("categorized");
+      return 0;
+    });
+    enrich.mockImplementation(async () => {
+      events.push("enriched");
+    });
+    const paths: string[] = [];
+    function CreationPage() {
+      const actions = usePropertyPageActions({
+        environmentId,
+        appId: APP_ID,
+        pageTool: APP_ID + ".show_property",
+        active: true,
+        data: { view: "new_property" },
+      });
+      return (
+        <>
+          <button
+            onClick={() =>
+              actions.afterChange(
+                APP_ID + ".properties.create",
+                {
+                  id: "created",
+                  title: "Fålhagen 12:3",
+                  sourceFolder: "existing/property",
+                  pageLink: { arguments: { id: "created" } },
+                  uploadAfterCreate: true,
+                },
+                true,
+              )
+            }
+          >
+            Create
+          </button>
+          {actions.dialog}
+        </>
+      );
+    }
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <CreationPage />
+      </AppAtomRegistryProvider>,
+    );
+    await screen.getByRole("button", { name: "Create" }).click();
+    const dialog = page.getByRole("dialog");
+    const fetch = window.fetch;
+    using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
+      if (!(input instanceof URL) || input.origin !== "https://policy.example")
+        return fetch(input, init);
+      paths.push(input.searchParams.get("path") ?? "");
+      return new Response(null, { status: paths.length === 2 ? 502 : 201 });
+    });
+    const input = dialog.element().querySelector<HTMLInputElement>('input[type="file"]')!;
+    await userEvent.upload(input, [new File(["1"], "one.pdf"), new File(["2"], "two.pdf")]);
+    await dialog.getByRole("button", { name: "Upload", exact: true }).click();
+    await expect.element(dialog.getByRole("alert")).toBeVisible();
+    expect(enrich).not.toHaveBeenCalled();
+    const indexing = Promise.withResolvers<void>();
+    stack.defer(() => indexing.resolve());
+    vi.mocked(categorizeUploads).mockImplementationOnce(async () => {
+      await indexing.promise;
+      events.push("categorized");
+      return 0;
+    });
+    await dialog.getByRole("button", { name: "Retry" }).click();
+    await vi.waitFor(() => expect(categorizeUploads).toHaveBeenCalledTimes(2));
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(enrich).not.toHaveBeenCalled();
+    indexing.resolve();
+    await vi.waitFor(() => expect(enrich).toHaveBeenCalledOnce());
+    expect(paths).toEqual([
+      "existing/property/one.pdf",
+      "existing/property/two.pdf",
+      "existing/property/two.pdf",
+    ]);
+    expect(events).toEqual(["categorized", "categorized", "enriched"]);
+  });
+
   it("restores off-page favorites as links without starting a project draft", async () => {
     using stack = new DisposableStack();
     const style = document.createElement("style");
@@ -870,6 +979,13 @@ describe("PlanaProjectSidebar in Chromium", () => {
           title: "Fastighetsöversikt",
           arguments: {},
         },
+        {
+          id: "new-property",
+          action: "create" as const,
+          pageTool: APP_ID + ".show_property",
+          title: "Ny fastighet",
+          arguments: { mode: "create" },
+        },
       ],
       pages: [
         ...apps[0]!.pages,
@@ -898,6 +1014,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
             target={{
               ...target,
               app: primary,
+              createPropertyRow: "new-property",
               sidebarApps: [sidebarAppEntries(withOverview, primary)],
             }}
             onNavigate={vi.fn()}
@@ -906,6 +1023,10 @@ describe("PlanaProjectSidebar in Chromium", () => {
       </AppAtomRegistryProvider>,
     );
     await expect.element(screen.getByText("Fastighetsöversikt")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Ny fastighet")).not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("link", { name: "New property", exact: true }))
+      .toHaveAttribute("href", expect.stringContaining(".show_property?row=new-property"));
     expect(
       screen
         .getByRole("link", { name: "Show all", exact: true })
@@ -1022,6 +1143,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
       pages: { _tag: "ready", server: "executor", apps },
       hidden: [],
       shown: apps,
+      loadingPropertyRow: false,
       app,
     });
     vi.mocked(appTool).mockImplementation(fakeAppTool);

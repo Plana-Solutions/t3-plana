@@ -61,6 +61,8 @@ export const Executor = Schema.Struct({
 });
 export type Executor = typeof Executor.Type;
 
+export const signedAppFields = { app: Executor.fields.app, timestamp: Schema.Int };
+
 export const Runtime = Schema.Struct({
   orgId: OrgId,
   stage: Stage,

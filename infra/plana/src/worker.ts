@@ -33,7 +33,8 @@ import { companyFileBuckets } from "./projectFiles.ts";
 import * as Clock from "effect/Clock";
 import { workspacePath } from "@t3tools/shared/planaPolicyToken";
 import { workspaceMcp, workspaceToken } from "./provisioning/workspace.ts";
-import { fileApi } from "./provisioning/appFiles.ts";
+import { appApi } from "./provisioning/appApi.ts";
+import { makeRegistry } from "./provisioning/propertyRegistry.ts";
 import * as Provisioning from "./provisioning/workflow.ts";
 import { decodeExecutorConnections, executorNextOrigin } from "./provisioning/model.ts";
 import { readParent, uploadOriginal } from "./provisioning/parent.ts";
@@ -316,12 +317,17 @@ export const layer = PolicyApi.make(
       const id = yield* nonEmptyRedactedConfig(prefix + "_CLIENT_ID");
       const secret = yield* nonEmptyRedactedConfig(prefix + "_CLIENT_SECRET");
       if (Option.isNone(id) || Option.isNone(secret)) return undefined;
-      return {
-        apps: new Set(app.value.split(",").map((value) => value.trim())),
+      return yield* makeRegistry({
+        apps: new Set(
+          app.value
+            .split(",")
+            .map((value) => value.trim())
+            .filter(Boolean),
+        ),
         production: isProd,
         id: id.value,
         secret: secret.value,
-      };
+      });
     });
     const provisioningEnabled = provisioningConfig !== null;
     const fileDb = yield* Cloudflare.D1.QueryDatabase(yield* Provisioning.PlanaAuthDb);
@@ -646,7 +652,7 @@ export const layer = PolicyApi.make(
             .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
         ).pipe(Effect.provide(FetchHttpClient.layer));
       if (pathname === "/v1/app-files" && provisioningConfig)
-        return yield* fileApi(
+        return yield* appApi(
           fileDb,
           stage,
           provisioningConfig.infisicalToken,

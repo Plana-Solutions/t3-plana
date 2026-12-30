@@ -467,6 +467,12 @@ const pageLimits = Atom.family((key: PageRequest) =>
   Atom.make(1).pipe(Atom.withLabel(`plana:page-limit:${key.input.name}`)),
 );
 
+const pageFlags = [
+  "supportsPropertyUpdates",
+  "supportsPropertyLookup",
+  "supportsProjectDeletion",
+] as const;
+
 const pageChain = Atom.family((key: PageRequest) =>
   Atom.make((get) => {
     const limit = get(pageLimits(key));
@@ -474,8 +480,7 @@ const pageChain = Atom.family((key: PageRequest) =>
     const seen = new Set<string>();
     const items: unknown[] = [];
     let lastPage: Record<string, unknown> | undefined;
-    const permissions: { supportsPropertyUpdates?: boolean; supportsProjectDeletion?: boolean } =
-      {};
+    const permissions: Partial<Record<(typeof pageFlags)[number], boolean>> = {};
     for (;;) {
       const result = AsyncResult.map(
         get(request),
@@ -491,7 +496,7 @@ const pageChain = Atom.family((key: PageRequest) =>
           : { result };
       }
       // An omitted flag on a later cursor must not undo an earlier denial.
-      for (const flag of ["supportsPropertyUpdates", "supportsProjectDeletion"] as const) {
+      for (const flag of pageFlags) {
         if (Object.hasOwn(page, flag)) {
           permissions[flag] = permissions[flag] !== false && Reflect.get(page, flag) === true;
         }

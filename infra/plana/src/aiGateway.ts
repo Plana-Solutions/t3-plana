@@ -11,6 +11,7 @@ import * as Output from "alchemy/Output";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 export const MANAGED_AI_GATEWAY_PROVIDERS = ["anthropic", "azure-openai"] as const;
@@ -62,12 +63,33 @@ export interface AzureOpenAiGatewayContext {
   readonly deploymentName: string;
 }
 
+const proxySecret = Schema.RedactedFromValue(TrimmedNonEmptyString);
+const claudeProxy = Config.all({
+  baseUrl: Config.Literal("https://cpa-public.planasolutions.ai", "PLANA_CLAUDE_PROXY_URL"),
+  key: Config.schema(proxySecret, "PLANA_CLAUDE_PROXY_KEY"),
+  headers: Config.schema(proxySecret, "PLANA_CLAUDE_PROXY_HEADERS"),
+});
+
+type ClaudeRoute =
+  | { readonly kind: "disabled" }
+  | { readonly kind: "gateway" }
+  | ({ readonly kind: "proxy" } & Config.Success<typeof claudeProxy>);
+
+export const resolveClaudeRoute = Effect.fn("Plana.resolveClaudeRoute")(function* (
+  stage: string,
+  enabled: boolean,
+) {
+  if (!enabled) return { kind: "disabled" } as const;
+  if (stage !== "dev") return { kind: "gateway" } as const;
+  return { kind: "proxy", ...(yield* claudeProxy) } as const;
+});
+
 export interface AiGatewayRuntimeContext {
   readonly accountId: string;
   readonly gatewayId: string;
   readonly gatewayToken: string;
   readonly orgId: string;
-  readonly anthropic: boolean;
+  readonly claudeRoute: ClaudeRoute;
   readonly supportsLockedModel: boolean;
   readonly azureOpenAi?: AzureOpenAiGatewayContext;
 }
@@ -209,12 +231,42 @@ const buildCodexGatewayLaunchArgs = (
   return [...preserved, ...overrides.flatMap((entry) => ["-c", quoteCli(entry)])].join(" ");
 };
 
+const CLAUDE_CODE_GATEWAY_AUTH_SENTINEL = "plana-ai-gateway";
+
+const claudeAuthEnvironment = (
+  route: Exclude<ClaudeRoute, { kind: "disabled" }>,
+  context: AiGatewayRuntimeContext,
+): NonNullable<ManagedProviderInstance["environment"]> => {
+  if (route.kind === "proxy")
+    return [
+      { name: "ANTHROPIC_BASE_URL", value: route.baseUrl },
+      { name: "ANTHROPIC_API_KEY", value: Redacted.value(route.key), sensitive: true },
+      { name: "ANTHROPIC_AUTH_TOKEN", value: "" },
+      { name: "ANTHROPIC_CUSTOM_HEADERS", value: Redacted.value(route.headers), sensitive: true },
+    ];
+  return [
+    { name: "ANTHROPIC_BASE_URL", value: aiGatewayAnthropicBaseUrl(context) },
+    { name: "ANTHROPIC_API_KEY", value: "" },
+    { name: "ANTHROPIC_AUTH_TOKEN", value: CLAUDE_CODE_GATEWAY_AUTH_SENTINEL },
+    {
+      name: "ANTHROPIC_CUSTOM_HEADERS",
+      value: [
+        `cf-aig-authorization: Bearer ${context.gatewayToken}`,
+        `cf-aig-metadata: ${JSON.stringify({ orgId: context.orgId })}`,
+        "cf-aig-no-wholesale: true",
+      ].join("\n"),
+      sensitive: true,
+    },
+  ];
+};
+
 export const applyAiGatewayPolicy = (
   document: ManagedPolicyDocument,
   context: AiGatewayRuntimeContext,
 ): ManagedPolicyDocument => {
   const allowed = document.limits?.providers?.allowedDrivers;
-  const applyClaude = context.anthropic && (!allowed || allowed.includes(CLAUDE_DRIVER));
+  const route = context.claudeRoute;
+  const applyClaude = route.kind !== "disabled" && (!allowed || allowed.includes(CLAUDE_DRIVER));
   // Older hosts must be able to reload policy before they can upgrade.
   const azureOpenAi =
     context.supportsLockedModel && (!allowed || allowed.includes(CODEX_DRIVER))
@@ -226,30 +278,16 @@ export const applyAiGatewayPolicy = (
   const nextInstances: Record<string, ManagedProviderInstance> = { ...existingInstances };
 
   if (applyClaude) {
-    const gatewayEnv: NonNullable<ManagedProviderInstance["environment"]> = [
-      // The managed provider uses the TypeScript Agent SDK. Anthropic classifies usage by
-      // entrypoint, and the SDK has a separate field for the calling application.
+    const environment: NonNullable<ManagedProviderInstance["environment"]> = [
       { name: "CLAUDE_CODE_ENTRYPOINT", value: "sdk-ts" },
       { name: "CLAUDE_AGENT_SDK_CLIENT_APP", value: "plana-t3-code" },
-      { name: "ANTHROPIC_BASE_URL", value: aiGatewayAnthropicBaseUrl(context) },
-      // Empty API key keeps x-api-key off the request; non-secret sentinel satisfies Claude Code's auth gate.
-      { name: "ANTHROPIC_API_KEY", value: "" },
-      { name: "ANTHROPIC_AUTH_TOKEN", value: "plana-ai-gateway" },
-      {
-        name: "ANTHROPIC_CUSTOM_HEADERS",
-        value: [
-          `cf-aig-authorization: Bearer ${context.gatewayToken}`,
-          `cf-aig-metadata: ${JSON.stringify({ orgId: context.orgId })}`,
-          "cf-aig-no-wholesale: true",
-        ].join("\n"),
-        sensitive: true,
-      },
+      ...claudeAuthEnvironment(route, context),
     ];
     const existingClaude = existingInstances?.[CLAUDE_DRIVER];
     nextInstances[CLAUDE_DRIVER] = {
       ...existingClaude,
       locked: true,
-      environment: overlayEnvironment(existingClaude?.environment, gatewayEnv),
+      environment: overlayEnvironment(existingClaude?.environment, environment),
     };
   }
 

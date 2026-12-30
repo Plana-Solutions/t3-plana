@@ -206,17 +206,11 @@ Plana keeps visited app frames mounted and pushes fresh data without reloading t
 - **Installing or changing apps:** while a user has Plana open, T3 holds one `subscriptions/listen` stream open to Executor and re-lists the sidebar when the server sends `notifications/tools/list_changed` (a burst counts once). It needs no public URL and makes no polling calls. Open pages keep their data. If the stream drops, T3 reconnects after 15 seconds and re-lists once for anything missed. A server that answers `subscriptions/listen` with "method not found" is asked once per connection, then left alone.
 - **External changes (webhooks, cron jobs, teammates)** refresh the sidebar and active page. Emit an `McpServer.event` inside the app's write transaction. By default T3 subscribes to `executor.app_event` while a client is connected and unsubscribes when the last one leaves.
 
-### Run a task on an app event
+### Enrich a property after creation
 
-Choose one running server per organization. It needs a public HTTPS callback reachable by Executor. A local web preview uses the signed-in user's hosted server. Configuring a task on every member's server would run it once per member.
+In managed Plana, set `PROPERTY_ENRICHMENT=on` in the installed Property Base app to return `enrichPropertyId` when `properties.create` or `cases.linkProperties` creates a property. The web client starts a private turn in the creator's scratch project with the new property attached. The overview stays open. The app's `enrich-property` skill saves shared facts and the cover. Give the creator access to organization files and the stage's registry integration.
 
-1. Create a [webhook task](../user/project-settings.md#webhook-automations) on that server. Leave the optional task signing secret unset. The bridge verifies the Executor signature before invoking the task. Name the installed app and skill in the prompt. For property enrichment, pass `{{body.data.data.id}}`, require that ID to exist, filter `body.data.data.change` to equal `created`, and set the duplicate request key to `{{body.data.app}}:{{body.data.data.id}}`. This excludes edits made by the skill itself.
-2. Set the server secret `T3CODE_MCP_APP_EVENT_TASK` to a JSON object with `serverUrl` (the exact configured Executor MCP URL), `app` (the organization's installed slug), `event` (`property.changed`), and the decoded `hookId` and `token` from the task's `/api/hooks/<hookId>/<token>` path. Keep the token out of prompts and client configuration.
-3. Restart the server. It maintains the signed subscription without viewers and delivers matching events to the local task. Check **Deliveries** for accepted, filtered and duplicate events. Pause the task to stop execution. Remove the secret and restart to restore viewer-only subscriptions.
-
-The server must stay online. Executor does not replay events missed while the subscription was offline.
-
-For Property Base, enable `PROPERTY_ENRICHMENT=on` in the installed app only after the task is ready. This setting controls the progress message. The creation event itself is independent of it. Give the runner access to that property app, organization files, the stage's Lantmäteriet app (`lantmateriet-ver` outside production, `lantmateriet` in production), `google-maps-plana` and `scb-afr`.
+The launch happens on a confirmed UI result. Linking an existing property, editing, reading and receiving a refresh do not launch a turn. For imports or direct tool calls, ask the agent to run the skill explicitly.
 
 Address and designation suggestions use the signed policy lookup independently of the agent. Set `PLANA_PROPERTY_LOOKUP_APP` to a comma-separated list of provisioned property app IDs and configure `LANTMATERIET_VER_CLIENT_ID` and `LANTMATERIET_VER_CLIENT_SECRET` on the policy worker (omit `_VER` in production). Enable `PROPERTY_LOOKUP=on` in that app after checking both search types. Leave it off for free-text creation.
 

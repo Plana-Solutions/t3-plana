@@ -37,6 +37,7 @@ import { orchestrationEnvironment } from "../state/orchestration";
 import { mcpAppEnvironment } from "../state/mcpApps";
 import { globalEnvironmentIdAtom, serverEnvironment } from "../state/server";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
+import { onPropertyCreated } from "./propertyEnrichment";
 import {
   decodeProjectFileAccess,
   decodeProjectCase,
@@ -387,7 +388,17 @@ async function invoke(
     reportFailure: false,
     label: "environment-command:plana:app-tool",
   });
-  return result._tag === "Success" && !result.value.isError ? result.value : null;
+  if (result._tag !== "Success" || result.value.isError) return null;
+  const { input, environmentId } = request;
+  if ("pageTool" in input && "name" in input)
+    onPropertyCreated(
+      registry,
+      environmentId,
+      pageAppId(input.pageTool),
+      input.name,
+      result.value.structuredContent,
+    );
+  return result.value;
 }
 
 const readCategories = Schema.decodeUnknownOption(

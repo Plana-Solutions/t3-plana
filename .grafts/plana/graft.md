@@ -143,8 +143,6 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   require a fresh read-only declaration because catalog notifications can lag a deployment.
   Executor discovery and recognized reads leave pages alone. A known single-app edit refreshes that app’s
   lists without invalidating the tool catalog. Opaque calls still refresh all apps.
-  An opted-in webhook task keeps its subscription without viewers and receives only signed
-  events matching the configured server, app and event.
   `packages/client-runtime/src/mcpApps/host.test.ts` ("forwards ui:// links only to openAppLink",
   "hands a running app a replacement call, input first"),
   `apps/server/src/mcpApps/McpAppRequests.test.ts` ("page target"),
@@ -159,8 +157,7 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   gateway batches", "Layer 1 emits pagesChanged when an agent
   completes a configured MCP server tool call", "Layer 2 verifies Standard Webhooks challenge,
   rejects invalid HMAC, delivers executor.app_event, and unsubscribes on scope close", "Layer 2
-  degrades silently when MCP server does not support events/subscribe", "keeps an opted-in task
-  subscribed without viewers and forwards only its signed app event"),
+  degrades silently when MCP server does not support events/subscribe"),
   `apps/web/src/components/chat/McpAppFrame.browser.test.tsx` ("updates the stylesheet and row
   call without reloading the app"),
   `packages/contracts/src/settings.test.ts` ("app pages settings").

@@ -65,6 +65,7 @@ import {
 import { STARTING_LOOK } from "../plana/startingLook";
 import { useManagedPolicy } from "../state/managedPolicy";
 import { isManagedExecutor, isOrdinaryPropertyAction } from "../plana/pageConfirmation";
+import { onPropertyCreated } from "../plana/propertyEnrichment";
 import { ProjectPageFilePanel } from "../plana/ProjectPageFilePanel";
 import { ProjectPropertyAction } from "../plana/ProjectPropertyAction";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
@@ -399,7 +400,9 @@ export function McpAppPageFrame({
         AtomRegistry.getResult(appAtomRegistry, read, { suspendOnWaiting: true }),
       );
     },
-    afterChange: () => {
+    afterChange: (name, result) => {
+      if (appId === managedPropertyAppId && !result.isError)
+        onPropertyCreated(appAtomRegistry, environmentId, appId, name, result.structuredContent);
       // The project header shares its data with the case frame, even without a webhook.
       if (
         (appId === managedPropertyAppId && pageTool === appId + ".show_property" && !property) ||

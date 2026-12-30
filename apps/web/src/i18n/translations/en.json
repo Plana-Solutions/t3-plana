@@ -1,4 +1,12 @@
 {
+  "298ff7a5cf4e2568": "Unavailable",
+  "7cc1b0eb5400bf56": "New assessment",
+  "0595c233e636eb6b": "Assessment",
+  "468a907231734c8e": "Could not start the assessment.",
+  "084db8ae563bdc95": "Assessments",
+  "33fe8366e8216b8e": "Could not save the assessment. Reopen the chat to retry.",
+  "f0f03b50f1be3d3c": "Initial assessment",
+  "e28361f5dc069cca": "Case created. Check whether the assessment started.",
   "f1ebd7948f76f291": "Creating case…",
   "91f4ee8bf98a8bcd": "Drop files or folders here",
   "89d35f96068fbc93": "Clear selection",
@@ -23106,5 +23114,12 @@
   "d70cee3818ac564c": "Edit project",
   "7a2e953eb8e90cb4": "Project lead",
   "f08dc2b1caeacd78": "Start date",
-  "30bd9995bafafbf8": "End date"
+  "30bd9995bafafbf8": "End date",
+  "33f93fd5f56c9647": "Delete case?",
+  "057919f60c022bce": "This case will move to Trash for everyone in your organization. You can restore it in Settings → Organization → Trash.",
+  "4a1dfe9db8d3ea61": "Case actions",
+  "7954a74b4dcecec9": "No deleted cases.",
+  "24ee3049ca2e8196": "Restore case",
+  "05f78c85cc5070d5": "Delete case",
+  "8432e5096cfadb0e": "Cases"
 }

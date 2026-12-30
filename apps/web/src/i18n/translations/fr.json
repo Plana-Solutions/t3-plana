@@ -1,4 +1,12 @@
 {
+  "298ff7a5cf4e2568": "Indisponible",
+  "7cc1b0eb5400bf56": "Nouvelle évaluation",
+  "0595c233e636eb6b": "Évaluation",
+  "468a907231734c8e": "Impossible de démarrer l’évaluation.",
+  "084db8ae563bdc95": "Évaluations",
+  "33fe8366e8216b8e": "Impossible d’enregistrer l’évaluation. Rouvrez la discussion pour réessayer.",
+  "f0f03b50f1be3d3c": "Évaluation initiale",
+  "e28361f5dc069cca": "Dossier créé. Vérifiez si l’évaluation a commencé.",
   "f1ebd7948f76f291": "Création du dossier…",
   "91f4ee8bf98a8bcd": "Déposez des fichiers ou des dossiers ici",
   "89d35f96068fbc93": "Effacer la sélection",
@@ -23521,5 +23529,12 @@
   "d70cee3818ac564c": "Modifier le projet",
   "7a2e953eb8e90cb4": "Responsable du projet",
   "f08dc2b1caeacd78": "Date de début",
-  "30bd9995bafafbf8": "Date de fin"
+  "30bd9995bafafbf8": "Date de fin",
+  "33f93fd5f56c9647": "Supprimer le dossier ?",
+  "057919f60c022bce": "Le dossier sera placé dans la corbeille pour toute l’organisation. Vous pouvez le restaurer dans Paramètres → Organisation → Corbeille.",
+  "4a1dfe9db8d3ea61": "Actions du dossier",
+  "7954a74b4dcecec9": "Aucun dossier supprimé.",
+  "24ee3049ca2e8196": "Restaurer le dossier",
+  "05f78c85cc5070d5": "Supprimer le dossier",
+  "8432e5096cfadb0e": "Dossiers"
 }

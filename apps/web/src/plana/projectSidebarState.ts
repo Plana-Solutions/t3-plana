@@ -1,3 +1,10 @@
+import {
+  assessmentPage,
+  assessmentSaved,
+  type AssessmentWrite,
+  municipalApp,
+  permitDesk,
+} from "@t3tools/shared/planaAssessment";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
@@ -433,6 +440,57 @@ export function projectCaseRead(
     environmentId,
     input: { pageTool: app.showCaseTool, name: app.id + ".cases.get", arguments: { desk, key } },
   });
+}
+
+const assessmentList = Schema.is(
+  Schema.Struct({
+    items: Schema.Array(
+      Schema.Struct({
+        assessmentId: Schema.String,
+        assessment: Schema.String,
+        persisted: Schema.Literal(true),
+      }),
+    ),
+  }),
+);
+
+export function municipalAssessments(environmentId: EnvironmentId, key: string) {
+  return appToolResult({
+    environmentId,
+    input: {
+      pageTool: assessmentPage,
+      name: municipalApp + ".assessments.list",
+      arguments: { desk: permitDesk, key },
+    },
+  });
+}
+
+export function savedAssessments(data: unknown) {
+  return assessmentList(data)
+    ? data.items.toSorted((a, b) => b.assessmentId.localeCompare(a.assessmentId))
+    : [];
+}
+
+export async function saveAssessment(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: AssessmentWrite,
+) {
+  const list = municipalAssessments(environmentId, input.key);
+  const existing = await Effect.runPromise(awaitAtomResult(registry, list));
+  if (
+    savedAssessments(existing?.structuredContent).some(
+      (item) => item.assessmentId === input.assessmentId,
+    )
+  )
+    return true;
+  const result = await invoke(registry, {
+    environmentId,
+    input: { pageTool: assessmentPage, name: municipalApp + ".assessments.save", arguments: input },
+  });
+  if (!assessmentSaved(result?.structuredContent, input)) return false;
+  registry.refresh(list);
+  return true;
 }
 
 export function projectFilesRead(

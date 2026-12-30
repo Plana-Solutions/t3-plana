@@ -37,8 +37,19 @@ import {
   MessageSquareIcon,
   PlusIcon,
 } from "lucide-react";
-import { use, useId, useLayoutEffect, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  use,
+  useEffect,
+  useId,
+  useRef,
+  useLayoutEffect,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 
+import ChatMarkdown from "../components/ChatMarkdown";
+import { watchAssessment, isWatchingAssessment } from "./municipalAssessment";
 import { BackgroundThreadContext } from "../components/chat/backgroundThread";
 import { Alert, AlertDescription } from "../components/ui/alert";
 import {
@@ -62,7 +73,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "../components/ui/sidebar";
-import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
+import { awaitAtomResult, isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { useThreadActions } from "../hooks/useThreadActions";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -74,6 +85,7 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { usePrimaryUiSurfaces } from "../uiSurfaces";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
+import { useRightPanelStore } from "../rightPanelStore";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { Skeleton } from "../components/ui/skeleton";
 import {
@@ -100,7 +112,8 @@ import { ProjectPropertyAction, PropertyDialog } from "./ProjectPropertyAction";
 import { randomUUID } from "../lib/utils";
 import { useManagedPolicy } from "../state/managedPolicy";
 import { serverEnvironment } from "../state/server";
-import { MunicipalIntake } from "./MunicipalIntake";
+import { municipalApp, permitDesk } from "@t3tools/shared/planaAssessment";
+import { MunicipalCaseDialog, useLaunchAssessment } from "./MunicipalCaseDialog";
 import { isManagedExecutor } from "./pageConfirmation";
 import { resolvePolicyApiUrl } from "./policyApiUrl";
 import { FolderImport } from "./FolderImport";
@@ -116,7 +129,10 @@ import {
 import {
   isExecutorAppLink,
   linkedCase,
+  caseDisplayKey,
   caseIssueKey,
+  caseDocuments,
+  caseFileName,
   casePageArgs,
   decodeProjectCase,
   decodeProjectCases,
@@ -147,6 +163,8 @@ import {
   planaCatalogFor,
   planaSidebarView,
   projectCaseRead,
+  municipalAssessments,
+  savedAssessments,
 } from "./projectSidebarState";
 import {
   readCachedSidebarTool,
@@ -238,6 +256,27 @@ export function usePlanaChat(thread: EnvironmentThreadShell | undefined) {
   );
   const desk = scope?.app === appId ? scope?.desk : undefined;
   const key = project?.key;
+  const threadId = thread?.id;
+  const saveError = gt`Could not save the assessment. Reopen the chat to retry.`;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resume an interrupted Executor save after a reload or revisiting an older assessment
+  useEffect(() => {
+    if (
+      !canOperate ||
+      !environmentId ||
+      !threadId ||
+      appId !== municipalApp ||
+      desk !== permitDesk ||
+      !key ||
+      draft
+    )
+      return;
+    watchAssessment(scopeThreadRef(environmentId, threadId), key, () => {
+      toastManager.add({
+        type: "error",
+        title: saveError,
+      });
+    });
+  }, [canOperate, environmentId, threadId, appId, desk, key, draft, saveError]);
   const title = project?.title;
   const starting = useAtomValue(startingProjectChat) > 0;
   const alreadySelected = selected !== undefined;
@@ -764,19 +803,89 @@ function ClosedProjects(props: {
   );
 }
 
-function useOpenProject(
-  { environmentId, app, deskProjects }: PlanaSidebarTarget,
+function useVisibleCaseChats(environmentId: EnvironmentId) {
+  const shells = useQuietThreadShells();
+  const loadedThreadRefs = useEnvironmentThreadRefs(environmentId);
+  const hiddenKeys = useHiddenThreadKeys();
+  const hidingAnywhere = useAnyEnvironmentHiding();
+  return (
+    key: ReturnType<typeof caseIssueKey>,
+    linked: Parameters<typeof projectChats>[0]["linked"] = NO_LINKED_THREADS,
+  ) =>
+    projectChats({
+      shells,
+      environmentId,
+      key,
+      linked: visibleLinkedThreads(
+        linked,
+        environmentId,
+        loadedThreadRefs,
+        hiddenKeys,
+        hidingAnywhere,
+      ),
+    });
+}
+
+export function useOpenProject(
+  {
+    environmentId,
+    app,
+    deskProjects,
+  }: Pick<PlanaSidebarTarget, "environmentId" | "deskProjects"> & {
+    app: PropertyApp | null | undefined;
+  },
   canOperate: boolean,
   onNavigate?: () => void,
 ) {
   const router = useRouter();
   const handleNewThread = useNewThreadHandler();
   const { openScratchProject } = useScratchProject();
+  const visibleChats = useVisibleCaseChats(environmentId);
+  const listsLinkedThreads =
+    useServerConfigs().get(environmentId)?.environment.capabilities.issueLinkedThreads === true;
   return async (project: ProjectCase) => {
+    if (!app) return;
     appAtomRegistry.set(planaSidebarView(environmentId, app.id), openProjectView(project));
     if (!canOperate) return;
     const isCurrent = beginProjectNavigation(router, environmentId, app.id);
     onNavigate?.();
+    if (!app.showPropertyTool) {
+      const key = caseIssueKey(app.id, project);
+      const linked = listsLinkedThreads
+        ? await Effect.runPromise(
+            awaitAtomResult(
+              appAtomRegistry,
+              issueEnvironment.linkedThreads({ environmentId, input: key }),
+            ).pipe(Effect.orElseSucceed(() => null)),
+          )
+        : null;
+      if (!isCurrent()) return;
+      const chats = visibleChats(key, linked?.threads);
+      const saved =
+        chats.length > 1 && app.id === municipalApp && project.desk === permitDesk
+          ? await Effect.runPromise(
+              awaitAtomResult(
+                appAtomRegistry,
+                municipalAssessments(environmentId, project.key),
+              ).pipe(Effect.orElseSucceed(() => null)),
+            )
+          : null;
+      if (!isCurrent()) return;
+      const assessments = savedAssessments(saved?.structuredContent);
+      const existing =
+        chats.find((chat) => isWatchingAssessment(scopeThreadRef(environmentId, chat.id))) ??
+        assessments
+          .map((a) => chats.find((chat) => a.assessmentId.endsWith("-" + chat.id)))
+          .find((chat) => chat !== undefined) ??
+        chats[0];
+      if (existing) {
+        await router.navigate({
+          to: "/$environmentId/$threadId",
+          params: { environmentId, threadId: existing.id },
+        });
+        return;
+      }
+    }
     const chat = projectChatTarget(environmentId, app, project, deskProjects);
     if (chat) {
       const started = await startProjectChat(chat, {
@@ -851,7 +960,7 @@ export function ProjectTrash({ target }: { readonly target: PlanaSidebarTarget }
           {supportsProjects || cases.unavailable ? (
             <>
               <h3 className="mt-3 text-sm font-medium">
-                <T>Projects</T>
+                {app.showPropertyTool ? <T>Projects</T> : <T>Cases</T>}
               </h3>
               {cases.unavailable ? (
                 <EmptyRow>
@@ -862,7 +971,7 @@ export function ProjectTrash({ target }: { readonly target: PlanaSidebarTarget }
               )}
             </>
           ) : null}
-          {(properties.supportsUpdates || properties.unavailable) && (
+          {app.showPropertyTool && (properties.supportsUpdates || properties.unavailable) && (
             <>
               <h3 className="mt-3 text-sm font-medium">
                 <T>Properties</T>
@@ -896,7 +1005,7 @@ function DeletedProjects({ target }: { readonly target: PlanaSidebarTarget }) {
   if (!projects.items.length)
     return (
       <EmptyRow>
-        <T>No deleted projects.</T>
+        {app.showPropertyTool ? <T>No deleted projects.</T> : <T>No deleted cases.</T>}
       </EmptyRow>
     );
   return (
@@ -905,7 +1014,11 @@ function DeletedProjects({ target }: { readonly target: PlanaSidebarTarget }) {
         <li key={JSON.stringify([project.desk, project.key])}>
           <Button variant="ghost" disabled={!canOperate} onClick={() => openProject(project)}>
             <FolderIcon />
-            <span className="truncate">{project.title}</span>
+            <span className="truncate">
+              {app.showPropertyTool
+                ? project.title
+                : `${caseDisplayKey(project)} · ${project.title}`}
+            </span>
           </Button>
         </li>
       ))}
@@ -1533,7 +1646,7 @@ function NewCaseAction({ target, pageTool }: { target: PlanaSidebarTarget; pageT
         <PlusIcon className="size-3.5" />
       </Button>
       {folder && (
-        <MunicipalIntake
+        <MunicipalCaseDialog
           environmentId={environmentId}
           app={app.id}
           pageTool={pageTool}
@@ -1746,15 +1859,18 @@ function ProjectActions({
   const [saving, setSaving] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const canRestore = useCanRestore();
+  const isCase = !app.showPropertyTool;
   const update = async (change: ProjectLifecycleChange) => {
     if (saving) return;
     const location = router.state.location;
     if (change.action === "delete") {
       const confirmed = await requestConfirmDialog(
         [
-          gt`Delete project?`,
-          project.title,
-          gt`This project will be removed for everyone in your organization. Its chats, files and property links will be kept. You can restore it in Settings → Organization → Trash.`,
+          isCase ? gt`Delete case?` : gt`Delete project?`,
+          isCase ? `${caseDisplayKey(project)} · ${project.title}` : project.title,
+          isCase
+            ? gt`This case will move to Trash for everyone in your organization. You can restore it in Settings → Organization → Trash.`
+            : gt`This project will be removed for everyone in your organization. Its chats, files and property links will be kept. You can restore it in Settings → Organization → Trash.`,
         ].join("\n\n"),
         { variant: "destructive" },
       );
@@ -1777,29 +1893,36 @@ function ProjectActions({
         disabled={saving}
         onClick={() => void update({ action: "restore" })}
       >
-        <T>Restore project</T>
+        {isCase ? <T>Restore case</T> : <T>Restore project</T>}
       </Button>
     ) : null;
   }
   const open = project.state.category === "open";
   const next = nextProjectState(project);
   const canDelete = project.supportsProjectDeletion && canRestore;
+  if (isCase && !canDelete) return null;
   return (
     <>
-      <RowMenu menu={menu} label={gt`Project actions`} disabled={saving}>
-        <MenuItem onClick={() => setRenaming(true)}>
-          {project.projectDetails ? gt`Edit project` : <T>Rename</T>}
-        </MenuItem>
-        {next && (
+      <RowMenu
+        menu={menu}
+        label={isCase ? gt`Case actions` : gt`Project actions`}
+        disabled={saving}
+      >
+        {!isCase && (
+          <MenuItem onClick={() => setRenaming(true)}>
+            {project.projectDetails ? gt`Edit project` : <T>Rename</T>}
+          </MenuItem>
+        )}
+        {!isCase && next && (
           <MenuItem onClick={() => void update({ action: "setState", state: next.name })}>
             {open ? <T>Close project</T> : <T>Reopen project</T>}
           </MenuItem>
         )}
         {canDelete && (
           <>
-            <MenuSeparator />
+            {!isCase && <MenuSeparator />}
             <MenuItem variant="destructive" onClick={() => void update({ action: "delete" })}>
-              <T>Delete project</T>
+              {isCase ? <T>Delete case</T> : <T>Delete project</T>}
             </MenuItem>
           </>
         )}
@@ -1813,6 +1936,164 @@ function ProjectActions({
         />
       )}
     </>
+  );
+}
+
+function CaseDocuments({
+  target,
+  caseKey,
+  chat,
+  onNavigate,
+}: {
+  target: PlanaSidebarTarget;
+  caseKey: string;
+  chat: Chat;
+  onNavigate: () => void;
+}) {
+  const { environmentId, app } = target;
+  const files = useAppItems(
+    target,
+    app.id + ".files.list",
+    { desk: permitDesk, caseKey },
+    caseDocuments,
+  );
+  if (!files.items.length && !files.more && !files.unavailable) return null;
+  return (
+    <SidebarSection section="case-documents" title={<T>Files</T>}>
+      <SidebarMenu>
+        {files.unavailable && (
+          <EmptyRow>
+            <T>Unavailable</T>
+          </EmptyRow>
+        )}
+        {files.items.map(({ key, name }) => {
+          const label = caseFileName(name);
+          return (
+            <ActionRow
+              key={key}
+              icon={<FileTextIcon className="size-4" />}
+              label={label}
+              onClick={() => {
+                useRightPanelStore
+                  .getState()
+                  .openProjectFile(scopeThreadRef(environmentId, chat.id), {
+                    appId: app.id,
+                    desk: permitDesk,
+                    caseKey,
+                    key,
+                    name: label,
+                  });
+                onNavigate();
+              }}
+            />
+          );
+        })}
+        {files.more && <ActionRow {...files.more} />}
+      </SidebarMenu>
+    </SidebarSection>
+  );
+}
+
+function AssessmentHistory({
+  chats,
+  onNavigate,
+  environmentId,
+  caseKey,
+  app,
+}: {
+  chats: readonly Chat[];
+  onNavigate: () => void;
+  environmentId: EnvironmentId;
+  caseKey: string;
+  app: PropertyApp;
+}) {
+  const router = useRouter();
+  const gt = useGT();
+  const launch = useLaunchAssessment(environmentId, app.id);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const request = useRef<string | null>(null);
+  const result = useEnvironmentQuery(municipalAssessments(environmentId, caseKey));
+  const saved = savedAssessments(result.data?.structuredContent);
+  const active = saved.find((item) => item.assessmentId === selected);
+  const label = (id: string) => {
+    if (id.startsWith("initial-")) return gt`Initial assessment`;
+    const timestamp = Number(id.split("-")[1]);
+    return Number.isFinite(timestamp)
+      ? new Date(timestamp).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
+      : gt`Assessment`;
+  };
+  const startReview = async () => {
+    if (starting) return;
+    setStarting(true);
+    // Keep the command id until the launch is confirmed, even if the response is lost.
+    request.current ??= randomUUID();
+    try {
+      const current = await Effect.runPromise(
+        awaitAtomResult(appAtomRegistry, projectCaseRead(environmentId, app, permitDesk, caseKey), {
+          refresh: true,
+        }),
+      );
+      const [project] = decodeProjectCase(current?.structuredContent);
+      if (
+        project?.key === caseKey &&
+        !project.deletedAt &&
+        (await launch(current?.structuredContent, request.current, true))
+      ) {
+        request.current = null;
+        return;
+      }
+    } catch {
+      // The same request can be retried from this action.
+    } finally {
+      setStarting(false);
+    }
+    toastManager.add({ type: "error", title: gt`Could not start the assessment.` });
+  };
+  return (
+    <SidebarSection section="case-assessments" title={<T>Assessments</T>}>
+      <SidebarMenu>
+        <ActionRow
+          icon={<PlusIcon className="size-4" />}
+          label={gt`New assessment`}
+          disabled={starting}
+          onClick={() => void startReview()}
+        />
+        {saved.map((item) => (
+          <ActionRow
+            key={item.assessmentId}
+            icon={<FileTextIcon className="size-4" />}
+            label={label(item.assessmentId)}
+            onClick={() => {
+              const chat = chats.find((c) => item.assessmentId.endsWith("-" + c.id));
+              if (!chat) return setSelected(item.assessmentId);
+              onNavigate();
+              void router.navigate({
+                to: "/$environmentId/$threadId",
+                params: { environmentId, threadId: chat.id },
+              });
+            }}
+          />
+        ))}
+      </SidebarMenu>
+      {active && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setSelected(null);
+          }}
+        >
+          <DialogPopup>
+            <DialogHeader>
+              <DialogTitle>{label(active.assessmentId)}</DialogTitle>
+            </DialogHeader>
+            <DialogPanel>
+              <ChatMarkdown text={active.assessment} cwd={undefined} />
+            </DialogPanel>
+          </DialogPopup>
+        </Dialog>
+      )}
+    </SidebarSection>
   );
 }
 
@@ -1841,26 +2122,14 @@ function ProjectView(props: {
       ? issueEnvironment.linkedThreads({ environmentId, input: key })
       : null,
   ).data;
-  const shells = useQuietThreadShells();
-  const loadedThreadRefs = useEnvironmentThreadRefs(environmentId);
-  const hiddenKeys = useHiddenThreadKeys();
-  const hidingAnywhere = useAnyEnvironmentHiding();
+  const visibleChats = useVisibleCaseChats(environmentId);
   const chatActions = useChatActions(environmentId);
-  const chats =
-    key === null
-      ? []
-      : projectChats({
-          shells,
-          environmentId,
-          key,
-          linked: visibleLinkedThreads(
-            linked?.threads ?? NO_LINKED_THREADS,
-            environmentId,
-            loadedThreadRefs,
-            hiddenKeys,
-            hidingAnywhere,
-          ),
-        });
+  const chats = key === null ? [] : visibleChats(key, linked?.threads);
+  const route = useThreadRouteTarget();
+  const activeChat =
+    route?.kind === "server" && route.threadRef.environmentId === environmentId
+      ? chats.find((chat) => chat.id === route.threadRef.threadId)
+      : undefined;
   const { supportsUpdates } = usePropertyList(target);
   const properties = project?.properties ?? [];
   const linkProperty =
@@ -1952,7 +2221,7 @@ function ProjectView(props: {
                 {project?.title ?? props.title}
               </span>
             )}
-            {project && app.showPropertyTool && canOperate && !project.deletedAt && (
+            {project && canOperate && !project.deletedAt && (
               <ProjectActions
                 menu={row.menu}
                 project={project}
@@ -2013,6 +2282,25 @@ function ProjectView(props: {
         caseKey={props.caseKey}
         onNavigate={props.onNavigate}
       />
+      {canOperate && app.id === municipalApp && props.desk === permitDesk && (
+        <>
+          <AssessmentHistory
+            environmentId={environmentId}
+            caseKey={props.caseKey}
+            app={app}
+            chats={chats}
+            onNavigate={props.onNavigate}
+          />
+          {activeChat && (
+            <CaseDocuments
+              target={target}
+              caseKey={props.caseKey}
+              chat={activeChat}
+              onNavigate={props.onNavigate}
+            />
+          )}
+        </>
+      )}
       <SidebarSection section="project-chats" title={<T>Chats</T>}>
         <SidebarMenu>
           {!project?.deletedAt && (

@@ -19,6 +19,7 @@ import {
   orchestrationEffectClaimsTotal,
   orchestrationEffectQueueWait,
 } from "../observability/Metrics.ts";
+import { PlanaAssessment } from "../mcpApps/PlanaAssessment.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -110,6 +111,7 @@ export const layerExecutor: Layer.Layer<
 > = Layer.effect(
   OrchestrationEffectExecutorV2,
   Effect.gen(function* () {
+    const assessments = yield* Effect.serviceOption(PlanaAssessment);
     const runFinalization = yield* RunFinalizationService.RunFinalizationService;
     const resourceCleanup = yield* ResourceCleanupService.ResourceCleanupService;
     const checkpointRollback = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
@@ -625,6 +627,17 @@ export const layerExecutor: Layer.Layer<
                     }),
                 ),
               );
+          case "app-assessment.save": {
+            const failed = () =>
+              new OrchestrationEffectExecutionError({
+                effectId: effect.id,
+                effectType: effect.request.type,
+              });
+            if (Option.isNone(assessments)) return Effect.fail(failed());
+            return assessments.value
+              .save(effect.threadId, effect.request.runId)
+              .pipe(Effect.mapError(failed));
+          }
           case "checkpoint.capture":
             return runFinalization
               .finalize({

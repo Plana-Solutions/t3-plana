@@ -301,16 +301,12 @@ export const layer = PolicyApi.make(
       );
     const parentToken = Option.getOrUndefined(yield* nonEmptyRedactedConfig("PLANA_PARENT_READER"));
     const provisioningConfig = yield* Provisioning.loadProvisioningConfig;
-    const registry =
-      stage === "dev"
-        ? yield* Effect.gen(function* () {
-            const id = yield* nonEmptyRedactedConfig("LANTMATERIET_VER_CLIENT_ID");
-            const secret = yield* nonEmptyRedactedConfig("LANTMATERIET_VER_CLIENT_SECRET");
-            return Option.isSome(id) && Option.isSome(secret)
-              ? { id: id.value, secret: secret.value }
-              : undefined;
-          })
-        : undefined;
+    const workspaceAccess = (id: string) =>
+      orgPolicyObjects
+        .jurisdiction("eu")
+        .getByName(id)
+        .workspaceAccess(id, stage)
+        .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
     const fileDb = yield* Cloudflare.D1.QueryDatabase(yield* Provisioning.PlanaAuthDb);
     const runtimeFor = Effect.fn("PolicyWorker.runtimeFor")(function* (orgId: string) {
       const current = yield* orgPolicyObjects
@@ -385,7 +381,7 @@ export const layer = PolicyApi.make(
 
     const provisioning = yield* Provisioning.make(
       stage,
-      provisioningConfig && !registry
+      provisioningConfig && stage !== "dev"
         ? { ...provisioningConfig, municipality: null }
         : provisioningConfig,
       executorConnections,
@@ -401,7 +397,7 @@ export const layer = PolicyApi.make(
       baseURL: authBaseUrl,
       setup: {
         stage,
-        municipalityEnabled: !!registry && !!provisioningConfig?.municipality,
+        municipalityEnabled: stage === "dev" && !!provisioningConfig?.municipality,
         email: deliveryEnabled,
         provisioning: (...args) => runSetup(provisioning.command(...args)),
         files: (orgId) => projectFilesConfig?.buckets.has(orgId) ?? false,
@@ -630,24 +626,15 @@ export const layer = PolicyApi.make(
       const request = yield* HttpServerRequest.HttpServerRequest;
       const { pathname } = new URL(request.url, "https://policy.plana.local");
       if (pathname === workspacePath && Option.isSome(policySigningKey))
-        return yield* workspaceMcp(policySigningKey.value, resolveUserOrgRole, (id) =>
-          orgPolicyObjects
-            .jurisdiction("eu")
-            .getByName(id)
-            .workspaceAccess(id, stage)
-            .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
+        return yield* workspaceMcp(
+          policySigningKey.value,
+          resolveUserOrgRole,
+          workspaceAccess,
         ).pipe(Effect.provide(FetchHttpClient.layer));
-      if (
-        (pathname === "/v1/app-files" || (pathname === "/v1/app-properties" && registry)) &&
-        provisioningConfig
-      )
-        return yield* fileApi(
-          fileDb,
-          stage,
-          provisioningConfig.infisicalToken,
-          runtimeFor,
-          pathname === "/v1/app-properties" ? registry : undefined,
-        ).pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
+      if (pathname === "/v1/app-files" && provisioningConfig)
+        return yield* fileApi(fileDb, stage, provisioningConfig.infisicalToken, runtimeFor).pipe(
+          Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+        );
       if (
         chats &&
         (pathname === "/v1/internal/share-chat" ||

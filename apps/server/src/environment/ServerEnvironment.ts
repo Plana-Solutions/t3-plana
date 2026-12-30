@@ -251,6 +251,7 @@ export const make = Effect.gen(function* () {
       issues: true,
       linkedThreadRefreshes: true,
       issueLinkedThreads: true,
+      savesCaseAssessments: true,
       ...(organizationChatSharing ? { organizationChatSharing: true } : {}),
       issueTrackerAccounts: true,
       sideChats: true,

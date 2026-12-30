@@ -9,6 +9,7 @@ import {
   type ThreadIssueKey,
 } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { municipalApp } from "@t3tools/shared/planaAssessment";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -28,12 +29,17 @@ export function findProjectApp(apps: ReadonlyArray<McpAppPagesApp>): PropertyApp
     const showCaseTool = `${app.id}.show_case`;
     const overviewTool = `${app.id}.overview`;
     if (
-      app.projectTool === showCaseTool &&
-      app.pages.some((page) => page.pageTool === showCaseTool && page.readOnly) &&
-      app.pages.some((page) => page.pageTool === overviewTool && page.sidebar && page.readOnly) &&
-      ["properties.suggest", "properties.resolve"].every((name) =>
-        app.pages.some((page) => page.pageTool === app.id + "." + name && page.readOnly),
-      )
+      app.pages.some((page) => page.pageTool === showCaseTool) &&
+      app.pages.some((page) => page.pageTool === overviewTool && page.sidebar) &&
+      // Older hosted catalogs omit optional page metadata and non-page registry tools.
+      (app.id === municipalApp ||
+        (app.projectTool === showCaseTool &&
+          [
+            showCaseTool,
+            overviewTool,
+            app.id + ".properties.suggest",
+            app.id + ".properties.resolve",
+          ].every((name) => app.pages.some((page) => page.pageTool === name && page.readOnly))))
     )
       return { id: app.id, showCaseTool, overviewTool, showPropertyTool: null };
   }
@@ -189,6 +195,26 @@ export const ProjectFileTarget = Schema.Struct({
 });
 export type ProjectFileTarget = typeof ProjectFileTarget.Type;
 export const isProjectFileTarget = Schema.is(ProjectFileTarget);
+
+const isCaseFileList = Schema.is(
+  Schema.Struct({
+    items: Schema.Array(
+      Schema.Struct({
+        key: Schema.NonEmptyString,
+        name: Schema.NonEmptyString,
+        source: Schema.String,
+      }),
+    ),
+  }),
+);
+
+export function caseDocuments(page: unknown) {
+  return isCaseFileList(page) ? page.items.filter((item) => item.source === "files") : [];
+}
+
+export function caseFileName(name: string) {
+  return name.replace(/^Projects\/[^/]+\//, "");
+}
 
 const decodePresignResult = Schema.decodeUnknownOption(
   Schema.Struct({

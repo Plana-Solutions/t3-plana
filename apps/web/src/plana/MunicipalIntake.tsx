@@ -1,4 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts";
+import { municipalApp } from "@t3tools/shared/planaAssessment";
 import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";
 import { MapPinIcon } from "lucide-react";
@@ -36,12 +37,14 @@ export function MunicipalIntake({
   pageTool,
   folder,
   close,
+  onCreated,
 }: {
   environmentId: EnvironmentId;
   app: string;
   pageTool: string;
   folder: string;
   close: () => void;
+  onCreated?: (record: unknown) => void;
 }) {
   const gt = useGT();
   const call = useAtomCommand(mcpAppEnvironment.callTool, { reportFailure: false });
@@ -79,10 +82,15 @@ export function MunicipalIntake({
     args: Record<string, string>,
     signal: AbortSignal,
   ) => {
+    const name = app + ".properties." + tool;
+    // Hosted Executor lists pages only. Municipal Dev's two registry reads use its app gateway.
     const result = await call(
       {
         environmentId,
-        input: { pageTool, readOnlyName: app + ".properties." + tool, arguments: args },
+        input:
+          app === municipalApp
+            ? { pageTool, name, arguments: args }
+            : { pageTool, readOnlyName: name, arguments: args },
       },
       { signal },
     );
@@ -224,8 +232,10 @@ export function MunicipalIntake({
               result._tag === "Success" &&
               !result.value.isError &&
               Schema.is(created)(result.value.structuredContent)
-            )
+            ) {
+              if (!signal.aborted) onCreated?.(result.value.structuredContent);
               return true;
+            }
             if (signal.aborted) return false;
             if (
               JSON.stringify(

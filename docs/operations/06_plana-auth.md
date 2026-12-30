@@ -1,6 +1,7 @@
 # Plana: sign-in and the organization admin
 
-Municipal registry searches in dev use the Lantmäteriet verification service. Configure `LANTMATERIET_VER_CLIENT_ID` and `LANTMATERIET_VER_CLIENT_SECRET` on dev Policy. Keep both out of Executor app copies. Policy checks the copy’s signature and uses the municipality code pinned to the organization. The verification service is disabled outside dev.
+Municipal Dev looks up properties directly from its private Executor app. Its registry account uses OAuth with offline access to a separate bot connection restricted to the two read tools `belagenhetsadress` and `registerbeteckning` on `lantmateriet-ver`. Link the account in Executor before verification. Executor manages renewal. The app restricts searches to its assigned municipality and verifies a selection again at case creation. Policy still signs file access.
+
 Plana signs in through BetterAuth, which runs in the policy Worker (`infra/plana`). Public sign-up is off. Company users join by invitation. [Platform staff](../../infra/plana/DEVELOPER_ROLE.md) can have accounts without a company. Desktop, mobile and the manual `t3 connect` CLI login still use upstream's [Clerk setup](./02_connect-setup.md#clerk-setup); Plana doesn't configure it.
 
 ## Terms
@@ -232,9 +233,9 @@ Deploy the platform once for each authorized stage. Review the Policy plan for a
 
 ### Choose the base app
 
-Apply migration `0005_base_app.sql` and deploy Policy before updating the private Operations app. Property Base remains the default. New municipal setups are available only in dev with both registry settings (`LANTMATERIET_VER_CLIENT_ID` and `LANTMATERIET_VER_CLIENT_SECRET`). Pin the approved municipal template and its running revision with `PLANA_MUNICIPALITY_BASE` and `PLANA_MUNICIPALITY_COMMIT`.
+Apply migration `0005_base_app.sql` and deploy Policy before updating the private Operations app. Property Base remains the default. New municipal setups are available only in dev. Pin the approved municipal template and its running revision with `PLANA_MUNICIPALITY_BASE` and `PLANA_MUNICIPALITY_COMMIT`.
 
-The template owns the standard outcome profile. Put the literal `__PLANA_MUNICIPALITY_CODE__` once in its `policy.ts` as the public default for `MUNICIPALITY_CODE`. Policy substitutes the assigned four-digit code before copying. Executor generates the signing seed independently for each copy. Verification checks the effective code returned by `overview` and the read-only lookup tools alongside file and assessment access.
+The template owns the standard outcome profile. Put the literal `__PLANA_MUNICIPALITY_CODE__` once in its `policy.ts` as the public default for `MUNICIPALITY_CODE`. Policy substitutes the assigned four-digit code before copying. Executor generates the signing seed independently for each copy. Verification checks the municipality returned by address and property searches alongside file and assessment access.
 
 After checking status, select **Municipality Base** and enter the four-digit municipality code. The equivalent dry run from `infra/plana` is `node scripts/auth-setup.ts --stage dev --customer "municipal-dev=Municipal Dev" --action start --base-app municipality --municipality-code 0181`. The client sends `start-municipality` so older Workers reject the request. First setup pins the source, revision and code. Use the organization ID for resume and verification, without repeating the template flags. Existing organizations retain their assignments.
 

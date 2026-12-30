@@ -32,6 +32,10 @@
       "types": "./src/authScopeOptions.ts",
       "import": "./src/authScopeOptions.ts"
     },
+    "./planaAssessment": {
+      "types": "./src/planaAssessment.ts",
+      "import": "./src/planaAssessment.ts"
+    },
     "./planaRoles": {
       "types": "./src/planaRoles.ts",
       "import": "./src/planaRoles.ts"

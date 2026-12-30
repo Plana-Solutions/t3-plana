@@ -55,7 +55,8 @@ import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
-import { MunicipalIntake } from "../plana/MunicipalIntake";
+import { useOpenProject } from "../plana/PlanaProjectSidebar";
+import { MunicipalCaseDialog } from "../plana/MunicipalCaseDialog";
 import { FolderImport } from "../plana/FolderImport";
 import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { resolvePolicyApiUrl } from "../plana/policyApiUrl";
@@ -63,6 +64,7 @@ import {
   enterPlanaPage,
   casePageIdentity,
   caseResultForPage,
+  projectCaseRead,
   projectFilesRead,
   projectPageFile,
 } from "../plana/projectSidebarState";
@@ -235,6 +237,7 @@ export function McpAppPageFrame({
   active,
   managedPropertyAppId,
   intakePage,
+  openBoardCase,
   propertyAppId,
   state,
   hidden,
@@ -244,6 +247,7 @@ export function McpAppPageFrame({
   readonly actions: HTMLDivElement | null;
   readonly active: boolean;
   readonly managedPropertyAppId: string | undefined;
+  readonly openBoardCase?: ((project: ProjectCase) => Promise<void>) | undefined;
   readonly intakePage?: string | undefined;
   readonly propertyAppId: string | undefined;
   readonly state: McpAppPagesState | null;
@@ -312,7 +316,14 @@ export function McpAppPageFrame({
       entry.document.server === "executor" &&
       appId === managedPropertyAppId &&
       isOrdinaryPropertyAction(appId, name, args),
-    ...(canCreateCase ? { experimentalCapabilities: { "plana/new-case": {} } } : {}),
+    ...(canCreateCase || openBoardCase
+      ? {
+          experimentalCapabilities: {
+            ...(canCreateCase && { "plana/new-case": {} }),
+            ...(openBoardCase && { "plana/open-case": {} }),
+          },
+        }
+      : {}),
     ...(projectFiles ? { experimentalCapabilities: { "plana/project-file-preview": {} } } : {}),
     sendMessage: async (text, stillCurrent) => {
       if (pendingAnswerRef.current) {
@@ -445,6 +456,31 @@ export function McpAppPageFrame({
       if (!target || "rowApps" in target) {
         throw new McpAppHostRefusal({ message: "That page is not available." });
       }
+      if (
+        entry.document.server === "executor" &&
+        openBoardCase &&
+        found &&
+        target.pageTool === appId + ".show_case" &&
+        target.args?.desk &&
+        target.args.key &&
+        Object.keys(target.args).length === 2
+      ) {
+        const { desk, key } = target.args;
+        const result = await Effect.runPromise(
+          AtomRegistry.getResult(
+            appAtomRegistry,
+            projectCaseRead(environmentId, { id: appId, showCaseTool: target.pageTool }, desk, key),
+            { suspendOnWaiting: true },
+          ).pipe(Effect.orElseSucceed(() => null)),
+        );
+        assertActive();
+        const project = decodeProjectCase(result?.structuredContent).find(
+          (item) => item.key === key && item.desk === desk && !item.deletedAt,
+        );
+        if (!project) throw new McpAppHostRefusal({ message: "That case is not available." });
+        await openBoardCase(project);
+        return;
+      }
       const source = toolCall?.arguments;
       if (target.pageTool === `${appId}.show_case` && target.args && "fileKey" in target.args) {
         const { desk, key, fileKey, fileName } = target.args;
@@ -542,7 +578,7 @@ export function McpAppPageFrame({
         />
       )}
       {active && canCreateCase && intakeFolder && (
-        <MunicipalIntake
+        <MunicipalCaseDialog
           environmentId={environmentId}
           app={appId}
           pageTool={pageTool}
@@ -552,7 +588,7 @@ export function McpAppPageFrame({
       )}
       <McpAppFrameView
         fitContent={inline}
-        key={canCreateCase ? "intake" : "default"}
+        key={canCreateCase ? "intake" : openBoardCase ? "board" : "default"}
         environmentId={environmentId}
         target={{ pageTool }}
         app={entry.document}
@@ -675,6 +711,11 @@ export function McpAppPageView({
     isManagedExecutor(settings, policy)
       ? findProjectApp(state.apps.filter((entry) => !hidden.includes(entry.id)))
       : undefined;
+  const deskProjects = useAtomValue(deskProjectsFor(environmentId));
+  const openBoardCase = useOpenProject(
+    { environmentId, app: managedApp, deskProjects },
+    canOperate,
+  );
   const managedPropertyAppId = managedApp?.showPropertyTool ? managedApp.id : undefined;
   const intakePage =
     !managedPropertyAppId && isPlanaAuthConfigured() && resolvePolicyApiUrl()
@@ -761,7 +802,9 @@ export function McpAppPageView({
     pageTitle:
       isFilesPage && isContext(sidebarArguments) && sidebarArguments.caseKey
         ? gt`Files`
-        : found?.page.title,
+        : managedApp && !managedApp.showPropertyTool && pageTool === managedApp.showCaseTool
+          ? gt`Overview`
+          : found?.page.title,
     pageTool,
     rowTitle: row?.title,
   });
@@ -935,6 +978,11 @@ export function McpAppPageView({
                 active={visible && !switchingInPlace}
                 managedPropertyAppId={managedPropertyAppId}
                 intakePage={intakePage}
+                openBoardCase={
+                  !managedPropertyAppId && managedApp?.overviewTool === entry.pageTool
+                    ? openBoardCase
+                    : undefined
+                }
                 propertyAppId={propertyAppId}
                 state={state}
                 hidden={hidden}

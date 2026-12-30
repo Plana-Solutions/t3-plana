@@ -54,7 +54,10 @@ export const matchesReader = (orgId: string, storage: Storage | null, value: unk
   );
 };
 
-const isMunicipalOverview = Schema.is(Schema.Struct({ municipalityCode: Schema.String }));
+const isMunicipalResult = Schema.is(Schema.Struct({ municipality: Schema.String }));
+const isMunicipalSearch = Schema.is(
+  Schema.Struct({ items: Schema.Array(Schema.Struct({ id: Schema.NonEmptyString })) }),
+);
 const decodeIdentity = Schema.decodeUnknownEffect(
   Schema.Struct({ app: Schema.NonEmptyString, publicKey: FileKey }),
 );
@@ -115,17 +118,22 @@ const probe = Effect.fn("Provisioning.probe")(function* (
   });
   const own = `tools["${slug}"]`;
   if (input.template?.kind === "municipality") {
-    for (const name of ["properties.suggest", "properties.resolve"]) {
-      if (!tools.some((t) => t.name === slug + "." + name && t.annotations?.readOnlyHint === true))
-        return yield* Effect.fail("Missing municipal lookup tool");
+    // The optimized gateway lists pages and exposes registry reads through call.
+    for (const kind of ["address", "property"]) {
+      const search = { kind, query: "tor" };
+      const result = yield* call(own + ".properties.suggest", search);
+      if (!result.ok || !isMunicipalSearch(result.value))
+        return yield* Effect.fail("Municipal registry unavailable");
+      const code = input.template.municipalityCode;
+      if (!isMunicipalResult(result.value) || result.value.municipality !== code)
+        return yield* Effect.fail("Municipality mismatch");
+      const first = result.value.items[0];
+      if (kind === "property" && first) {
+        const parcel = yield* call(own + ".properties.resolve", { ...search, id: first.id });
+        if (!parcel.ok || !isMunicipalResult(parcel.value) || parcel.value.municipality !== code)
+          return yield* Effect.fail("Municipal property verification failed");
+      }
     }
-    const overview = yield* call(own + ".overview");
-    if (
-      !overview.ok ||
-      !isMunicipalOverview(overview.value) ||
-      overview.value.municipalityCode !== input.template.municipalityCode
-    )
-      return yield* Effect.fail("Municipality mismatch");
   }
   const projects = yield* call(own + ".cases.list");
 

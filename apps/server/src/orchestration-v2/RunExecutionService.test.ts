@@ -2578,6 +2578,29 @@ it.effect("emits run_interrupt_result when superseded attempt still has a hard-s
   }),
 );
 
+it.effect("commits an assessment save only with a completed assessment turn", () =>
+  Effect.gen(function* () {
+    for (const [assessment, status] of [
+      [true, "completed"],
+      [true, "interrupted"],
+      [false, "completed"],
+    ] as const) {
+      const { committedEffects } = yield* captureRootRunTermination({
+        key: "assessment-" + assessment + "-" + status,
+        assessment,
+        events: (ids) => Stream.make(rootTerminalEvent(ids, status)),
+        shouldFinalizeRun: () => Effect.succeed(true),
+      });
+      assert.deepEqual(
+        committedEffects.map((effect) => effect.request.type),
+        assessment && status === "completed"
+          ? ["checkpoint.capture", "app-assessment.save"]
+          : ["checkpoint.capture"],
+      );
+    }
+  }),
+);
+
 it.effect("does not overwrite Stop when ownership changes after the finalization read", () =>
   Effect.gen(function* () {
     const { written, observed, submittedEffects, committedEffects } =
@@ -3236,6 +3259,7 @@ it.effect.each(["completed", "failed"] as const)(
 );
 
 function captureRootRunTermination(input: {
+  readonly assessment?: boolean;
   readonly key: string;
   readonly shouldFinalizeRun: () => Effect.Effect<boolean, ProjectionStore.ProjectionStoreV2Error>;
   readonly rejectTerminalWrite?: boolean;
@@ -3449,6 +3473,9 @@ function captureRootRunTermination(input: {
         } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime,
         run: {
           id: ids.runId,
+          ...(input.assessment
+            ? { userMessageId: MessageId.make("assessment-" + ids.threadId) }
+            : {}),
           threadId: ids.threadId,
           ordinal: 1,
           providerInstanceId,

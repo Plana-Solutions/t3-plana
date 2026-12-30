@@ -8,6 +8,7 @@ import {
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
 import { filePreviewKind, isWorkspacePreviewEntryPath } from "@t3tools/shared/filePreview";
 import { SANDBOX_FILES_ROOT } from "@t3tools/shared/sandboxOutputs";
+import { municipalApp, permitDesk } from "@t3tools/shared/planaAssessment";
 import { useGT } from "gt-react";
 import { useState } from "react";
 
@@ -169,7 +170,8 @@ export default function ProjectFilePreview(props: {
     (draft &&
       (catalog?.environmentId !== environmentId ||
         !catalog.app ||
-        !findPropertyApp(catalog.shown, appId) ||
+        (!(appId === municipalApp && desk === permitDesk && catalog.app.id === appId) &&
+          !findPropertyApp(catalog.shown, appId)) ||
         catalog.pages?.server !== "executor"))
   )
     return <FileSurfaceFailure message={gt`Could not open file.`} />;

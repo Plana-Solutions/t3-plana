@@ -26,6 +26,7 @@ import {
   type ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
+import { assessmentMessageId } from "@t3tools/shared/planaAssessment";
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -898,6 +899,19 @@ export const layer: Layer.Layer<
                       scopeId: input.checkpointScope.id,
                     },
                   },
+                  ...(persistedStatus === "completed" &&
+                  input.run.userMessageId === assessmentMessageId(input.run.threadId)
+                    ? [
+                        {
+                          id: "effect:app-assessment.save:" + input.run.id,
+                          commandId: CommandId.make(
+                            "command:effect:app-assessment.save:" + input.run.id,
+                          ),
+                          threadId: input.run.threadId,
+                          request: { type: "app-assessment.save" as const, runId: input.run.id },
+                        },
+                      ]
+                    : []),
                 ]
               : [],
           events: [

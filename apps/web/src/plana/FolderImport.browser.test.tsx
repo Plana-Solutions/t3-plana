@@ -128,7 +128,7 @@ it("cancels a municipal draft without uploading or creating anything", async () 
   }
 });
 
-it("creates a case in one dialog and keeps completed uploads across a failed save", async () => {
+it("uses the hosted gateway for municipal lookup and creation and keeps completed uploads across a failed save", async () => {
   const original = globalThis.fetch;
   const put = vi.fn(async () => new Response(null, { status: 201 }));
   const spy = vi
@@ -138,16 +138,17 @@ it("creates a case in one dialog and keeps completed uploads across a failed sav
     );
   const close = vi.fn();
   const saved = vi.fn();
+  const onCreated = vi.fn();
   command.mockImplementation(async ({ input }) => {
     const success = (structuredContent: unknown) => ({
       _tag: "Success",
       value: { structuredContent },
     });
-    if (input.readOnlyName === "example.properties.suggest")
+    if (input.name === "municipal-dev.properties.suggest")
       return success({ items: [{ id: "1", label: "Storgatan 4" }] });
-    if (input.readOnlyName === "example.properties.resolve")
+    if (input.name === "municipal-dev.properties.resolve")
       return success({ address: "Storgatan 4", property: "TELLUS 5" });
-    if (input.name !== "example.cases.create") throw Error("unexpected tool");
+    if (input.name !== "municipal-dev.cases.create") throw Error("unexpected tool");
     saved(input.arguments);
     return saved.mock.calls.length === 1 ? { _tag: "Failure" } : success({ key: "demo" });
   });
@@ -155,10 +156,11 @@ it("creates a case in one dialog and keeps completed uploads across a failed sav
     await using _screen = await render(
       <MunicipalIntake
         environmentId={EnvironmentId.make("local")}
-        app="example"
-        pageTool="example.overview"
+        app="municipal-dev"
+        pageTool="municipal-dev.overview"
         folder="Projects/demo"
         close={close}
+        onCreated={onCreated}
       />,
     );
     const dialog = page.getByRole("dialog");
@@ -183,6 +185,7 @@ it("creates a case in one dialog and keeps completed uploads across a failed sav
     await expect.poll(() => close.mock.calls.length).toBe(1);
     expect(put).toHaveBeenCalledTimes(1);
     expect(saved).toHaveBeenCalledTimes(2);
+    expect(onCreated).toHaveBeenCalledExactlyOnceWith({ key: "demo" });
     expect(saved.mock.calls[0]).toEqual(saved.mock.calls[1]);
     expect(saved).toHaveBeenLastCalledWith({
       draftId: "demo",

@@ -53,21 +53,33 @@ async function preview(file: File) {
 export async function categorizeUploads(
   orgId: string,
   uploads: ReadonlyArray<{ path: string; file: File }>,
-  send: (items: Array<{ key: string; preview: string }>) => Promise<void>,
+  send: (items: Array<{ key: string; preview: string }>) => Promise<ReadonlySet<string> | null>,
 ) {
-  // Render sequentially and bound the RPC even for an entire folder of scans.
+  let failed = 0;
   let items: Array<{ key: string; preview: string }> = [];
   let length = 0;
+
+  async function flush() {
+    // Executor skips saved keys, so a lost response can safely be retried once.
+    for (let attempt = 0; attempt < 2 && items.length; attempt++) {
+      const saved = await send(items).catch(() => null);
+      if (saved) items = items.filter(({ key }) => !saved.has(key));
+    }
+    failed += items.length;
+    items = [];
+    length = 0;
+  }
+
+  // Render sequentially and bound the RPC even for an entire folder of scans.
   for (const { path, file } of uploads) {
     const png = await preview(file).catch(() => undefined);
     if (!png) continue;
     if (length + png.length > 900_000 || items.length === 32) {
-      await send(items).catch(() => undefined);
-      items = [];
-      length = 0;
+      await flush();
     }
     items.push({ key: "orgs/" + orgId + "/files/" + path, preview: png });
     length += png.length;
   }
-  if (items.length) await send(items).catch(() => undefined);
+  if (items.length) await flush();
+  return failed;
 }

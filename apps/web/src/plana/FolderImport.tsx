@@ -419,7 +419,14 @@ function FolderPicker(
     if (addedFiles.length) {
       void categorizeUploads(props.connection.orgId, addedFiles, (items) =>
         categorizeFiles(appAtomRegistry, props.environmentId, props.app, items),
-      );
+      ).then((failed) => {
+        if (failed) {
+          toastManager.add({
+            type: "warning",
+            title: gt`Some uploaded files could not be categorized. You can still find them by name.`,
+          });
+        }
+      });
     }
     if (files.length > done)
       mcpAppPages.applyPagesChanged(appAtomRegistry, props.environmentId, { app: props.app });

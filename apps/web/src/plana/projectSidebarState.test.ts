@@ -18,6 +18,7 @@ import { createMemoryStorage } from "../lib/storage";
 import { sidebarCacheKey, writeSidebarCacheValue } from "./sidebarCache";
 import {
   appTool,
+  showMoreItems,
   projectFilesRead,
   createCaseLinkAtoms,
   MAX_CASE_LINK_ATTEMPTS,
@@ -127,16 +128,27 @@ describe("Plana project sidebar", () => {
     const later = projectFilesRead(environmentId, page, tool, { ...args, cursor: "next" });
     assert.isDefined(later);
     expect(later).not.toBe(first);
-    const listing = { items: [{ name: "plan.pdf" }], nextCursor: "next" };
+    const listing = {
+      items: [{ name: "plan.pdf" }],
+      nextCursor: "next",
+      supportsPropertyLookup: true,
+    };
+    const second = { items: [{ name: "map.pdf" }] };
     const registry = AtomRegistry.make({
       initialValues: [
         [first, AsyncResult.success({ structuredContent: listing }), { skipInitialRun: true }],
+        [later, AsyncResult.success({ structuredContent: second }), { skipInitialRun: true }],
       ],
     });
     try {
       expect(registry.get(appTool(environmentId, page, tool, args))).toMatchObject({
         _tag: "Success",
         value: listing,
+      });
+      showMoreItems(registry, environmentId, page, tool, args);
+      expect(registry.get(appTool(environmentId, page, tool, args))).toMatchObject({
+        _tag: "Success",
+        value: { items: [...listing.items, ...second.items], supportsPropertyLookup: true },
       });
     } finally {
       registry.dispose();

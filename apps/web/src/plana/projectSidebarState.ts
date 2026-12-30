@@ -397,7 +397,9 @@ const appToolResult = Atom.family((request: PageRequest) =>
       input: { pageTool, name, arguments: args },
     } = request;
     const guarded =
-      name === pageAppId(pageTool) + ".show_files" || name.endsWith(".artifacts.library");
+      name === pageAppId(pageTool) + ".show_files" ||
+      name === pageAppId(pageTool) + ".properties.suggest" ||
+      name.endsWith(".artifacts.library");
     if (guarded) get(mcpAppPages.catalogChanges(environmentId));
     get(mcpAppPages.changesFor(environmentId));
     get(mcpAppPages.changesFor(environmentId, pageAppId(pageTool)));
@@ -411,7 +413,10 @@ const appToolResult = Atom.family((request: PageRequest) =>
           : { environmentId, input: { ...request.input, structuredOnly: true } },
       ),
     );
-  }).pipe(Atom.setIdleTTL("5 minutes"), Atom.withLabel(`plana:app-tool:${request.input.name}`)),
+  }).pipe(
+    Atom.setIdleTTL(request.input.name.endsWith(".properties.suggest") ? 0 : "5 minutes"),
+    Atom.withLabel(`plana:app-tool:${request.input.name}`),
+  ),
 );
 
 export function projectCaseRead(
@@ -462,6 +467,12 @@ const pageLimits = Atom.family((key: PageRequest) =>
   Atom.make(1).pipe(Atom.withLabel(`plana:page-limit:${key.input.name}`)),
 );
 
+const pageFlags = [
+  "supportsPropertyUpdates",
+  "supportsPropertyLookup",
+  "supportsProjectDeletion",
+] as const;
+
 const pageChain = Atom.family((key: PageRequest) =>
   Atom.make((get) => {
     const limit = get(pageLimits(key));
@@ -469,8 +480,7 @@ const pageChain = Atom.family((key: PageRequest) =>
     const seen = new Set<string>();
     const items: unknown[] = [];
     let lastPage: Record<string, unknown> | undefined;
-    const permissions: { supportsPropertyUpdates?: boolean; supportsProjectDeletion?: boolean } =
-      {};
+    const permissions: Partial<Record<(typeof pageFlags)[number], boolean>> = {};
     for (;;) {
       const result = AsyncResult.map(
         get(request),
@@ -486,7 +496,7 @@ const pageChain = Atom.family((key: PageRequest) =>
           : { result };
       }
       // An omitted flag on a later cursor must not undo an earlier denial.
-      for (const flag of ["supportsPropertyUpdates", "supportsProjectDeletion"] as const) {
+      for (const flag of pageFlags) {
         if (Object.hasOwn(page, flag)) {
           permissions[flag] = permissions[flag] !== false && Reflect.get(page, flag) === true;
         }
@@ -647,12 +657,64 @@ export async function saveAnswer(
   return true;
 }
 
+const suggestion = Schema.Struct({
+  id: Schema.NonEmptyString,
+  label: Schema.NonEmptyString,
+  kind: Schema.Literals(["property", "address"]),
+});
+const readSuggestions = Schema.decodeUnknownOption(
+  Schema.Struct({ items: Schema.Array(suggestion) }),
+);
+export type PropertySuggestion = typeof suggestion.Type;
+
+export function decodePropertySuggestions(page: unknown) {
+  const parsed = readSuggestions(page);
+  return Option.isSome(parsed) ? parsed.value.items : null;
+}
+
+export async function checkProperty(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  app: { readonly id: string; readonly showPropertyTool: string },
+  title: string,
+  selection: (PropertySuggestion & { query: string }) | null,
+) {
+  const result = await invoke(registry, {
+    environmentId,
+    input: {
+      pageTool: app.showPropertyTool,
+      readOnlyName: app.id + ".properties.check",
+      arguments: {
+        title,
+        ...(selection && {
+          selection: { query: selection.query, kind: selection.kind, id: selection.id },
+        }),
+      },
+    },
+  });
+  const data = result?.structuredContent;
+  return data &&
+    typeof data === "object" &&
+    "duplicate" in data &&
+    typeof data.duplicate === "boolean"
+    ? data.duplicate
+    : null;
+}
+
 export async function saveProperty(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
   app: { readonly id: string; readonly showPropertyTool: string },
   change:
-    | { readonly title: string }
+    | {
+        readonly title: string;
+        readonly sourceFolder?: string;
+        readonly selection?: {
+          readonly kind: PropertySuggestion["kind"];
+          readonly query: string;
+          readonly id: string;
+        };
+      }
     | { readonly id: string; readonly title: string }
     | { readonly id: string; readonly archived: boolean },
 ) {
@@ -666,6 +728,16 @@ export async function saveProperty(
   });
   if (!result) return false;
   refreshApp(registry, environmentId, app.id);
+  const data = result.structuredContent;
+  if (
+    !("id" in change) &&
+    data &&
+    typeof data === "object" &&
+    "id" in data &&
+    typeof data.id === "string" &&
+    data.id
+  )
+    return { id: data.id };
   return true;
 }
 

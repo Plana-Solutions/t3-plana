@@ -116,7 +116,11 @@ const isPropertyPage = Schema.is(
 const isContext = Schema.is(McpAppContextObject);
 const hasPageTarget = Schema.is(
   Schema.Struct({
-    "plana/page": Schema.Struct({ tool: Schema.String, arguments: McpAppContextObject }),
+    "plana/page": Schema.Struct({
+      tool: Schema.String,
+      arguments: McpAppContextObject,
+      inlineChat: Schema.optionalKey(Schema.Boolean),
+    }),
   }),
 );
 
@@ -248,6 +252,7 @@ export function McpAppPageFrame({
   const { openScratchProject, startUnlinkedThread } = useScratchProject();
   const [selection, setSelection] = useState<{
     readonly record: McpAppResourceContextRecord;
+    readonly inlineChat: boolean;
     readonly rowId: string | null;
     readonly toolCall: McpAppToolCall | undefined;
   } | null>(null);
@@ -299,7 +304,10 @@ export function McpAppPageFrame({
       entry.document.server === "executor" &&
       appId === managedPropertyAppId &&
       isOrdinaryPropertyAction(appId, name, args),
-    ...(projectFiles ? { experimentalCapabilities: { "plana/project-file-preview": {} } } : {}),
+    experimentalCapabilities: {
+      "plana/chat-about": {},
+      ...(projectFiles ? { "plana/project-file-preview": {} } : {}),
+    },
     sendMessage: async (text, stillCurrent) => {
       if (pendingAnswerRef.current) {
         throw new McpAppHostRefusal({ message: "Another message is waiting for approval." });
@@ -369,6 +377,7 @@ export function McpAppPageFrame({
           ? {
               rowId: scope.rowId,
               toolCall: scope.toolCall,
+              inlineChat: target?.inlineChat === true,
               record: mcpAppResourceContextRecord(
                 { environmentId, appId, pageTool: page, arguments: args, modelContext },
                 modelContext.name,
@@ -402,6 +411,11 @@ export function McpAppPageFrame({
       }
     },
     openAppLink: async (url) => {
+      if (url === "ui://plana/chat-about" && selected) {
+        if (!(await chatAboutSelection()))
+          throw new McpAppHostRefusal({ message: "Could not start chat." });
+        return;
+      }
       const isCurrent = beginPageNavigation();
       const assertActive = () => {
         if (!isCurrent()) {
@@ -504,12 +518,13 @@ export function McpAppPageFrame({
     const started = await startUnlinkedThread(scopeProjectRef(project.environmentId, project.id));
     if (started) {
       useComposerDraftStore.getState().addEnvironmentContexts(started.draftId, [selected]);
+      return true;
     }
   };
 
   return (
     <>
-      {actions && selected
+      {actions && selected && !selection?.inlineChat
         ? createPortal(
             <ChatAboutButton name={selected.label} onClick={() => void chatAboutSelection()} />,
             actions,

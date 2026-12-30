@@ -208,8 +208,12 @@ const isCaseFileList = Schema.is(
   }),
 );
 
+export function caseFiles(page: unknown) {
+  return isCaseFileList(page) ? page.items : [];
+}
+
 export function caseDocuments(page: unknown) {
-  return isCaseFileList(page) ? page.items.filter((item) => item.source === "files") : [];
+  return caseFiles(page).filter((item) => item.source === "files");
 }
 
 export function caseFileName(name: string) {

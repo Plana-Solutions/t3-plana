@@ -130,11 +130,13 @@ it("cancels a municipal draft without uploading or creating anything", async () 
 
 it("uses the hosted gateway for municipal lookup and creation and keeps completed uploads across a failed save", async () => {
   const original = globalThis.fetch;
-  const put = vi.fn(async () => new Response(null, { status: 201 }));
+  const put = vi
+    .fn(async (_url: string) => new Response(null, { status: 201 }))
+    .mockRejectedValueOnce(new Error("Lost upload response"));
   const spy = vi
     .spyOn(globalThis, "fetch")
     .mockImplementation((url, options) =>
-      String(url).startsWith("https://policy.example/") ? put() : original(url, options),
+      String(url).startsWith("https://policy.example/") ? put(String(url)) : original(url, options),
     );
   const close = vi.fn();
   const saved = vi.fn();
@@ -180,10 +182,15 @@ it("uses the hosted gateway for municipal lookup and creation and keeps complete
     expect(put).not.toHaveBeenCalled();
     await submit.click();
     await expect.element(dialog.getByRole("alert")).toBeVisible();
+    expect(saved).not.toHaveBeenCalled();
+    await submit.click();
+    await expect.element(dialog.getByRole("alert")).toBeVisible();
     expect(close).not.toHaveBeenCalled();
     await submit.click();
     await expect.poll(() => close.mock.calls.length).toBe(1);
-    expect(put).toHaveBeenCalledTimes(1);
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(put.mock.calls[0]).toEqual(put.mock.calls[1]);
+    expect(new URL(put.mock.calls[0]![0]).searchParams.get("uploadId")).toBeTruthy();
     expect(saved).toHaveBeenCalledTimes(2);
     expect(onCreated).toHaveBeenCalledExactlyOnceWith({ key: "demo" });
     expect(saved.mock.calls[0]).toEqual(saved.mock.calls[1]);

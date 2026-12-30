@@ -32,6 +32,7 @@ import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import { waitForAtomValue } from "../state/waitForAtomValue";
 
 import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentCatalog } from "../connection/catalog";
@@ -475,20 +476,32 @@ export async function saveAssessment(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
   input: AssessmentWrite,
+  waitForServer: boolean,
 ) {
   const list = municipalAssessments(environmentId, input.key);
-  const existing = await Effect.runPromise(awaitAtomResult(registry, list));
+  const contains = (data: unknown) =>
+    savedAssessments(data).some((item) => item.assessmentId === input.assessmentId);
+  // Give the outbox first chance on a live run. Reopened answers recover immediately.
   if (
-    savedAssessments(existing?.structuredContent).some(
-      (item) => item.assessmentId === input.assessmentId,
-    )
+    waitForServer &&
+    (await waitForAtomValue({
+      registry,
+      atom: list,
+      timeoutMs: 90_000,
+      predicate: (value) => contains(AsyncResult.getOrElse(value, () => null)?.structuredContent),
+    }))
   )
     return true;
+  const persisted = async () => {
+    const result = await Effect.runPromise(awaitAtomResult(registry, list, { refresh: true }));
+    return contains(result?.structuredContent);
+  };
+  if (await persisted()) return true;
   const result = await invoke(registry, {
     environmentId,
     input: { pageTool: assessmentPage, name: municipalApp + ".assessments.save", arguments: input },
   });
-  if (!assessmentSaved(result?.structuredContent, input)) return false;
+  if (!assessmentSaved(result?.structuredContent, input)) return persisted();
   registry.refresh(list);
   return true;
 }

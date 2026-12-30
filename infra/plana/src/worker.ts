@@ -356,14 +356,18 @@ export const layer = PolicyApi.make(
         tokenKey: filesKey.value,
         buckets,
         resolve,
-        upload: Effect.fn("PolicyWorker.upload")(function* (orgId, key, body) {
+        upload: Effect.fn("PolicyWorker.upload")(function* (orgId, key, body, uploadId) {
           const contentType = key.toLowerCase().endsWith(".pdf")
             ? "application/pdf"
             : "application/octet-stream";
           const writer = writers.get(orgId);
-          if (!writer) {
-            const parent = yield* resolve(orgId).pipe(Effect.orElseSucceed(() => undefined));
-            return parent ? yield* uploadOriginal(parent, key, body, contentType) : 503;
+          if (!writer || uploadId) {
+            const parent = yield* (
+              buckets.get(orgId) ?? resolve(orgId).pipe(Effect.orElseSucceed(() => undefined))
+            );
+            return parent
+              ? yield* uploadOriginal({ ...parent, orgId }, key, body, contentType, uploadId)
+              : 503;
           }
           return yield* writer
             .put(key, body, {

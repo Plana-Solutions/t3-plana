@@ -275,6 +275,7 @@ interface ChatMarkdownProps {
   /** Keep one object per configuration (a module constant): it keys the shared parse cache. */
   extensions?: MarkdownExtensions | undefined;
   renderContextReference?: ((reference: ChatMarkdownContextReference) => ReactNode) | undefined;
+  renderFileReference?: (path: string, label: string) => ReactNode;
   /** Loads media a source control host keeps behind a credential through the server, which holds
       `cwd`'s; without it a private repository's uploads load unauthenticated and 404. */
   sourceControlMedia?: boolean | undefined;
@@ -612,6 +613,7 @@ function useChatMarkdownState(
     workspaceMutationId,
     onImageExpand,
     renderContextReference,
+    renderFileReference,
     headingLevelOffset = 0,
     sourceControlMedia = false,
     sourceControlMediaRepository,
@@ -1033,6 +1035,8 @@ function useChatMarkdownState(
     copyMarkdown: string,
     mediaSource?: string,
   ) => {
+    if (renderFileReference)
+      return renderFileReference(fileLinkMeta.filePath, fileLinkMeta.basename);
     const resolveHostPath = () =>
       resolveMarkdownFileHostPath({
         meta: fileLinkMeta,
@@ -1144,6 +1148,7 @@ function useChatMarkdownState(
     sourceControlMedia,
     sourceControlMediaRepository,
     renderContextReference,
+    renderFileReference,
     headingLevelOffset,
     imageBaseDir,
     workspaceMutationId,
@@ -1723,6 +1728,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       threadRef,
       workspaceMutationId,
       renderContextReference,
+      renderFileReference,
       fileLinkChip,
       resolvedTheme,
     } = use(ChatMarkdownRendererContext);
@@ -1742,6 +1748,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const standalone = node?.properties?.dataStandalone === true;
     const authoredTitle = typeof markdownTitle === "string" ? markdownTitle : title;
     const altText = alt ?? "";
+    if (renderFileReference) {
+      const file = resolveMarkdownFileLinkMeta(srcString, cwd, imageBaseDir ?? cwd);
+      if (file) return renderFileReference(file.filePath, altText || file.basename);
+    }
     const copyMarkdown = markdownImageCopy(altText, srcString, authoredTitle);
     const { className, style: _style, width, height, ...imageProps } = props;
     const authoredSizeStyle = authoredImageSizeStyle(width, height);

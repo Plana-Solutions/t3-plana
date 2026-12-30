@@ -38,6 +38,8 @@ import {
   PlusIcon,
 } from "lucide-react";
 import {
+  lazy,
+  Suspense,
   use,
   useEffect,
   useId,
@@ -113,6 +115,7 @@ import { randomUUID } from "../lib/utils";
 import { useManagedPolicy } from "../state/managedPolicy";
 import { serverEnvironment } from "../state/server";
 import { municipalApp, permitDesk } from "@t3tools/shared/planaAssessment";
+import { SANDBOX_FILES_ROOT } from "@t3tools/shared/sandboxOutputs";
 import { MunicipalCaseDialog, useLaunchAssessment } from "./MunicipalCaseDialog";
 import { isManagedExecutor } from "./pageConfirmation";
 import { resolvePolicyApiUrl } from "./policyApiUrl";
@@ -132,7 +135,9 @@ import {
   caseDisplayKey,
   caseIssueKey,
   caseDocuments,
+  caseFiles,
   caseFileName,
+  type ProjectFileTarget,
   casePageArgs,
   decodeProjectCase,
   decodeProjectCases,
@@ -1994,19 +1999,22 @@ function CaseDocuments({
   );
 }
 
+const ProjectFilePreview = lazy(() => import("./ProjectFilePreview"));
+
 function AssessmentHistory({
   chats,
+  activeChat,
   onNavigate,
-  environmentId,
+  target,
   caseKey,
-  app,
 }: {
   chats: readonly Chat[];
+  activeChat: Chat | undefined;
   onNavigate: () => void;
-  environmentId: EnvironmentId;
+  target: PlanaSidebarTarget;
   caseKey: string;
-  app: PropertyApp;
 }) {
+  const { environmentId, app } = target;
   const router = useRouter();
   const gt = useGT();
   const launch = useLaunchAssessment(environmentId, app.id);
@@ -2016,6 +2024,49 @@ function AssessmentHistory({
   const result = useEnvironmentQuery(municipalAssessments(environmentId, caseKey));
   const saved = savedAssessments(result.data?.structuredContent);
   const active = saved.find((item) => item.assessmentId === selected);
+  const [preview, setPreview] = useState<ProjectFileTarget | null>(null);
+  const files = useAppItems(
+    target,
+    app.id + ".files.list",
+    { desk: permitDesk, caseKey },
+    caseFiles,
+    !!active,
+  );
+  const renderFile = (path: string, label: string) => {
+    // Shared answers can reference the author's private scratch files. Only open exact case paths.
+    const file = files.items.find(
+      (item) => path === item.key.replace(/^orgs\/[^/]+\//, SANDBOX_FILES_ROOT + "/"),
+    );
+    if (!file)
+      return (
+        <span>
+          {label} {files.loading ? "…" : <T>Unavailable</T>}
+        </span>
+      );
+    const fileTarget = {
+      appId: app.id,
+      desk: permitDesk,
+      caseKey,
+      key: file.key,
+      name: caseFileName(file.name),
+    };
+    return (
+      <Button
+        variant="link"
+        size="sm"
+        onClick={() => {
+          if (!activeChat) return setPreview(fileTarget);
+          useRightPanelStore
+            .getState()
+            .openProjectFile(scopeThreadRef(environmentId, activeChat.id), fileTarget);
+          setSelected(null);
+          onNavigate();
+        }}
+      >
+        {label}
+      </Button>
+    );
+  };
   const label = (id: string) => {
     if (id.startsWith("initial-")) return gt`Initial assessment`;
     const timestamp = Number(id.split("-")[1]);
@@ -2080,7 +2131,10 @@ function AssessmentHistory({
         <Dialog
           open
           onOpenChange={(open) => {
-            if (!open) setSelected(null);
+            if (!open) {
+              setPreview(null);
+              setSelected(null);
+            }
           }}
         >
           <DialogPopup>
@@ -2088,7 +2142,34 @@ function AssessmentHistory({
               <DialogTitle>{label(active.assessmentId)}</DialogTitle>
             </DialogHeader>
             <DialogPanel>
-              <ChatMarkdown text={active.assessment} cwd={undefined} />
+              {preview ? (
+                <div className="h-[60vh]">
+                  <Suspense fallback={null}>
+                    <ProjectFilePreview
+                      environmentId={environmentId}
+                      file={preview}
+                      onClose={() => setPreview(null)}
+                    />
+                  </Suspense>
+                </div>
+              ) : (
+                <>
+                  <ChatMarkdown
+                    text={active.assessment}
+                    cwd={SANDBOX_FILES_ROOT}
+                    renderFileReference={renderFile}
+                  />
+                  {files.more && (
+                    <Button
+                      variant="outline"
+                      disabled={files.more.disabled}
+                      onClick={files.more.onClick}
+                    >
+                      {files.more.label}
+                    </Button>
+                  )}
+                </>
+              )}
             </DialogPanel>
           </DialogPopup>
         </Dialog>
@@ -2285,9 +2366,9 @@ function ProjectView(props: {
       {canOperate && app.id === municipalApp && props.desk === permitDesk && (
         <>
           <AssessmentHistory
-            environmentId={environmentId}
+            target={target}
+            activeChat={activeChat}
             caseKey={props.caseKey}
-            app={app}
             chats={chats}
             onNavigate={props.onNavigate}
           />

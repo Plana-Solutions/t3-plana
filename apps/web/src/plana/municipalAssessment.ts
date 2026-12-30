@@ -18,16 +18,14 @@ const watching = new Set<string>();
 export const isWatchingAssessment = (ref: ScopedThreadRef) => watching.has(scopedThreadKey(ref));
 
 export function watchAssessment(ref: ScopedThreadRef, key: string, onFailure: () => void) {
-  if (
-    appAtomRegistry.get(environmentServerConfigsAtom).get(ref.environmentId)?.environment
-      .capabilities.savesCaseAssessments
-  )
-    return;
+  const serverSaves = appAtomRegistry.get(environmentServerConfigsAtom).get(ref.environmentId)
+    ?.environment.capabilities.savesCaseAssessments;
   const id = scopedThreadKey(ref);
   if (watching.has(id)) return;
   watching.add(id);
   const sync = async () => {
     const save: { input?: AssessmentWrite } = {};
+    let observedRunning = false;
     const ready = await waitForAtomValue({
       registry: appAtomRegistry,
       atom: environmentThreadDetails.threadAtom(ref),
@@ -38,8 +36,10 @@ export function watchAssessment(ref: ScopedThreadRef, key: string, onFailure: ()
           (r) => r.userMessageId === assessmentMessageId(ref.threadId),
         );
         if (!run) return value.projection.runs.length > 0;
-        if (run.status !== "completed")
+        if (run.status !== "completed") {
+          observedRunning = true;
           return ["failed", "cancelled", "interrupted", "rolled_back"].includes(run.status);
+        }
         const input = completedAssessment(value.projection, ref);
         if (input) save.input = input;
         return input !== null;
@@ -53,7 +53,15 @@ export function watchAssessment(ref: ScopedThreadRef, key: string, onFailure: ()
       appAtomRegistry.get(planaCatalogFor(ref.environmentId))?.app?.id !== municipalApp
     )
       return;
-    if (!(await saveAssessment(appAtomRegistry, ref.environmentId, write))) onFailure();
+    if (
+      !(await saveAssessment(
+        appAtomRegistry,
+        ref.environmentId,
+        write,
+        !!serverSaves && observedRunning,
+      ))
+    )
+      onFailure();
   };
   void sync()
     .catch(onFailure)

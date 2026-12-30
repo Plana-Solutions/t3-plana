@@ -56,10 +56,11 @@ export const readParent = Effect.fn("Provisioning.readParent")(
 
 export const uploadOriginal = Effect.fn("Provisioning.uploadOriginal")(
   function* (
-    parent: NonNullable<Effect.Success<ReturnType<typeof readParent>>>,
+    parent: R2.S3CredentialsValue & { orgId: string },
     key: string,
     body: ReadableStream<Uint8Array> | null,
     contentType: string,
+    uploadId?: string,
   ) {
     const prefix = projectFilesPrefix(parent.orgId);
     if (!key.startsWith(prefix)) return 403;
@@ -68,15 +69,22 @@ export const uploadOriginal = Effect.fn("Provisioning.uploadOriginal")(
       permission: "object-read-write",
     });
     const path = key.split("/").map(encodeURIComponent).join("/");
-    const signed = yield* sign({
-      method: "PUT",
+    const object = {
       url: `${grant.endpoint}/${grant.bucketName}/${path}`,
-      headers: { "if-none-match": "*", "content-type": contentType },
-      service: "s3",
+      service: "s3" as const,
       region: "auto",
       accessKeyId: grant.accessKeyId,
       secretAccessKey: grant.secretAccessKey,
       sessionToken: grant.sessionToken,
+    };
+    const signed = yield* sign({
+      ...object,
+      method: "PUT",
+      headers: {
+        "if-none-match": "*",
+        "content-type": contentType,
+        ...(uploadId ? { "x-amz-meta-upload-id": uploadId } : {}),
+      },
     });
     // Keep the incoming fixed-length stream intact. Buffering a whole folder can exhaust the isolate.
     const response = yield* HttpClientRequest.put(signed.url, {
@@ -87,7 +95,19 @@ export const uploadOriginal = Effect.fn("Provisioning.uploadOriginal")(
       Effect.provide(FetchHttpClient.layer),
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
     );
-    if (response.status === 412 || response.status === 409) return 409;
+    if (response.status === 412 || response.status === 409) {
+      if (!uploadId) return 409;
+      // Only a replay of this exact selection may adopt an existing object.
+      const head = yield* sign({ ...object, method: "HEAD" });
+      const existing = yield* HttpClientRequest.head(head.url).pipe(
+        HttpClientRequest.setHeaders(head.headers),
+        HttpClient.execute,
+        Effect.provide(FetchHttpClient.layer),
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+      );
+      if (existing.status !== 200) return 502;
+      return existing.headers["x-amz-meta-upload-id"] === uploadId ? 201 : 409;
+    }
     return response.status === 200 ? 201 : 502;
   },
   Effect.catchCause(() => Effect.succeed(502)),

@@ -96,6 +96,7 @@ export interface PolicyHttpAuthConfig {
           orgId: string,
           key: string,
           body: ReadableStream<Uint8Array> | null,
+          uploadId?: string,
         ) => Effect.Effect<number>;
       }
     | undefined;
@@ -103,6 +104,7 @@ export interface PolicyHttpAuthConfig {
 
 const NO_STORE = { "cache-control": "private, no-store" } as const;
 const decodeProjectSlug = Schema.decodeUnknownOption(ProjectSlug);
+const isUploadId = Schema.is(Schema.String.check(Schema.isUUID(4)));
 const stripBearer = (header: string | undefined) => header?.replace(/^Bearer\s+/i, "").trim() ?? "";
 // Cloudflare weakens the ETag of a response it compresses, so browsers send our tag back as W/"…".
 const opaqueEtag = (header: string | undefined) => header?.trim().replace(/^W\/(?=")/, "");
@@ -509,7 +511,10 @@ const uploadSource = (auth: PolicyHttpAuthConfig) =>
       if (length > 100_000_000) return HttpServerResponse.empty({ status: 413 });
       const source = request.source;
       if (!(source instanceof Request)) return HttpServerResponse.empty({ status: 500 });
-      return HttpServerResponse.empty({ status: yield* upload(orgId, key, source.body) });
+      const uploadId = url.searchParams.get("uploadId") ?? undefined;
+      if (uploadId !== undefined && !isUploadId(uploadId))
+        return HttpServerResponse.empty({ status: 400 });
+      return HttpServerResponse.empty({ status: yield* upload(orgId, key, source.body, uploadId) });
     }),
   );
 

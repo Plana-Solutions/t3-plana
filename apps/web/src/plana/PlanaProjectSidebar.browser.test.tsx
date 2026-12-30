@@ -1127,7 +1127,12 @@ describe("PlanaProjectSidebar in Chromium", () => {
     );
     vi.mocked(useNewThreadHandler).mockReturnValue(vi.fn());
     const items = [
-      { assessmentId: "initial-a", persisted: true, assessment: "Original opinion" },
+      {
+        assessmentId: "initial-a",
+        persisted: true,
+        assessment:
+          "Original opinion\n\n[Drawing](/mnt/plana/files/Projects/draft/Plans/Garage.pdf)\n\n[Private](/scratch/Garage.pdf)",
+      },
       {
         assessmentId: "review-1798576200000-review-chat",
         persisted: true,
@@ -1157,7 +1162,15 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await screen.getByRole("button", { name: "Första bedömning" }).click();
     const dialog = page.getByRole("dialog");
     await expect.element(dialog.getByText("Original opinion")).toBeVisible();
-    await userEvent.keyboard("{Escape}");
+    await dialog.getByRole("button", { name: "Garage.pdf" }).click();
+    expect(open).toHaveBeenCalledExactlyOnceWith(ref, {
+      appId: municipal.id,
+      desk: record.desk,
+      caseKey: record.key,
+      key,
+      name: "Plans/Garage.pdf",
+    });
+    open.mockClear();
     await screen.getByRole("button", { name: /2026/ }).click();
     await vi.waitFor(() =>
       expect(screen.router!.state.location.pathname).toBe("/env-spike/review-chat"),

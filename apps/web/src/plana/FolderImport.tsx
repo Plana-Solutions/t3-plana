@@ -13,6 +13,7 @@ import { Fragment, useRef, useState, type DragEvent, type ReactNode } from "reac
 
 import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { formatBytes } from "../lib/formatBytes";
+import { randomUUID } from "../lib/utils";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../components/ui/collapsible";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../components/ui/tooltip";
 import { Button } from "../components/ui/button";
@@ -85,7 +86,7 @@ async function readEntry(
 }
 
 function prepareFolder(orgId: string, selection: readonly PickedFile[], folder?: string) {
-  const files: { file: File; path: string }[] = [];
+  const files: { file: File; path: string; uploadId?: string }[] = [];
   const omitted: string[] = [];
   const encoder = new TextEncoder();
   const paths = new Set<string>();
@@ -105,7 +106,7 @@ function prepareFolder(orgId: string, selection: readonly PickedFile[], folder?:
     } else {
       if (paths.has(path)) continue;
       paths.add(path);
-      files.push({ file, path });
+      files.push({ file, path, ...(folder ? { uploadId: randomUUID() } : {}) });
     }
   }
   return { files, omitted };
@@ -207,13 +208,15 @@ export async function uploadFolder(
   signal: AbortSignal,
   onProgress: (progress: Progress) => void,
   onAdded?: (path: string, size: number) => void,
+  draft = false,
 ) {
   try {
     let token = await getBearerToken();
     const url = new URL(`/v1/orgs/${encodeURIComponent(orgId)}/files`, apiUrl);
-    for (const { file, path } of files.slice(added + skipped)) {
+    for (const { file, path, uploadId } of files.slice(added + skipped)) {
       if (!token) return 401;
       url.searchParams.set("path", path);
+      if (draft && uploadId) url.searchParams.set("uploadId", uploadId);
       const put = (bearer: string) =>
         fetch(url, {
           method: "PUT",
@@ -230,7 +233,7 @@ export async function uploadFolder(
         signal.throwIfAborted();
         response = await put(token);
       }
-      if (response.status === 409) skipped++;
+      if (response.status === 409 && !draft) skipped++;
       else if (response.status === 201) {
         added++;
         onAdded?.(path, file.size);
@@ -357,10 +360,11 @@ function FolderPicker(
             controller.signal,
             setProgress,
             destination?.onAdded,
+            !!form,
           )
         : progress;
     if (controller.signal.aborted) return;
-    const uploaded = typeof result !== "number" && (!form || !result.skipped);
+    const uploaded = typeof result !== "number";
     const saved = uploaded && (!form || (await form.submit(controller.signal)));
     if (controller.signal.aborted) return;
     active.current = null;
@@ -368,7 +372,7 @@ function FolderPicker(
     if (!form || saved)
       mcpAppPages.applyPagesChanged(appAtomRegistry, props.environmentId, { app: props.app });
     if (!uploaded) {
-      setFailure(typeof result === "number" ? result : 409);
+      setFailure(result);
       return;
     }
     if (!saved) return;

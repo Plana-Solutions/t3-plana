@@ -13,6 +13,7 @@ import { Fragment, useRef, useState, type DragEvent } from "react";
 
 import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { formatBytes } from "../lib/formatBytes";
+import { randomUUID } from "../lib/utils";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../components/ui/collapsible";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../components/ui/tooltip";
 import { Button } from "../components/ui/button";
@@ -317,6 +318,7 @@ function FolderPicker(
   const [reading, setReading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [failure, setFailure] = useState<number | null>(null);
+  const uncertain = useRef(new Set<string>());
   const files = selection?.files ?? [];
   const done = progress.added + progress.skipped;
   const remove = (path: string) => {
@@ -353,6 +355,7 @@ function FolderPicker(
       ? files.map(({ file, path }) => ({ file, path: (folder + "/" + path).normalize("NFC") }))
       : files;
     const addedFiles: Array<{ file: File; key: string }> = [];
+    let completed = done;
     const result =
       files.length > done
         ? await uploadFolder(
@@ -360,7 +363,10 @@ function FolderPicker(
             uploads,
             progress,
             signal,
-            setProgress,
+            (next) => {
+              completed = next.added + next.skipped;
+              setProgress(next);
+            },
             ({ file, path }) =>
               addedFiles.push({ file, key: uploadKey(props.connection.orgId, path) }),
           )
@@ -390,6 +396,10 @@ function FolderPicker(
     active.current = null;
     setBusy(false);
     if (typeof result === "number") {
+      const failed = files[completed];
+      if (destination && failed && (result === 0 || result === 408 || result >= 500)) {
+        uncertain.current.add(failed.path);
+      }
       setFailure(result);
       return;
     }
@@ -403,7 +413,21 @@ function FolderPicker(
   };
   const choose = (selected: readonly PickedFile[]) => {
     if (busy) return;
-    const batch = prepareFolder(props.connection.orgId, selected, folder);
+    // A lost PUT response can leave the original bytes at this path. Only rename
+    // a new selection after removal, never the retry of the original file.
+    const picks = uncertain.current.size
+      ? selected.map((item) => {
+          const path = item.relativePath.normalize("NFC");
+          if (!uncertain.current.has(path) || files.some((file) => file.path === path)) return item;
+          const start = path.lastIndexOf("/") + 1;
+          return {
+            file: item.file,
+            relativePath:
+              path.slice(0, start) + randomUUID().slice(0, 12) + "-" + path.slice(start),
+          };
+        })
+      : selected;
+    const batch = prepareFolder(props.connection.orgId, picks, folder);
     if (!batch.files.length && !batch.omitted.length) {
       toastManager.add({
         type: "error",

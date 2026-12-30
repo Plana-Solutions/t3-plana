@@ -859,13 +859,17 @@ describe("PlanaProjectSidebar in Chromium", () => {
       if (!(input instanceof URL) || input.origin !== "https://policy.example")
         return fetch(input, init);
       paths.push(input.searchParams.get("path") ?? "");
-      return new Response(null, { status: paths.length === 2 ? 502 : 201 });
+      return new Response(null, { status: paths.length === 2 || paths.length === 3 ? 502 : 201 });
     });
     const input = dialog.element().querySelector<HTMLInputElement>('input[type="file"]')!;
     await userEvent.upload(input, [new File(["1"], "one.pdf"), new File(["2"], "two.pdf")]);
     await dialog.getByRole("button", { name: "Upload", exact: true }).click();
     await expect.element(dialog.getByRole("alert")).toBeVisible();
     expect(enrich).not.toHaveBeenCalled();
+    await dialog.getByRole("button", { name: "Retry" }).click();
+    await expect.element(dialog.getByRole("alert")).toBeVisible();
+    await dialog.getByRole("button", { name: "Remove two.pdf" }).click();
+    await userEvent.upload(input, [new File(["replacement"], "two.pdf")]);
     const indexing = Promise.withResolvers<void>();
     stack.defer(() => indexing.resolve());
     vi.mocked(categorizeUploads).mockImplementationOnce(async () => {
@@ -873,7 +877,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
       events.push("categorized");
       return 0;
     });
-    await dialog.getByRole("button", { name: "Retry" }).click();
+    await dialog.getByRole("button", { name: "Upload", exact: true }).click();
     await vi.waitFor(() => expect(categorizeUploads).toHaveBeenCalledTimes(2));
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect.element(dialog).not.toBeInTheDocument();
@@ -884,6 +888,7 @@ describe("PlanaProjectSidebar in Chromium", () => {
       "existing/property/one.pdf",
       "existing/property/two.pdf",
       "existing/property/two.pdf",
+      expect.stringMatching(/^existing\/property\/[\da-f-]+-two\.pdf$/),
     ]);
     expect(events).toEqual(["categorized", "categorized", "enriched"]);
   });

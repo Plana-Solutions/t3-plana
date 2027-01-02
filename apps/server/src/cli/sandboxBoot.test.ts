@@ -29,7 +29,7 @@ const makeDeps = Effect.fn("SandboxBootTest.makeDeps")(function* (
   const phases = yield* Ref.make<ReadonlyArray<SandboxBootPhase>>([]);
   const commands = yield* Ref.make<ReadonlyArray<string>>([]);
   const restoreCount = yield* Ref.make(0);
-  const syncCount = yield* Ref.make(0);
+  const syncModes = yield* Ref.make<ReadonlyArray<string>>([]);
   const shutdown = yield* Deferred.make<void>();
   const stopped = yield* Ref.make<ReadonlyArray<string>>([]);
 
@@ -47,7 +47,7 @@ const makeDeps = Effect.fn("SandboxBootTest.makeDeps")(function* (
         Prefix: "env-1/",
       }),
     restoreFiles: () => Ref.update(restoreCount, (n) => n + 1),
-    syncFiles: () => Ref.update(syncCount, (n) => n + 1),
+    syncFiles: (_target, mode) => Ref.update(syncModes, (modes) => [...modes, mode]),
     runCommand: ({ command, args }) =>
       Ref.update(commands, (list) => [...list, `${command} ${args.join(" ")}`]),
     probeServerReady: () => Effect.succeed(true),
@@ -59,7 +59,7 @@ const makeDeps = Effect.fn("SandboxBootTest.makeDeps")(function* (
     ...overrides,
   };
 
-  return { deps, phases, commands, restoreCount, syncCount, shutdown, stopped };
+  return { deps, phases, commands, restoreCount, syncModes, shutdown, stopped };
 });
 
 describe("runSandboxBoot", () => {
@@ -70,7 +70,7 @@ describe("runSandboxBoot", () => {
         const harness = yield* makeDeps();
         const fiber = yield* Effect.forkChild(runSandboxBoot(BASE_CONFIG, harness.deps));
 
-        yield* Effect.yieldNow;
+        yield* TestClock.adjust("60 seconds");
         yield* Deferred.succeed(harness.shutdown, undefined);
         yield* Fiber.join(fiber);
 
@@ -80,8 +80,7 @@ describe("runSandboxBoot", () => {
         const commands = yield* Ref.get(harness.commands);
         expect(yield* Ref.get(harness.restoreCount)).toBe(1);
         expect(commands[0]).toContain("litestream restore -if-db-not-exists -if-replica-exists -o");
-        // Final native R2 sync on shutdown
-        expect(yield* Ref.get(harness.syncCount)).toBe(1);
+        expect(yield* Ref.get(harness.syncModes)).toEqual(["periodic", "shutdown"]);
         expect(yield* Ref.get(harness.stopped)).toEqual(["t3", "litestream"]);
       }),
   );

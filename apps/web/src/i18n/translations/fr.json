@@ -1,4 +1,6 @@
 {
+  "4a15c2fb7fc2a3c7": "Could not open app page.",
+  "8356ce8568c9343d": "Certains fichiers importés n’ont pas pu être classés. Vous pouvez toujours les retrouver par leur nom.",
   "ed4a3dd50d8cbea7": "En attente de l’attribution de votre rôle par un administrateur.",
   "284440cea306988b": "Révoquer les sessions",
   "9afdd5d465bc816d": "Débloquer l’utilisateur",
@@ -9331,11 +9333,13 @@
   "d87f14c8d9a1e099": "Overview",
   "777bcd512498bc96": "Partagés avec moi",
   "8c832a04815bdfdd": "Chats",
+  "bd0120dfa7e34f57": "Chats",
   "40dd8ed894fb6039": "No chats outside a project.",
   "3a16e63273d7d383": "Projects",
   "2a63e8ae6c452300": "No open projects.",
   "9cdee20b768684da": "Nouveau bien",
   "f2308757ebc94c9d": "Properties",
+  "491c0c817ff59d80": "Properties",
   "98a7c1a47c931ca6": "No properties yet.",
   "c574f729548f136b": "No linked properties.",
   "5a0125dd9241cdec": "Chargement…",
@@ -23257,5 +23261,11 @@
     },
     " au nouvel essai. Ce fichier existait peut-être déjà. Voulez-vous l’inclure dans l’examen ?"
   ],
-  "19ee56eba78b72da": "Impossible de confirmer l’examen. Réessayez sans les importer à nouveau."
+  "19ee56eba78b72da": "Impossible de confirmer l’examen. Réessayez sans les importer à nouveau.",
+  "c70050765266a99d": "Sur quoi souhaitez-vous travailler ?",
+  "3268e3e16b93c9d4": "Tous les biens immobiliers",
+  "1d6faa61b1e6368a": "Fichiers partagés",
+  "a387cc8ed95dee35": "Tous les documents de travail",
+  "91f4ee8bf98a8bcd": "Déposez des fichiers ou des dossiers ici",
+  "89d35f96068fbc93": "Effacer la sélection"
 }

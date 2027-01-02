@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - Effect FileSystem does not expose nanosecond change times.
+import * as NodeFSP from "node:fs/promises";
+import * as Clock from "effect/Clock";
 import * as S3 from "@distilled.cloud/s3";
 import { Credentials as S3Credentials } from "@distilled.cloud/s3/Credentials";
 import { Endpoint } from "@distilled.cloud/s3/Endpoint";
@@ -141,6 +144,30 @@ function backupStore(
   };
 }
 
+async function attachmentVersion(path: string, cutoffNs: bigint) {
+  try {
+    const stat = await NodeFSP.lstat(path, { bigint: true });
+    // A rewrite in the same filesystem tick can retain both timestamps. Only trust
+    // older change times, and fall back to hashing on coarse or missing metadata.
+    if (
+      !stat.isFile() ||
+      stat.dev === 0n ||
+      stat.ino === 0n ||
+      stat.ctimeNs <= 0n ||
+      stat.ctimeNs >= cutoffNs ||
+      stat.ctimeNs % 1_000_000_000n === 0n
+    )
+      return undefined;
+    return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+  } catch {
+    return undefined;
+  }
+}
+
+interface BackupEntry {
+  readonly digest: string;
+  readonly version?: string | undefined;
+}
 export const makeSandboxBackupSync = Effect.fn("SandboxBackupSync.make")(function* (
   stateDir: string,
 ) {
@@ -150,12 +177,12 @@ export const makeSandboxBackupSync = Effect.fn("SandboxBackupSync.make")(functio
   const digest = yield* Digest.Digest;
   const sha256Hex = (bytes: Uint8Array) => digest.digestHex(Digest.sha256, bytes);
   const local = collectLocalFiles(fs, path, stateDir);
-  let inventory: Map<string, string> | undefined;
+  let inventory: Map<string, BackupEntry> | undefined;
   const restore = Effect.fn("SandboxBackupSync.restore")(function* (
     credentials: SandboxBackupCredentials,
   ) {
     const store = backupStore(path, stateDir, http, credentials);
-    const restored = new Map<string, string>();
+    const restored = new Map<string, BackupEntry>();
     yield* Effect.forEach(
       yield* store.list,
       ({ relPath, fullPath: destPath }) =>
@@ -175,7 +202,7 @@ export const makeSandboxBackupSync = Effect.fn("SandboxBackupSync.make")(functio
                 }),
             ),
           );
-          restored.set(relPath, yield* sha256Hex(bytes));
+          restored.set(relPath, { digest: yield* sha256Hex(bytes) });
         }),
       { concurrency: SYNC_CONCURRENCY, discard: true },
     );
@@ -184,6 +211,7 @@ export const makeSandboxBackupSync = Effect.fn("SandboxBackupSync.make")(functio
 
   const sync = Effect.fn("SandboxBackupSync.sync")(function* (
     credentials: SandboxBackupCredentials,
+    mode: "periodic" | "shutdown" = "periodic",
   ) {
     const store = backupStore(path, stateDir, http, credentials);
     const localFiles = yield* local.pipe(
@@ -196,19 +224,28 @@ export const makeSandboxBackupSync = Effect.fn("SandboxBackupSync.make")(functio
       ),
     );
     // An existing disk did not run restore. Reconcile stale objects on its first sync.
-    const digests = (inventory ??= new Map(
-      (yield* store.list).map(({ relPath }) => [relPath, ""]),
+    const digests = (inventory ??= new Map<string, BackupEntry>(
+      (yield* store.list).map(({ relPath }) => [relPath, { digest: "" }]),
     ));
+    const cutoffNs = BigInt((yield* Clock.currentTimeMillis) - 2000) * 1000000n;
     yield* Effect.forEach(
       localFiles,
       ([relPath, fullPath]) =>
         Effect.gen(function* () {
+          const previous = digests.get(relPath);
+          const versionOf = Effect.promise(() => attachmentVersion(fullPath, cutoffNs));
+          const before =
+            mode === "periodic" && relPath.startsWith("attachments/")
+              ? yield* versionOf
+              : undefined;
+          if (before !== undefined && before === previous?.version) return;
           const bytes = yield* fs.readFile(fullPath).pipe(Effect.orElseSucceed(() => null));
           if (bytes === null) return;
           const digest = yield* sha256Hex(bytes);
-          if (digests.get(relPath) === digest) return;
-          yield* store.put(relPath, bytes);
-          digests.set(relPath, digest);
+          const version =
+            before !== undefined && before === (yield* versionOf) ? before : undefined;
+          if (previous?.digest !== digest) yield* store.put(relPath, bytes);
+          digests.set(relPath, { digest, version });
         }),
       { concurrency: SYNC_CONCURRENCY, discard: true },
     );

@@ -1,3 +1,4 @@
+import { readBoundedDocument } from "../components/files/readBoundedDocument";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
@@ -13,7 +14,7 @@ import { resolveAssetUrl } from "../assets/assetUrls";
 import { AttachmentFilePreview } from "../components/files/AttachmentFilePreview";
 import { FileSurfaceFailure } from "../components/files/fileSurfaceChrome";
 import { toastManager } from "../components/ui/toast";
-import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
+import { useComposerDraftStore, type ComposerThreadTarget } from "../composerDraftStore";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { mcpAppEnvironment } from "../state/mcpApps";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -30,7 +31,7 @@ const createUrlOptions = {
 export default function ProjectFilePreview(props: {
   readonly environmentId: EnvironmentId;
   readonly file: ProjectFileTarget;
-  readonly onNewChat?: (() => Promise<DraftId | undefined>) | undefined;
+  readonly onNewChat?: (() => Promise<ComposerThreadTarget | undefined>) | undefined;
   readonly onClose?: () => void;
 }) {
   const { environmentId, file, onNewChat } = props;
@@ -75,7 +76,10 @@ export default function ProjectFilePreview(props: {
       throw error;
     }
   };
+  const html = filePreviewKind({ name }) === "html";
   const resolveUrl = useStableCallback(async (disposition?: "attachment") => {
+    const render = html && !disposition;
+    if (render) disposition = "attachment";
     const access = await sign();
     const { sandboxPath, modelContext } = access;
     setContext(
@@ -110,11 +114,12 @@ export default function ProjectFilePreview(props: {
       });
       if (result._tag === "Success") {
         setDirect(false);
-        return resolveAssetUrl(connection.value.httpBaseUrl, result.value.relativeUrl);
+        const url = resolveAssetUrl(connection.value.httpBaseUrl, result.value.relativeUrl);
+        return render && url ? loadReport(url) : url;
       }
     }
     setDirect(true);
-    return access.url;
+    return render ? loadReport(access.url) : access.url;
   });
   const attach =
     context && onNewChat
@@ -134,11 +139,19 @@ export default function ProjectFilePreview(props: {
       mimeType="application/octet-stream"
       origin={gt`Files`}
       sizeBytes={0}
-      sourceOnly={filePreviewKind({ name }) === "html"}
+      htmlRender={html}
       resolveUrl={resolveUrl}
       {...(direct ? { onSave: saveDirect } : {})}
       onAttachFile={attach}
       {...(props.onClose ? { onClose: props.onClose } : {})}
     />
+  );
+}
+
+async function loadReport(url: string) {
+  const bytes = await readBoundedDocument(url, AbortSignal.timeout(60000), 26 * 1024 * 1024);
+  const policy = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'">`;
+  return (
+    "data:text/html;charset=utf-8," + encodeURIComponent(policy + new TextDecoder().decode(bytes))
   );
 }

@@ -1,3 +1,4 @@
+import * as Equal from "effect/Equal";
 import {
   isMcpAppPageTarget,
   type EnvironmentId,
@@ -116,7 +117,7 @@ export interface McpAppFrameHandlers {
   /** Opens a `ui://` link, reached only from a click in the app. Only pages have one. */
   readonly openAppLink?: (url: string) => Promise<void>;
   /** Runs after a tool that is not read-only succeeds. */
-  readonly afterChange?: () => void;
+  readonly afterChange?: (name: string, result: McpAppCallToolResult, samePage: boolean) => void;
 }
 
 /** Upstream's thread frame: the app item's tool call and the thread's model context. */
@@ -206,11 +207,13 @@ export function McpAppFrameView(props: {
   readonly active: boolean;
   readonly handlers: McpAppFrameHandlers;
   readonly hostCss?: McpAppHostContext["styles"]["css"];
+  readonly fitContent?: boolean;
   readonly awaitingUser?: boolean;
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
 }) {
   const { app, toolCall } = props;
   const page = isMcpAppPageTarget(props.target);
+  const fillPage = page && !props.fitContent;
   const canFullscreen = fullscreenSupported && !page;
   const gt = useGT();
   const theme = useHtmlRenderTheme();
@@ -230,7 +233,7 @@ export function McpAppFrameView(props: {
     boxRef.current = box;
     if (readLive().props.active || box.clientWidth > 0 || box.clientHeight > 0) {
       setWidth(box.clientWidth);
-      if (page) setBoxHeight(box.clientHeight);
+      if (fillPage) setBoxHeight(box.clientHeight);
     }
     const stopResize = observeResize(box, ([entry]) => {
       if (entry) {
@@ -240,7 +243,7 @@ export function McpAppFrameView(props: {
         if (!readLive().props.active && nextWidth === 0 && nextHeight === 0) return;
         setWidth(nextWidth);
         // A page fills its container, so the app sizes itself to the box.
-        if (page) setBoxHeight(nextHeight);
+        if (fillPage) setBoxHeight(nextHeight);
       }
       // Full screen reports the viewport, which can change height alone.
       if (canFullscreen && box.matches(":popover-open")) {
@@ -387,7 +390,7 @@ export function McpAppFrameView(props: {
                 width: frameRef.current?.clientWidth || window.innerWidth,
                 height: frameRef.current?.clientHeight || window.innerHeight,
               }
-            : page
+            : fillPage
               ? { width: current.width, height: current.boxHeight }
               : { width: current.width, maxHeight: MCP_APP_MAX_HEIGHT },
         platform: isElectron ? "desktop" : "web",
@@ -513,7 +516,18 @@ export function McpAppFrameView(props: {
         });
         if (result._tag !== "Success") throw commandFailure(result);
         if (!info.value.readOnly && !result.value.isError) {
-          readLive().props.handlers.afterChange?.();
+          const latest = readLive().props;
+          // Refresh the live page, but never deliver a completed write to a replacement document.
+          const sameDocument = hostRef.current === host && latest.environmentId === environmentId;
+          const owner = sameDocument ? latest : current;
+          owner.handlers.afterChange?.(
+            name,
+            result.value,
+            sameDocument &&
+              latest.active &&
+              Equal.equals(latest.target, current.target) &&
+              Equal.equals(latest.toolCall?.arguments ?? {}, current.toolCall?.arguments ?? {}),
+          );
           await waitForConfirmDialogClose();
         }
         return result.value;
@@ -686,9 +700,9 @@ export function McpAppFrameView(props: {
         app.prefersBorder === true && !page
           ? "box-content overflow-hidden rounded-lg border border-border"
           : undefined,
-        page && "flex min-h-0 flex-1 flex-col",
+        fillPage && "flex min-h-0 flex-1 flex-col",
       )}
-      style={page ? undefined : { height }}
+      style={fillPage ? undefined : { height }}
     >
       <div
         ref={attachBox}

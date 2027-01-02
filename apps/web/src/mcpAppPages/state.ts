@@ -39,6 +39,7 @@ import {
 } from "./framePool";
 
 interface McpAppPageOpenDescriptor extends PageFrameKey {
+  readonly inline?: boolean;
   readonly rowId: string | null;
   readonly arguments: Readonly<Record<string, unknown>>;
   readonly refreshGeneration: number;
@@ -118,7 +119,8 @@ export function createMcpAppPagesAtoms<R, E>(
   ) => {
     const { environmentId, pageTool, arguments: args } = descriptor;
     const key = poolKey(descriptor);
-    const pooled = registry.get(framePool).some((entry) => poolKey(entry) === key);
+    const pooled =
+      !descriptor.inline && registry.get(framePool).some((entry) => poolKey(entry) === key);
     const documentId = pooled ? undefined : randomUUID();
     const reuseCatalog = speculative ?? (pooled || registry.get(reloads(key)) === 0);
     return invoke(registry, {
@@ -231,7 +233,7 @@ export function createMcpAppPagesAtoms<R, E>(
         const key = poolKey(page);
         const owner = latestOpen(key);
         const request = Symbol();
-        get.registry.set(owner, request);
+        if (!descriptor.inline) get.registry.set(owner, request);
         // Consume a hover read once, including one still in flight.
         const preview = yield* Cache.getOption(previews, descriptor);
         if (Option.isSome(preview)) yield* Cache.invalidate(previews, descriptor);
@@ -259,6 +261,7 @@ export function createMcpAppPagesAtoms<R, E>(
           refreshGeneration: descriptor.refreshGeneration,
         };
         if (
+          !descriptor.inline &&
           get.registry.get(owner) === request &&
           descriptor.refreshGeneration === get.registry.get(refreshGeneration(page))
         ) {

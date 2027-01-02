@@ -69,6 +69,31 @@ const open = (
 });
 
 describe("createMcpAppPagesAtoms openedPage & framePool", () => {
+  it.effect("gives compact views a separate document without replacing the open page", () =>
+    Effect.gen(function* () {
+      const tool = "property.show_case";
+      const execute = vi.fn<ExecuteOpenPage>((_registry, { input }) =>
+        Effect.succeed(makeOpenResult(tool, input.documentId ?? "reused")),
+      );
+      const { atoms, registry, visit } = yield* setup(execute);
+      yield* visit(tool);
+      const full = registry.get(atoms.framePool);
+      expect(full).toHaveLength(1);
+      const compact = yield* AtomRegistry.getResult(
+        registry,
+        atoms.openedPage({
+          ...open(tool),
+          inline: true,
+          arguments: { desk: "general", key: "1", presentation: "compact" },
+        }),
+      );
+      expect(execute).toHaveBeenCalledTimes(2);
+      expect(compact.document.attachmentId).not.toBe("reused");
+      expect(compact.document.attachmentId).not.toEqual(full[0]?.document.attachmentId);
+      expect(registry.get(atoms.framePool)).toBe(full);
+    }),
+  );
+
   it.effect(
     "shares a section read with navigation without replacing the current page on hover",
     () =>

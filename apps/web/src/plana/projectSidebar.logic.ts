@@ -3,6 +3,8 @@ import {
   EXECUTOR_TRACKER,
   EXECUTOR_HOST,
   ExecutorCase,
+  ForwardCompatibleOptional,
+  ForwardCompatibleArray,
   ExecutorItemsPage,
   executorDeskScope,
   McpAppContextObject,
@@ -16,6 +18,7 @@ import * as Schema from "effect/Schema";
 
 export interface PropertyApp {
   readonly id: string;
+  readonly propertyOverviewTool?: string;
   readonly overviewTool: string | null;
   readonly showCaseTool: string;
   readonly filesTool?: string;
@@ -33,6 +36,9 @@ export function findPropertyApp(
     if (!tools.has(tool("show_case")) || !tools.has(tool("show_property"))) continue;
     return {
       id: app.id,
+      ...(tools.has(tool("property_overview"))
+        ? { propertyOverviewTool: tool("property_overview") }
+        : {}),
       overviewTool: tools.has(tool("overview")) ? tool("overview") : null,
       showCaseTool: tool("show_case"),
       ...(app.pages.some((page) => page.pageTool === tool("show_files") && page.readOnly)
@@ -45,7 +51,7 @@ export function findPropertyApp(
 }
 
 const Text = Schema.optional(Schema.NullOr(Schema.String));
-const PropertyRef = Schema.Struct({
+export const PropertyRef = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
   modelContext: Schema.optionalKey(McpAppContextObject),
@@ -56,6 +62,15 @@ const ProjectCase = Schema.Struct({
   properties: Schema.optional(Schema.Array(PropertyRef)),
   sidebarSections: Schema.optional(
     Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
+  ),
+  supportsCompactView: Schema.optional(Schema.Boolean),
+  chatShortcuts: ForwardCompatibleOptional(
+    ForwardCompatibleArray(
+      Schema.Struct({
+        label: Schema.Trimmed.check(Schema.isMinLength(1)),
+        modelContext: McpAppContextObject,
+      }),
+    ),
   ),
   deletedAt: Text,
 });

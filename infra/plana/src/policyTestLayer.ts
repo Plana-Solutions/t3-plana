@@ -63,8 +63,11 @@ const storage = Layer.effect(
     const forOrg = (orgId: string) => ScopedCache.get(objects, orgId);
     const run = Effect.provideService(Alchemy.RuntimeContext, testRuntime);
     return PolicyStorage.of({
-      getPolicy: Effect.fnUntraced(function* (orgId) {
-        return yield* (yield* forOrg(orgId)).getPolicy();
+      getPolicy: Effect.fnUntraced(function* (orgId, scoped) {
+        const object = yield* forOrg(orgId);
+        return scoped
+          ? yield* object.getScopedPolicy(orgId, "dev")
+          : { policy: yield* object.getPolicy(), runtime: null };
       }, run),
       writePolicyAndAudit: Effect.fnUntraced(function* (input) {
         return yield* (yield* forOrg(input.orgId)).writePolicyAndAudit(input);

@@ -15,6 +15,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as FindMyWay from "effect/http/FindMyWay";
 import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import {
@@ -35,7 +36,8 @@ import { companyFileBuckets } from "./projectFiles.ts";
 import * as Clock from "effect/Clock";
 import { workspacePath } from "@t3tools/shared/planaPolicyToken";
 import { workspaceMcp, workspaceToken } from "./provisioning/workspace.ts";
-import { fileApi } from "./provisioning/appFiles.ts";
+import { appApi } from "./provisioning/appApi.ts";
+import { makeRegistry } from "./provisioning/propertyRegistry.ts";
 import * as Provisioning from "./provisioning/workflow.ts";
 import { executorMcpResource, executorNextOrigin } from "./provisioning/model.ts";
 import { readParent, uploadOriginal } from "./provisioning/parent.ts";
@@ -153,10 +155,17 @@ export function applyPlanaReadOverlay(
   return { ...document, themes, settings };
 }
 
+export const isDevPolicyDeployment = Effect.gen(function* () {
+  const { stage, name } = yield* Alchemy.Stack;
+  const context = yield* Effect.serviceOption(Alchemy.AlchemyContext);
+  return stage === "dev" && name === "PlanaPolicy" && Option.isSome(context) && !context.value.dev;
+});
+
 export const layer = PolicyApi.make(
-  Alchemy.Stack.pipe(
-    Effect.map(({ stage }) => ({
+  Effect.all([Alchemy.Stack, isDevPolicyDeployment]).pipe(
+    Effect.map(([{ stage }, guarded]) => ({
       name: policyWorkerName(stage),
+      ...(guarded ? { version: { traffic: 0 } } : {}),
       main: import.meta.filename,
       compatibility: { date: "2026-09-11", flags: ["nodejs_compat"] },
       // Keep console/exception logs without recording per-request invocation URLs/headers.
@@ -265,6 +274,25 @@ export const layer = PolicyApi.make(
     const parentToken = Option.getOrUndefined(yield* Provisioning.loadParentReader);
     const provisioningConfig = yield* Provisioning.provisioningConfigForStage(stage);
     const authDb = yield* Cloudflare.D1.QueryDatabase(yield* Provisioning.PlanaAuthDb);
+    const registry = yield* Effect.gen(function* () {
+      const app = yield* optionalNonEmptyString("PLANA_PROPERTY_LOOKUP_APP");
+      if (Option.isNone(app)) return undefined;
+      const prefix = isProd ? "LANTMATERIET" : "LANTMATERIET_VER";
+      const id = yield* optionalNonEmptyRedacted(prefix + "_CLIENT_ID");
+      const secret = yield* optionalNonEmptyRedacted(prefix + "_CLIENT_SECRET");
+      if (Option.isNone(id) || Option.isNone(secret)) return undefined;
+      return yield* makeRegistry({
+        apps: new Set(
+          app.value
+            .split(",")
+            .map((value) => value.trim())
+            .filter(Boolean),
+        ),
+        production: isProd,
+        id: id.value,
+        secret: secret.value,
+      });
+    });
     const runtimeFor = Effect.fn("PolicyWorker.runtimeFor")(function* (orgId: string) {
       const current = yield* orgPolicyObjects
         .getByName(orgId)
@@ -365,27 +393,27 @@ export const layer = PolicyApi.make(
       sendAccountEvent,
       setupToken: Option.getOrUndefined(yield* optionalNonEmptyRedacted("PLANA_AUTH_SETUP_TOKEN")),
     });
-    const enabledAiGatewayProviders = yield* PlanaAiGateway.EnabledAiGatewayProviders;
+    const { profile, providers, azureOpenAi } = yield* PlanaAiGateway.gatewayConfiguration;
+    const claudeRoute = yield* PlanaAiGateway.resolveClaudeRoute(stage, providers);
     const aiGatewayBindings =
-      enabledAiGatewayProviders.length > 0
+      providers.length > 0
         ? yield* Effect.gen(function* () {
             const aiGateway = yield* PlanaAiGateway.PlanaAiGateway;
             const aiGatewayRunToken = yield* PlanaAiGateway.PlanaAiGatewayRunToken;
-            const azureOpenAi = enabledAiGatewayProviders.includes("azure-openai")
-              ? yield* PlanaAiGateway.PlanaAzureOpenAiConfig
-              : undefined;
             return {
               accountId: yield* aiGateway.accountId,
               gatewayId: yield* aiGateway.gatewayId,
               token: yield* aiGatewayRunToken.value,
-              anthropic: enabledAiGatewayProviders.includes("anthropic"),
-              azureOpenAi,
             };
           })
         : undefined;
 
     const appLayer = PolicyControlPlane.layer.pipe(
-      Layer.provide(OrgPolicyObject.layerPolicyStorage(orgPolicyNamespace, runtimeContext)),
+      Layer.provide(
+        OrgPolicyObject.layerPolicyStorage(orgPolicyNamespace, runtimeContext, (id) =>
+          executorConnections.byOrg.has(id) ? undefined : stage,
+        ),
+      ),
     );
 
     const overlayReadPolicy: PolicyHttp.ReadPolicyOverlay = Effect.fn(
@@ -398,7 +426,7 @@ export const layer = PolicyApi.make(
       });
       if (legacy && !(yield* provisioning.legacyAvailable(legacy.connection)))
         return yield* Effect.die("Duplicate Executor connection");
-      const runtime = !legacy ? yield* runtimeFor(input.orgId) : null;
+      const { runtime } = input;
       const executor =
         runtime?.hasWorkspaceGrant && Option.isSome(policySigningKey)
           ? {
@@ -410,7 +438,7 @@ export const layer = PolicyApi.make(
               ),
             }
           : runtime
-            ? { url: executorMcpResource(executorNextOrigin, runtime.executor.connection) }
+            ? { url: executorMcpResource(executorNextOrigin, runtime.connection) }
             : legacy;
       const document = {
         ...input.document,
@@ -438,9 +466,10 @@ export const layer = PolicyApi.make(
           gatewayId,
           gatewayToken: Redacted.value(token),
           orgId: input.orgId,
-          anthropic: aiGatewayBindings.anthropic,
+          profile,
+          claudeRoute,
           supportsLockedModel: input.supportsLockedModel,
-          azureOpenAi: aiGatewayBindings.azureOpenAi,
+          ...(azureOpenAi === undefined ? {} : { azureOpenAi }),
         }),
       };
     });
@@ -478,6 +507,7 @@ export const layer = PolicyApi.make(
     ).layer;
     // Routes take every method and answer a wrong one themselves: falling through would reach the
     // policy API's CORS router. Strict matching keeps the literal path checks these routes had.
+    const version = stage === "dev" ? yield* Cloudflare.Workers.VersionMetadata() : undefined;
     const fetch = Layer.mergeAll(
       Option.isSome(policySigningKey)
         ? HttpRouter.add(
@@ -495,7 +525,7 @@ export const layer = PolicyApi.make(
         ? HttpRouter.add(
             "*",
             "/v1/app-files",
-            fileApi(authDb, stage, provisioningConfig.infisicalToken, runtimeFor).pipe(
+            appApi(authDb, stage, provisioningConfig.infisicalToken, runtimeFor, registry).pipe(
               Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
             ),
           )
@@ -532,7 +562,18 @@ export const layer = PolicyApi.make(
       HttpRouter.add("*", `${PLANA_AUTH_BASE_PATH}/*`, auth.fetch).pipe(
         Layer.provide(rateLimitAuth),
       ),
-      HttpRouter.add("*", "/*", Effect.flatten(policyFetch)),
+      HttpRouter.add(
+        "*",
+        "/*",
+        Effect.gen(function* () {
+          const response = yield* yield* policyFetch;
+          if (!version) return response;
+          const metadata = yield* version.pipe(
+            Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+          );
+          return HttpServerResponse.setHeader(response, "x-plana-version", metadata.id);
+        }),
+      ),
     ).pipe(
       HttpRouter.toHttpEffect,
       Effect.provideService(HttpRouter.RouterConfig, {
@@ -546,6 +587,7 @@ export const layer = PolicyApi.make(
     Effect.provide([
       Provisioning.layer,
       CloudflareD1(Provisioning.PlanaAuthDb),
+      Cloudflare.Workers.VersionMetadataBinding,
       Cloudflare.Workers.RateLimitBinding,
       Cloudflare.R2.ReadBucketBinding,
       Cloudflare.R2.WriteBucketBinding,

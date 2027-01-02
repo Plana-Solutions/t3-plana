@@ -30,7 +30,18 @@ export class PolicyConflictError extends Schema.TaggedError<PolicyConflictError>
   { message: Schema.String },
 ) {}
 
-type EffectiveOrgPolicy = Pick<StoredOrgPolicy, "orgId" | "version" | "etag" | "document">;
+export interface PolicyRuntime {
+  readonly connection: string;
+  readonly hasWorkspaceGrant: boolean;
+}
+
+export interface PolicyRead {
+  readonly policy: StoredOrgPolicy | null;
+  readonly runtime: PolicyRuntime | null;
+}
+
+type EffectiveOrgPolicy = Pick<StoredOrgPolicy, "orgId" | "version" | "etag" | "document"> &
+  Pick<PolicyRead, "runtime">;
 
 export interface WritePolicyAndAuditInput {
   readonly orgId: string;
@@ -50,7 +61,10 @@ export type WritePolicyAndAuditOutcome =
 export class PolicyStorage extends Context.Service<
   PolicyStorage,
   {
-    readonly getPolicy: (orgId: string) => Effect.Effect<StoredOrgPolicy | null, PolicyStoreError>;
+    readonly getPolicy: (
+      orgId: string,
+      scoped: boolean,
+    ) => Effect.Effect<PolicyRead, PolicyStoreError>;
     readonly writePolicyAndAudit: (
       input: WritePolicyAndAuditInput,
     ) => Effect.Effect<WritePolicyAndAuditOutcome, PolicyStoreError>;
@@ -64,7 +78,10 @@ export class PolicyStorage extends Context.Service<
 export class PolicyControlPlane extends Context.Service<
   PolicyControlPlane,
   {
-    readonly getOrgPolicy: (orgId: string) => Effect.Effect<EffectiveOrgPolicy, PolicyStoreError>;
+    readonly getOrgPolicy: (
+      orgId: string,
+      scoped?: boolean,
+    ) => Effect.Effect<EffectiveOrgPolicy, PolicyStoreError>;
     readonly putOrgPolicy: (input: {
       readonly orgId: string;
       readonly document: unknown;
@@ -110,10 +127,14 @@ const make = Effect.gen(function* () {
   const startingEtag = yield* Effect.cached(computePolicyEtag(STARTING_ORG_POLICY));
 
   return PolicyControlPlane.of({
-    getOrgPolicy: Effect.fn("PolicyControlPlane.getOrgPolicy")(function* (orgId: string) {
-      const stored = yield* storage.getPolicy(orgId);
+    getOrgPolicy: Effect.fn("PolicyControlPlane.getOrgPolicy")(function* (
+      orgId: string,
+      scoped = false,
+    ) {
+      const { policy: stored, runtime } = yield* storage.getPolicy(orgId, scoped);
       if (stored !== null) {
         return {
+          runtime,
           orgId: stored.orgId,
           version: stored.version,
           etag: stored.etag,
@@ -121,6 +142,7 @@ const make = Effect.gen(function* () {
         };
       }
       return {
+        runtime,
         orgId,
         version: 0,
         etag: yield* startingEtag,

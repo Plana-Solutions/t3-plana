@@ -66,7 +66,8 @@ export class PolicyRequestErrors extends HttpApiMiddleware.Service<PolicyRequest
 ) {}
 
 // Segments are inserted as-is so the policy Worker can pass `:param` route patterns; callers encode.
-const orgPolicyPath = <S extends string>(orgSegment: S) => `/v1/orgs/${orgSegment}/policy` as const;
+export const orgPolicyPath = <S extends string>(orgSegment: S) =>
+  `/v1/orgs/${orgSegment}/policy` as const;
 export const orgFilesPath = <S extends string>(orgSegment: S) =>
   `/v1/orgs/${orgSegment}/files` as const;
 export const userInspectionPath = <S extends string>(userSegment: S) =>

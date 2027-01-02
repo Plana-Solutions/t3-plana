@@ -5,6 +5,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   caseDisplayKey,
+  decodeProjectCase,
+  decodeProjectCases,
   decodeProjectFileAccess,
   caseIssueKey,
   openProjectView,
@@ -30,6 +32,25 @@ const project: ProjectCase = {
   properties: [{ id: "p1", title: "Viby 19:3" }],
 };
 describe("Plana project sidebar", () => {
+  it("keeps projects available when an app returns malformed optional shortcuts", () => {
+    const valid = { label: "Review", modelContext: { action: "review" } };
+    const item = {
+      ...project,
+      chatShortcuts: [
+        { ...valid, label: "" },
+        { ...valid, modelContext: { text: "a".repeat(17_000) } },
+        { ...valid, icon: null },
+      ],
+    };
+    const expected = [{ ...project, chatShortcuts: [valid] }];
+    expect(decodeProjectCase(item, project.desk, project.key)).toEqual(expected[0]);
+    expect(decodeProjectCases({ items: [item] })).toEqual(expected);
+    expect(
+      decodeProjectCase({ ...project, chatShortcuts: null }, project.desk, project.key),
+    ).toEqual(project);
+    expect(decodeProjectCase(item, project.desk, "wrong")).toBeUndefined();
+  });
+
   it("uses only the selected object and project for file previews and composer context", () => {
     const path = "projects/case-1/outputs/Förslag 2.md";
     const file = { desk: "general", caseKey: "1", key: `orgs/org-1/${path}` };

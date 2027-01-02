@@ -1,4 +1,6 @@
 {
+  "4a15c2fb7fc2a3c7": "Could not open app page.",
+  "8356ce8568c9343d": "Einige hochgeladene Dateien konnten nicht kategorisiert werden. Du kannst sie weiterhin über den Namen finden.",
   "ed4a3dd50d8cbea7": "Warten auf die Rollenzuweisung durch einen Administrator.",
   "284440cea306988b": "Sitzungen beenden",
   "9afdd5d465bc816d": "Sperre aufheben",
@@ -9361,11 +9363,13 @@
   "d87f14c8d9a1e099": "Overview",
   "777bcd512498bc96": "Mit mir geteilt",
   "8c832a04815bdfdd": "Chats",
+  "bd0120dfa7e34f57": "Chats",
   "40dd8ed894fb6039": "No chats outside a project.",
   "3a16e63273d7d383": "Projects",
   "2a63e8ae6c452300": "No open projects.",
   "9cdee20b768684da": "Neue Immobilie",
   "f2308757ebc94c9d": "Properties",
+  "491c0c817ff59d80": "Properties",
   "98a7c1a47c931ca6": "No properties yet.",
   "c574f729548f136b": "No linked properties.",
   "5a0125dd9241cdec": "Wird geladen…",
@@ -23220,5 +23224,11 @@
     },
     " gefunden. Die Datei war möglicherweise schon vorher vorhanden. Soll sie geprüft werden?"
   ],
-  "19ee56eba78b72da": "Die Prüfung konnte nicht bestätigt werden. Ohne erneutes Hochladen wiederholen."
+  "19ee56eba78b72da": "Die Prüfung konnte nicht bestätigt werden. Ohne erneutes Hochladen wiederholen.",
+  "c70050765266a99d": "Woran möchtest du arbeiten?",
+  "3268e3e16b93c9d4": "Alle Immobilien",
+  "1d6faa61b1e6368a": "Gemeinsame Dateien",
+  "a387cc8ed95dee35": "Alle Arbeitsdokumente",
+  "91f4ee8bf98a8bcd": "Dateien oder Ordner hier ablegen",
+  "89d35f96068fbc93": "Auswahl aufheben"
 }

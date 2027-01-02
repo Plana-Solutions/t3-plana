@@ -164,7 +164,7 @@ function readPlanaCatalog(get: Atom.AtomContext, environmentId: EnvironmentId | 
   // Until settings hydrate on the next launch, the cache alone determines visibility.
   const livePages =
     hosted && settings
-      ? { ...result.value, apps: catalog.shown, rowApps: catalog.rowApps }
+      ? { ...result.value, apps: catalog.shown, rowApps: catalog.rowApps ?? [] }
       : undefined;
   const app = findPropertyApp(catalog.shown);
   if (!app && !hosted) return null;

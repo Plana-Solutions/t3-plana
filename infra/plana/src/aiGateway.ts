@@ -1,4 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { getAiGateway } from "@distilled.cloud/cloudflare/ai-gateway";
 import {
   ProviderDriverKind,
   TrimmedNonEmptyString,
@@ -12,35 +13,52 @@ import * as Output from "alchemy/Output";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 export const MANAGED_AI_GATEWAY_PROVIDERS = ["anthropic", "azure-openai"] as const;
 export type ManagedAiGatewayProvider = (typeof MANAGED_AI_GATEWAY_PROVIDERS)[number];
 
+const AI_GATEWAY_PROVIDER_ALIASES: Readonly<Record<string, ManagedAiGatewayProvider>> = {
+  azure: "azure-openai",
+};
+
+export interface ResolveAiGatewayProvidersOptions {
+  readonly stage: string;
+  readonly azureConfigured?: boolean;
+}
+
 export const resolveEnabledAiGatewayProviders = (
   raw: string | undefined,
-  azureConfigured = false,
+  options: ResolveAiGatewayProvidersOptions,
 ): ReadonlyArray<ManagedAiGatewayProvider> => {
+  const allowed = MANAGED_AI_GATEWAY_PROVIDERS.filter(
+    (provider) => options.stage === "prod" || provider === "azure-openai",
+  );
   if (!raw?.trim()) {
-    return azureConfigured ? MANAGED_AI_GATEWAY_PROVIDERS : ["anthropic"];
+    return allowed.filter((provider) => provider !== "azure-openai" || options.azureConfigured);
   }
   const tokens = raw
     .split(",")
     .map((item) => item.trim().toLowerCase())
     .filter(Boolean);
   if (tokens.includes("none")) return [];
-  const normalized = new Set(tokens.map((token) => (token === "azure" ? "azure-openai" : token)));
-  return MANAGED_AI_GATEWAY_PROVIDERS.filter((provider) => normalized.has(provider));
+  const normalized = new Set(tokens.map((token) => AI_GATEWAY_PROVIDER_ALIASES[token] ?? token));
+  return allowed.filter((provider) => normalized.has(provider));
 };
 
-export const EnabledAiGatewayProviders = Config.all({
-  raw: optionalNonEmptyString("PLANA_AI_GATEWAY_PROVIDERS"),
-  azureResourceName: optionalNonEmptyString("AZURE_OPENAI_RESOURCE_NAME"),
-}).pipe(
-  Config.map(({ raw, azureResourceName }) =>
-    resolveEnabledAiGatewayProviders(Option.getOrUndefined(raw), Option.isSome(azureResourceName)),
-  ),
-);
+const enabledAiGatewayProviders = (stage: string) =>
+  Config.all({
+    raw: optionalNonEmptyString("PLANA_AI_GATEWAY_PROVIDERS"),
+    azureResourceName: optionalNonEmptyString("AZURE_OPENAI_RESOURCE_NAME"),
+  }).pipe(
+    Config.map(({ raw, azureResourceName }) =>
+      resolveEnabledAiGatewayProviders(Option.getOrUndefined(raw), {
+        stage,
+        azureConfigured: Option.isSome(azureResourceName),
+      }),
+    ),
+  );
 
 export const AZURE_GPT63_ASTRA_MODEL = "gpt-6.3-astra";
 export const PLANA_AZURE_CODEX_PROVIDER_ID = "plana-azure";
@@ -48,12 +66,44 @@ export const PLANA_AI_GATEWAY_AUTH_ENV = "PLANA_AI_GATEWAY_AUTHORIZATION";
 
 type AzureOpenAiGatewayContext = Config.Success<typeof PlanaAzureOpenAiConfig>;
 
+export const gatewayProfile = (stage: string) => ({
+  stage,
+  // Preserve generated IDs for preview stacks. They must never attach to a shared gateway.
+  id: stage === "prod" ? "plana-prod" : stage === "dev" ? "plana-internal-dev" : undefined,
+  collectPayload: stage === "dev",
+});
+
+const proxySecret = Schema.RedactedFromValue(TrimmedNonEmptyString);
+const claudeProxy = Config.all({
+  baseUrl: Config.Literal("https://cpa-public.planasolutions.ai", "PLANA_CLAUDE_PROXY_URL"),
+  key: Config.schema(proxySecret, "PLANA_CLAUDE_PROXY_KEY"),
+  headers: Config.schema(proxySecret, "PLANA_CLAUDE_PROXY_HEADERS"),
+});
+
+type ClaudeRoute =
+  | { readonly kind: "disabled" }
+  | { readonly kind: "gateway" }
+  | ({ readonly kind: "proxy" } & Config.Success<typeof claudeProxy>);
+
+export const resolveClaudeRoute = Effect.fn("Plana.resolveClaudeRoute")(function* (
+  stage: string,
+  providers: ReadonlyArray<ManagedAiGatewayProvider>,
+) {
+  // Staging Claude uses CPAMP independently of the Azure-only Cloudflare gateway.
+  if (stage === "dev" && providers.length > 0) {
+    return { kind: "proxy", ...(yield* claudeProxy) } as const;
+  }
+  if (stage === "prod" && providers.includes("anthropic")) return { kind: "gateway" } as const;
+  return { kind: "disabled" } as const;
+});
+
 export interface AiGatewayRuntimeContext {
+  readonly profile: ReturnType<typeof gatewayProfile>;
   readonly accountId: string;
   readonly gatewayId: string;
   readonly gatewayToken: string;
   readonly orgId: string;
-  readonly anthropic: boolean;
+  readonly claudeRoute: ClaudeRoute;
   readonly supportsLockedModel: boolean;
   readonly azureOpenAi?: AzureOpenAiGatewayContext | undefined;
 }
@@ -84,6 +134,19 @@ export const aiGatewayAzureOpenAiBaseUrl = (
     Pick<AzureOpenAiGatewayContext, "resourceName">,
 ): string =>
   `${aiGatewayBaseUrl(ctx)}/azure-openai/${encodeURIComponent(ctx.resourceName)}/openai/v1`;
+
+export const aiGatewayAzureEmbeddingsUrl = (
+  ctx: Parameters<typeof aiGatewayAzureOpenAiBaseUrl>[0],
+): string => aiGatewayAzureOpenAiBaseUrl(ctx) + "/embeddings";
+
+const gatewayHeaders = (
+  { orgId, profile }: AiGatewayRuntimeContext,
+  harness: "claude" | "codex",
+) => ({
+  "cf-aig-metadata": JSON.stringify({ orgId, environment: profile.stage, app: "t3", harness }),
+  "cf-aig-no-wholesale": "true",
+  "cf-aig-collect-log-payload": String(profile.collectPayload),
+});
 
 const CODEX_GATEWAY_CONFIG_KEY =
   /^\s*(?:model|model_provider|profile|openai_base_url|model_providers(?:\.(?:plana-azure|"plana-azure"|'plana-azure')(?:\.[^=\s]+)?)?|shell_environment_policy(?:\.exclude)?|features\.multi_agent(?:_v2)?|agents\.enabled)\s*=/;
@@ -145,7 +208,9 @@ const buildCodexGatewayLaunchArgs = (
     "requires_openai_auth=false",
     "supports_websockets=false",
     `env_http_headers={"cf-aig-authorization"=${JSON.stringify(PLANA_AI_GATEWAY_AUTH_ENV)}}`,
-    `http_headers={"cf-aig-metadata"=${JSON.stringify(JSON.stringify({ orgId: context.orgId }))},"cf-aig-no-wholesale"="true"}`,
+    `http_headers={${Object.entries(gatewayHeaders(context, "codex"))
+      .map(([key, value]) => `${JSON.stringify(key)}=${JSON.stringify(value)}`)
+      .join(",")}}`,
   ].join(",");
   const overrides = [
     `model=${JSON.stringify(azure.deploymentName)}`,
@@ -164,12 +229,43 @@ const buildCodexGatewayLaunchArgs = (
     .join(" ");
 };
 
+const CLAUDE_CODE_GATEWAY_AUTH_SENTINEL = "plana-ai-gateway";
+
+const claudeAuthEnvironment = (
+  route: Exclude<ClaudeRoute, { kind: "disabled" }>,
+  context: AiGatewayRuntimeContext,
+): NonNullable<ManagedProviderInstance["environment"]> => {
+  if (route.kind === "proxy")
+    return [
+      { name: "ANTHROPIC_BASE_URL", value: route.baseUrl },
+      { name: "ANTHROPIC_API_KEY", value: Redacted.value(route.key), sensitive: true },
+      { name: "ANTHROPIC_AUTH_TOKEN", value: "" },
+      { name: "ANTHROPIC_CUSTOM_HEADERS", value: Redacted.value(route.headers), sensitive: true },
+    ];
+  return [
+    { name: "ANTHROPIC_BASE_URL", value: aiGatewayAnthropicBaseUrl(context) },
+    { name: "ANTHROPIC_API_KEY", value: "" },
+    { name: "ANTHROPIC_AUTH_TOKEN", value: CLAUDE_CODE_GATEWAY_AUTH_SENTINEL },
+    {
+      name: "ANTHROPIC_CUSTOM_HEADERS",
+      value: [
+        `cf-aig-authorization: Bearer ${context.gatewayToken}`,
+        ...Object.entries(gatewayHeaders(context, "claude")).map(
+          ([key, value]) => `${key}: ${value}`,
+        ),
+      ].join("\n"),
+      sensitive: true,
+    },
+  ];
+};
+
 export const applyAiGatewayPolicy = (
   document: ManagedPolicyDocument,
   context: AiGatewayRuntimeContext,
 ): ManagedPolicyDocument => {
   const allowed = document.limits?.providers?.allowedDrivers;
-  const applyClaude = context.anthropic && (!allowed || allowed.includes(CLAUDE_DRIVER));
+  const route = context.claudeRoute;
+  const applyClaude = route.kind !== "disabled" && (!allowed || allowed.includes(CLAUDE_DRIVER));
   // Older hosts must be able to reload policy before they can upgrade.
   const azureOpenAi =
     context.supportsLockedModel && (!allowed || allowed.includes(CODEX_DRIVER))
@@ -182,30 +278,16 @@ export const applyAiGatewayPolicy = (
   };
 
   if (applyClaude) {
-    const gatewayEnv: NonNullable<ManagedProviderInstance["environment"]> = [
-      // The managed provider uses the TypeScript Agent SDK. Anthropic classifies usage by
-      // entrypoint, and the SDK has a separate field for the calling application.
+    const environment: NonNullable<ManagedProviderInstance["environment"]> = [
       { name: "CLAUDE_CODE_ENTRYPOINT", value: "sdk-ts" },
       { name: "CLAUDE_AGENT_SDK_CLIENT_APP", value: "plana-t3-code" },
-      { name: "ANTHROPIC_BASE_URL", value: aiGatewayAnthropicBaseUrl(context) },
-      // Empty API key keeps x-api-key off the request; non-secret sentinel satisfies Claude Code's auth gate.
-      { name: "ANTHROPIC_API_KEY", value: "" },
-      { name: "ANTHROPIC_AUTH_TOKEN", value: "plana-ai-gateway" },
-      {
-        name: "ANTHROPIC_CUSTOM_HEADERS",
-        value: [
-          `cf-aig-authorization: Bearer ${context.gatewayToken}`,
-          `cf-aig-metadata: ${JSON.stringify({ orgId: context.orgId })}`,
-          "cf-aig-no-wholesale: true",
-        ].join("\n"),
-        sensitive: true,
-      },
+      ...claudeAuthEnvironment(route, context),
     ];
     const existingClaude = instances[CLAUDE_DRIVER];
     instances[CLAUDE_DRIVER] = {
       ...existingClaude,
       locked: true,
-      environment: overlayEnvironment(existingClaude?.environment, gatewayEnv),
+      environment: overlayEnvironment(existingClaude?.environment, environment),
     };
   }
 
@@ -241,11 +323,41 @@ export const applyAiGatewayPolicy = (
   };
 };
 
+export const gatewayConfiguration = Effect.gen(function* () {
+  const { stage } = yield* Alchemy.Stack;
+  const providers = yield* enabledAiGatewayProviders(stage);
+  const azureOpenAi = providers.includes("azure-openai")
+    ? yield* PlanaAzureOpenAiConfig
+    : undefined;
+  return { profile: gatewayProfile(stage), providers, azureOpenAi };
+});
+
 const PlanaAiGatewayStore = Cloudflare.SecretsStore.Store("PlanaAiGatewaySecretsStore");
 
 export const PlanaAiGateway = Effect.gen(function* () {
+  const { stage } = yield* Alchemy.Stack;
+  const { id } = gatewayProfile(stage);
   const store = yield* PlanaAiGatewayStore;
-  return yield* Cloudflare.AI.Gateway("PlanaAiGateway", {
+  const dailyLimit = Option.getOrUndefined(
+    yield* Config.option(
+      Config.schema(
+        Schema.NumberFromString.check(Schema.isFinite(), Schema.isGreaterThan(0)),
+        "PLANA_AI_GATEWAY_DAILY_USD",
+      ),
+    ),
+  );
+  return yield* Cloudflare.AI.Gateway(id ? "PlanaStageGateway" : "PlanaAiGateway", {
+    ...(id === undefined ? {} : { id }),
+    ...(dailyLimit === undefined
+      ? {}
+      : {
+          spendLimits: {
+            enabled: true,
+            rules: [
+              { limitType: "cost", limit: dailyLimit, window: "1 day", technique: "sliding" },
+            ],
+          },
+        }),
     storeId: store.storeId,
     authentication: true,
     collectLogs: true,
@@ -254,38 +366,77 @@ export const PlanaAiGateway = Effect.gen(function* () {
   });
 });
 
+export const gatewayRunPolicy = (accountId: string, internalId: string) => {
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(internalId)) {
+    throw new Error("Expected a Cloudflare AI Gateway internal UUID");
+  }
+  return {
+    effect: "allow" as const,
+    permissionGroups: ["Individual AI Gateway Run" as const],
+    resources: {
+      [`com.cloudflare.api.account.${accountId}`]: {
+        [`com.cloudflare.api.account.aig.gateway.${internalId}`]: "*",
+      },
+    },
+  };
+};
+
 export const PlanaAiGatewayRunToken = Effect.gen(function* () {
   const { stage } = yield* Alchemy.Stack;
   const gateway = yield* PlanaAiGateway;
   return yield* Cloudflare.ApiToken.AccountApiToken("PlanaAiGatewayRunToken", {
     name: stage === "prod" ? "plana-ai-gateway-run" : `plana-ai-gateway-run-${stage}`,
     policies: [
-      gateway.accountId.pipe(
-        Output.map((accountId) => ({
-          effect: "allow" as const,
-          permissionGroups: ["AI Gateway Run" as const],
-          resources: { [`com.cloudflare.api.account.${accountId}`]: "*" },
-        })),
+      // Alchemy exposes the gateway slug. Cloudflare scopes tokens to the immutable internal ID.
+      Output.all(gateway.accountId, gateway.gatewayId).pipe(
+        Output.mapEffect(([accountId, id]) =>
+          getAiGateway({ accountId, id }).pipe(
+            Effect.map(({ internalId }) => gatewayRunPolicy(accountId, internalId)),
+            Effect.orDie,
+          ),
+        ),
       ),
     ],
   });
 });
 
-export const providerKey = Effect.fn(function* (providerSlug: ManagedAiGatewayProvider) {
+export const gatewayProviderKeys = Effect.fn("Plana.gatewayProviderKeys")(function* (
+  providers: ReadonlyArray<ManagedAiGatewayProvider>,
+) {
   const { stage } = yield* Alchemy.Stack;
   const store = yield* PlanaAiGatewayStore;
+  const profile = gatewayProfile(stage);
   const gateway = yield* PlanaAiGateway;
-  const [id, secret] =
-    providerSlug === "anthropic"
-      ? (["PlanaAiGatewayAnthropicKey", "ANTHROPIC_API_KEY"] as const)
-      : (["PlanaAiGatewayAzureOpenAiKey", "AZURE_OPENAI_API_KEY"] as const);
-  const value = yield* Config.schema(Schema.RedactedFromValue(Schema.NonEmptyString), secret);
-  return yield* Cloudflare.AI.ProviderKey(id, {
-    store,
-    gatewayId: gateway.gatewayId,
-    providerSlug,
-    defaultConfig: true,
-    value,
-    comment: `Plana managed ${providerSlug} key (${stage})`,
-  });
+  const prefix = profile.id ? "PlanaStageGateway" : "PlanaAiGateway";
+  for (const provider of providers) {
+    const azure = provider === "azure-openai";
+    const value = yield* Config.schema(
+      Schema.RedactedFromValue(Schema.NonEmptyString),
+      azure ? "AZURE_OPENAI_API_KEY" : "ANTHROPIC_API_KEY",
+    );
+    const suffix = azure ? "AzureOpenAiKey" : "AnthropicKey";
+    yield* Cloudflare.AI.ProviderKey(prefix + suffix, {
+      store,
+      gatewayId: gateway.gatewayId,
+      providerSlug: provider,
+      defaultConfig: true,
+      value,
+      comment: `Plana managed ${provider} key (${stage})`,
+    });
+  }
+  if (stage === "prod") {
+    // The existing Bedrock key is externally managed in Cloudflare Secrets Store.
+    const alias = "plana-bedrock";
+    const secret = Cloudflare.SecretsStore.Secret.lookup({
+      storeId: store.storeId,
+      name: Output.interpolate`${gateway.gatewayId}_aws-bedrock_${alias}`,
+    });
+    yield* Cloudflare.AI.GatewayProvider("PlanaStageGatewayBedrock", {
+      gatewayId: gateway.gatewayId,
+      providerSlug: "aws-bedrock",
+      alias,
+      secretId: secret.secretId,
+      defaultConfig: true,
+    });
+  }
 });

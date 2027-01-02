@@ -55,6 +55,7 @@ export type ReadPolicyOverlay = (input: {
   readonly orgId: string;
   readonly document: ManagedPolicyDocument;
   readonly sandboxUser: string;
+  readonly runtime: PolicyControlPlane.PolicyRuntime | null;
   readonly supportsLockedModel: boolean;
 }) => Effect.Effect<{ readonly document: ManagedPolicyDocument }>;
 
@@ -241,15 +242,16 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
         .handle(
           "getPolicy",
           Effect.fn("PolicyHttp.getPolicy")(function* ({ params, headers }) {
-            const stored = yield* service
-              .getOrgPolicy(params.orgId)
-              .pipe(Effect.catch(toHttpError));
             const { sandboxUser } = yield* PolicyPrincipal;
+            const stored = yield* service
+              .getOrgPolicy(params.orgId, !!sandboxUser && !!overlayReadPolicy)
+              .pipe(Effect.catch(toHttpError));
             const { document } =
               sandboxUser && overlayReadPolicy
                 ? yield* overlayReadPolicy({
                     orgId: params.orgId,
                     document: stored.document,
+                    runtime: stored.runtime,
                     sandboxUser,
                     supportsLockedModel:
                       headers[HOST_POLICY_CAPABILITY_HEADERS.lockedModel] === "1",

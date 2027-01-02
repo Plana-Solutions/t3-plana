@@ -1,4 +1,6 @@
 {
+  "4a15c2fb7fc2a3c7": "Kunde inte öppna appsidan.",
+  "8356ce8568c9343d": "Vissa uppladdade filer kunde inte kategoriseras. Du kan fortfarande hitta dem via filnamnet.",
   "ed4a3dd50d8cbea7": "Väntar på att en administratör ska tilldela dig en roll.",
   "284440cea306988b": "Avsluta sessioner",
   "9afdd5d465bc816d": "Häv avstängning",
@@ -9228,11 +9230,13 @@
   "d87f14c8d9a1e099": "Översikt",
   "777bcd512498bc96": "Delat med mig",
   "8c832a04815bdfdd": "Chattar",
+  "bd0120dfa7e34f57": "Chattar",
   "40dd8ed894fb6039": "Inga chattar utanför projekt.",
   "3a16e63273d7d383": "Projekt",
   "2a63e8ae6c452300": "Inga öppna projekt.",
   "9cdee20b768684da": "Ny fastighet",
   "f2308757ebc94c9d": "Fastigheter",
+  "491c0c817ff59d80": "Fastigheter",
   "98a7c1a47c931ca6": "Inga fastigheter än.",
   "c574f729548f136b": "Inga kopplade fastigheter.",
   "5a0125dd9241cdec": "Läser in…",
@@ -22991,5 +22995,11 @@
     },
     " vid det nya försöket. Filen kan ha funnits där sedan tidigare. Vill du ta med den i granskningen?"
   ],
-  "19ee56eba78b72da": "Granskningen kunde inte bekräftas. Försök igen utan att ladda upp på nytt."
+  "19ee56eba78b72da": "Granskningen kunde inte bekräftas. Försök igen utan att ladda upp på nytt.",
+  "c70050765266a99d": "Vad vill du arbeta med?",
+  "3268e3e16b93c9d4": "Alla fastigheter",
+  "1d6faa61b1e6368a": "Gemensamma filer",
+  "a387cc8ed95dee35": "Alla arbetsdokument",
+  "91f4ee8bf98a8bcd": "Släpp filer eller mappar här",
+  "89d35f96068fbc93": "Rensa urval"
 }

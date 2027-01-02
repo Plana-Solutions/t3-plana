@@ -499,6 +499,48 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await expect.element(screen.getByRole("button", { name: "Ny chatt" })).toBeEnabled();
   });
 
+  it("keeps off-page favorites navigable until the list is complete, without seeding a draft", async () => {
+    using stack = new DisposableStack();
+    const key = "plana:favorites:" + JSON.stringify([null, environmentId, APP_ID]);
+    const saved = { kind: "project", desk: "general", key: "42", title: "Older project" };
+    localStorage.setItem(
+      key,
+      JSON.stringify([{ id: JSON.stringify(["project", saved.desk, saved.key]), target: saved }]),
+    );
+    stack.defer(() => localStorage.removeItem(key));
+    const projects = Atom.make(AsyncResult.success({ items: cases, nextCursor: "more" }));
+    vi.mocked(appTool).mockImplementation((env, tool, name, args) =>
+      name === APP_ID + ".page.cases.list" ? projects : fakeAppTool(env, tool, name, args),
+    );
+    vi.mocked(useEnvironmentThreadRefs).mockReturnValue([]);
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map() as unknown as ReturnType<typeof useServerConfigs>,
+    );
+    const startThread = vi.fn();
+    vi.mocked(useNewThreadHandler).mockReturnValue(startThread);
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <SidebarProvider>
+          <PlanaProjectSidebar threads={[]} target={target} onNavigate={vi.fn()} />
+        </SidebarProvider>
+      </AppAtomRegistryProvider>,
+    );
+    const favorite = screen.getByRole("link", { name: saved.title });
+    await expect
+      .element(favorite)
+      .toHaveAttribute("href", expect.stringContaining(app.showCaseTool));
+    await favorite.click();
+    await vi.waitFor(() =>
+      expect(screen.router!.state.location.search).toMatchObject({
+        args: { desk: saved.desk, key: saved.key },
+      }),
+    );
+    expect(startThread).not.toHaveBeenCalled();
+    appAtomRegistry.set(projects, AsyncResult.success({ items: cases, nextCursor: "" }));
+    await expect.element(favorite).not.toBeInTheDocument();
+  });
+
   it("keeps pages shut without permission to operate", async () => {
     vi.mocked(appTool).mockImplementation(fakeAppTool);
     vi.mocked(useEnvironmentThreadRefs).mockReturnValue(

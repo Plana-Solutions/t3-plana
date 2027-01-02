@@ -14,10 +14,12 @@ import * as Redacted from "effect/Redacted";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 
-import { applyAiGatewayPolicy } from "./aiGateway.ts";
+import { applyAiGatewayPolicy, gatewayProfile } from "./aiGateway.ts";
+import { checkPolicy } from "./policyRollout.ts";
 import { PlanaTokenRejected } from "./auth/planaToken.ts";
 import type { OrgRole } from "@t3tools/shared/planaRoles";
 import * as PolicyHttp from "./http.ts";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { signProjectFilesToken } from "./projectFiles.ts";
 import { loadExecutorConnections } from "./provisioning/workflow.ts";
 import { signSandboxBackupToken } from "./sandboxBackup.ts";
@@ -77,7 +79,14 @@ const servePolicy = Effect.fn(function* (auth: Partial<PolicyHttp.PolicyHttpAuth
         ...(etag !== undefined && { "if-match": etag }),
       },
     });
-  return { request, read, write, storage: Context.get(services, PolicyStorage) };
+  return {
+    fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+      handler(new Request(input, init), context),
+    request,
+    read,
+    write,
+    storage: Context.get(services, PolicyStorage),
+  };
 });
 
 const makePlanaVerifier =
@@ -214,7 +223,11 @@ it.effect(
           }),
         },
       };
-      const { request, read, write, storage } = yield* servePolicy(auth);
+      const { request, read, write, storage, fetch } = yield* servePolicy(auth);
+      yield* checkPolicy("https://policy.plana.local").pipe(
+        Effect.provide(FetchHttpClient.layer),
+        Effect.provideService(FetchHttpClient.Fetch, fetch),
+      );
       const admin = "acme-admin-jwt";
       assert.equal((yield* read("acme")).status, 401);
       assert.equal((yield* read("new-org", "policy-hmac-signing-key")).status, 401);
@@ -223,7 +236,7 @@ it.effect(
       assert.equal(started.status, 200);
       assert.equal(started.headers.get("x-policy-version"), "0");
       assert.deepEqual(yield* Effect.promise(() => started.json()), STARTING_ORG_POLICY);
-      assert.isNull(yield* storage.getPolicy("new-org"));
+      assert.isNull((yield* storage.getPolicy("new-org", false)).policy);
       assert.deepEqual(yield* storage.listAuditLog("new-org", 10), []);
 
       const acmeRead0 = yield* read("acme", admin);
@@ -620,10 +633,11 @@ it.effect(
           Effect.sync(() => ({
             document: applyAiGatewayPolicy(document, {
               accountId: "cf-acct-1",
-              gatewayId: "plana",
+              gatewayId: "plana-prod",
               gatewayToken,
               orgId,
-              anthropic: true,
+              profile: gatewayProfile("prod"),
+              claudeRoute: { kind: "gateway" },
               supportsLockedModel,
             }),
           })),
@@ -649,7 +663,10 @@ it.effect(
       assert.notEqual(sandboxEtagV1, adminEtag);
       const sandboxBody = yield* Effect.promise(() => sandboxRead.text());
       assert.include(sandboxBody, `cf-aig-authorization: Bearer ${gatewayToken}`);
-      assert.include(sandboxBody, String.raw`cf-aig-metadata: {\"orgId\":\"acme\"}`);
+      assert.include(
+        sandboxBody,
+        String.raw`cf-aig-metadata: {\"orgId\":\"acme\",\"environment\":\"prod\",\"app\":\"t3\",\"harness\":\"claude\"}`,
+      );
 
       for (const claims of [member, { ...member, environmentId: "env-laptop" }]) {
         const token = yield* signPolicyReadToken(policySigningKey, claims);
@@ -731,7 +748,7 @@ it("locks Executor without overriding the organization’s app visibility policy
   }
 });
 
-it.effect("each organization's sandboxes get only their own scoped Executor connection", () =>
+it.effect("CPAMP routing preserves each sandbox's organization-scoped Executor connection", () =>
   Effect.gen(function* () {
     const policySigningKey = Redacted.make("policy-hmac-signing-key");
     const members = new Set(["user_acme", "user_beta", "user_gamma"]);
@@ -750,7 +767,25 @@ it.effect("each organization's sandboxes get only their own scoped Executor conn
             url: "https://executor.example/mcp",
             connections,
           });
-          return { document: applyPlanaReadOverlay(document, { executor }) };
+          return {
+            document: applyAiGatewayPolicy(
+              applyPlanaReadOverlay(document, executor === undefined ? {} : { executor }),
+              {
+                orgId,
+                accountId: "account",
+                gatewayId: "gateway",
+                gatewayToken: "unused",
+                profile: gatewayProfile("dev"),
+                supportsLockedModel: true,
+                claudeRoute: {
+                  kind: "proxy",
+                  baseUrl: "https://cpa-public.planasolutions.ai",
+                  key: Redacted.make("test-key"),
+                  headers: Redacted.make("Access: test"),
+                },
+              },
+            ),
+          };
         }),
     };
     const { read } = yield* servePolicy(auth);
@@ -767,10 +802,9 @@ it.effect("each organization's sandboxes get only their own scoped Executor conn
     const acmeToken = yield* sandboxToken("acme");
     const acme = yield* read("acme", acmeToken);
     assert.equal(acme.status, 200);
-    assert.equal(
-      connectionUrl(yield* Effect.promise(() => acme.json())),
-      "https://executor.example/mcp?connection=acme-id",
-    );
+    const body = yield* Effect.promise(() => acme.json());
+    assert.include(JSON.stringify(body), "https://cpa-public.planasolutions.ai");
+    assert.equal(connectionUrl(body), "https://executor.example/mcp?connection=acme-id");
 
     const beta = yield* read("beta", yield* sandboxToken("beta"));
     assert.equal(

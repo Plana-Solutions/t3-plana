@@ -274,6 +274,7 @@ import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrom
 import { McpAppPagesSidebarGroup } from "../mcpAppPages/McpAppPagesSidebarGroup";
 import {
   PlanaDrafts,
+  PlanaFileLinks,
   PlanaProjectSidebar,
   PlanaSharedChats,
   usePlanaNewChat,
@@ -4013,7 +4014,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
         </SidebarGroup>
       </SidebarContent>
-      <SidebarChromeFooter />
+      {plana?.app && (
+        <PlanaFileLinks
+          target={{ ...plana, app: plana.app }}
+          onNavigate={() => {
+            if (isMobile) setOpenMobile(false);
+          }}
+        />
+      )}
+      <SidebarChromeFooter showSettingsLabel={plana !== null} />
     </SidebarFolderDrop>
   );
 }

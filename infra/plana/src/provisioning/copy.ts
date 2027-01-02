@@ -18,6 +18,7 @@ const workspace = Schema.decodeUnknownEffect(
   Schema.Struct({ revision: Schema.Struct({ commit: Schema.NonEmptyString }), files }),
 );
 const created = Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.NonEmptyString }));
+const legacyOrigins = ["prod", "staging", "dev"].map(policyOrigin);
 const managed = Schema.decodeUnknownEffect(
   Schema.Struct({
     apps: Schema.Array(
@@ -46,6 +47,7 @@ export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, 
     api: string;
     key: string;
     displayName?: string;
+    requireLegacyPolicy?: boolean;
     stage?: "dev" | "staging" | "prod";
     source: string;
     commit: string;
@@ -87,12 +89,16 @@ export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, 
   const running = yield* deployment(yield* request(root + "/" + source + "/source"));
   if (running.id !== base.hostDeployment || running.sourceCommit !== commit)
     return yield* Effect.fail("Base deployment changed");
+  // Only pinned legacy copies used a one-line policy.ts. Settings-based copies stay byte-identical.
+  const policy = running.files.find((file) => file.path === "policy.ts" && !file.encoding);
+  const legacy = legacyOrigins.find(
+    (origin) => policy?.content.trim() === `export const policyOrigin = "${origin}";`,
+  );
+  if (input.requireLegacyPolicy && !legacy)
+    return yield* Effect.fail("Incompatible property template");
   const snapshotFiles = running.files.map((file) =>
-    file.path === "policy.ts" && input.stage && input.stage !== "prod"
-      ? {
-          ...file,
-          content: file.content.replace(policyOrigin("prod"), policyOrigin(input.stage)),
-        }
+    input.stage && legacy && file === policy
+      ? { ...file, content: file.content.replace(legacy, policyOrigin(input.stage)) }
       : file,
   );
   const pinned = byPath(snapshotFiles);

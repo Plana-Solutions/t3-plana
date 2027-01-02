@@ -1,11 +1,17 @@
 import appCss from "../index.css?inline";
 import { EnvironmentId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../test/render";
 import { SidebarProvider } from "../components/ui/sidebar";
+import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
+import { usePropertyPageActions } from "./usePropertyPageActions";
+import { categorizeUploads } from "./categorizeUploads";
+import { onPropertyCreated } from "./propertyEnrichment";
 import { FolderImport } from "./FolderImport";
 
+vi.mock("./categorizeUploads", () => ({ categorizeUploads: vi.fn(async () => 0) }));
+vi.mock("./propertyEnrichment", () => ({ onPropertyCreated: vi.fn(async () => {}) }));
 const calls = vi.hoisted(() => ({ intake: vi.fn(), start: vi.fn() }));
 vi.mock("./policyApiUrl", () => ({ resolvePolicyApiUrl: () => "https://policy.example.org" }));
 vi.mock("../auth/planaAuthConfig", () => ({ isPlanaAuthConfigured: () => true }));
@@ -41,7 +47,9 @@ vi.mock("../state/server", async (original) => {
     ),
   };
 });
-vi.mock("../mcpAppPages/state", () => ({ mcpAppPages: { applyPagesChanged: vi.fn() } }));
+vi.mock("../mcpAppPages/state", () => ({
+  mcpAppPages: { applyPagesChanged: vi.fn(), invalidateRows: vi.fn() },
+}));
 vi.mock("../providerInstances", async (original) => ({
   ...(await original<typeof import("../providerInstances")>()),
   resolveProjectDefaultProviderModelSelection: () => ({ instanceId: "test", model: "demo" }),
@@ -131,4 +139,102 @@ it("reviews one complete folder after retry and does not start a second chat if 
     style.remove();
     vi.unstubAllGlobals();
   }
+});
+
+it("retries uploads in the saved folder without creating a second property", async () => {
+  using stack = new DisposableStack();
+  const environmentId = EnvironmentId.make("env");
+  const APP_ID = "app";
+  const enrich = vi.mocked(onPropertyCreated).mockClear();
+  stack.defer(() => enrich.mockReset());
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  stack.defer(() => style.remove());
+  await page.viewport(920, 820);
+  const events: string[] = [];
+  stack.defer(() => vi.mocked(categorizeUploads).mockReset());
+  vi.mocked(categorizeUploads).mockImplementation(async () => {
+    events.push("categorized");
+    return 0;
+  });
+  enrich.mockImplementation(async () => {
+    events.push("enriched");
+  });
+  const paths: string[] = [];
+  function CreationPage() {
+    const actions = usePropertyPageActions({
+      environmentId,
+      appId: APP_ID,
+      pageTool: APP_ID + ".show_property",
+      active: true,
+      data: { view: "new_property" },
+    });
+    return (
+      <>
+        <button
+          onClick={() =>
+            actions.afterChange(
+              APP_ID + ".properties.create",
+              {
+                id: "created",
+                title: "Fålhagen 12:3",
+                sourceFolder: "existing/property",
+                pageLink: { arguments: { id: "created" } },
+                uploadAfterCreate: true,
+              },
+              true,
+            )
+          }
+        >
+          Create
+        </button>
+        {actions.dialog}
+      </>
+    );
+  }
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <CreationPage />
+    </AppAtomRegistryProvider>,
+  );
+  await screen.getByRole("button", { name: "Create" }).click();
+  const dialog = page.getByRole("dialog");
+  const fetch = window.fetch;
+  using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
+    if (!(input instanceof URL) || input.origin !== "https://policy.example.org")
+      return fetch(input, init);
+    paths.push(input.searchParams.get("path") ?? "");
+    return new Response(null, { status: paths.length === 2 || paths.length === 3 ? 502 : 201 });
+  });
+  const input = dialog.element().querySelector<HTMLInputElement>('input[type="file"]')!;
+  await userEvent.upload(input, [new File(["1"], "one.pdf"), new File(["2"], "two.pdf")]);
+  await dialog.getByRole("button", { name: "Upload", exact: true }).click();
+  await expect.element(dialog.getByRole("alert")).toBeVisible();
+  expect(enrich).not.toHaveBeenCalled();
+  await dialog.getByRole("button", { name: "Retry" }).click();
+  await expect.element(dialog.getByRole("alert")).toBeVisible();
+  await dialog.getByRole("button", { name: "Remove two.pdf" }).click();
+  await userEvent.upload(input, [new File(["replacement"], "two.pdf")]);
+  const indexing = Promise.withResolvers<void>();
+  stack.defer(() => indexing.resolve());
+  vi.mocked(categorizeUploads).mockImplementationOnce(async () => {
+    await indexing.promise;
+    events.push("categorized");
+    return 0;
+  });
+  await dialog.getByRole("button", { name: "Upload", exact: true }).click();
+  await vi.waitFor(() => expect(categorizeUploads).toHaveBeenCalledTimes(2));
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(enrich).not.toHaveBeenCalled();
+  indexing.resolve();
+  await vi.waitFor(() => expect(enrich).toHaveBeenCalledOnce());
+  expect(paths).toEqual([
+    "existing/property/one.pdf",
+    "existing/property/two.pdf",
+    "existing/property/two.pdf",
+    expect.stringMatching(/^existing\/property\/[\da-f-]+-two\.pdf$/),
+  ]);
+  expect(events).toEqual(["categorized", "categorized", "enriched"]);
 });

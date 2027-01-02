@@ -163,7 +163,8 @@ Each entry names the fork's tests that prove it. Run each one from its package d
 - **Apps supply sidebar collections.** Generic app rows can group records and open a creation form on a read-only page of the same app. An inbox or checklist needs no property tools. A read-only `list_items` requiring `rowId` runs only for saved links scoped to that app ("resolves saved rows by ID without listing them on the sidebar"). See `apps/server/src/mcpApps/McpAppPages.test.ts` ("lists pages, sidebar pages and list_items rows") and `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx` ("drills into a project").
 - **Folder review.** On apps with both intake tools, members can request one private review
   of new files. A conflict after a lost response asks whether to include the file. Retrying the
-  acknowledgement keeps the same chat. `apps/web/src/plana/FolderImport.browser.test.tsx`.
+  acknowledgement keeps the same chat. Property upload retries reuse the saved folder.
+  Classification finishes before enrichment even when the dialog closes. `apps/web/src/plana/FolderImport.browser.test.tsx`.
 - **Project chats follow the case.** Opening a case through an app link or restoring a project page
   from its URL selects the same app, desk and case in the sidebar. Property pages leave that
   selection intact. `apps/web/src/mcpAppPages/framePool.test.ts` and
@@ -181,7 +182,9 @@ Each entry names the fork's tests that prove it. Run each one from its package d
 - **Executor owns project and property changes.** Creation and Trash open read-only overview
   forms. The app handles linking, renaming, closing, archiving, deletion and recovery.
   T3 keeps linked chats and files accessible and blocks new chats for deleted projects.
-  `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`.
+  A saved project outside the loaded list opens an app link without creating a draft.
+  Compact project views use separate documents and leave the full page in its frame.
+  `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx` and `apps/web/src/mcpAppPages/state.test.ts`.
 - **Project files open in the right panel.** Previewing a file from a project needs no
   chat. The file key, app, desk and case identify the selection. Only a matching Executor
   response can supply the file context for a message.

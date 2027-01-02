@@ -28,7 +28,7 @@ describe("OrgPolicyObject SQLite storage", () => {
         } as unknown as Effect.Success<typeof OrgPolicyObject.OrgPolicyObject>;
 
         const layer = policyLayer.pipe(
-          Layer.provide(OrgPolicyObject.layerPolicyStorage(fakeObjects, testRuntime)),
+          Layer.provide(OrgPolicyObject.layerPolicyStorage(fakeObjects, testRuntime, () => "dev")),
         );
 
         yield* Effect.gen(function* () {
@@ -152,6 +152,12 @@ it.effect("activates only a newer runtime for the same company outside the edita
     assert.isFalse(yield* handler.activate({ ...runtime, version: 1 }, grant));
     assert.isFalse(yield* handler.activate({ ...runtime, orgId: "south", version: 3 }, grant));
     assert.isFalse(yield* handler.activate({ ...runtime, stage: "prod", version: 3 }, grant));
+    assert.deepEqual(yield* handler.getScopedPolicy(runtime.orgId, runtime.stage), {
+      policy: null,
+      runtime: { connection: runtime.executor.connection, hasWorkspaceGrant: true },
+    });
+    assert.isNull((yield* handler.getScopedPolicy("south", runtime.stage)).runtime);
+    assert.isNull((yield* handler.getScopedPolicy(runtime.orgId, "prod")).runtime);
     assert.isNull(yield* handler.getPolicy());
     assert.deepEqual(yield* handler.listAuditLog(10), []);
     assert.deepEqual(yield* (yield* makeHandler).getRuntime(), {

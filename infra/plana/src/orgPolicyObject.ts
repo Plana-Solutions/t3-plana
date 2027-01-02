@@ -14,6 +14,7 @@ import { executorMcpResource, executorNextOrigin, Runtime } from "./provisioning
 import {
   PolicyStorage,
   PolicyStoreError,
+  type PolicyRead,
   type WritePolicyAndAuditInput,
   type WritePolicyAndAuditOutcome,
 } from "./service.ts";
@@ -35,6 +36,7 @@ export class OrgPolicyObject extends Cloudflare.DurableObject<
     ) => Call<{ resource: string; access: string } | null>;
     readonly activate: (runtime: Runtime, grant: WorkspaceGrant) => Call<boolean>;
     readonly getPolicy: () => Call<StoredOrgPolicy | null>;
+    readonly getScopedPolicy: (orgId: string, stage: string) => Call<PolicyRead>;
     readonly writePolicyAndAudit: (
       input: WritePolicyAndAuditInput,
     ) => Call<WritePolicyAndAuditOutcome>;
@@ -63,17 +65,33 @@ export const makeOrgPolicyHandler = Effect.fn("OrgPolicyObject.makeHandler")(fun
   const lock = yield* Semaphore.make(1);
   const resourceFor = (runtime: Runtime) =>
     executorMcpResource(executorNextOrigin, runtime.executor.connection);
+  const getPolicy = Effect.fn("OrgPolicyObject.getPolicy")(function* () {
+    const [row] = yield* query<{
+      readonly orgId: string;
+      readonly version: number;
+      readonly etag: string;
+      readonly documentJson: string;
+      readonly updatedBy: string;
+      readonly updatedAt: string;
+    }>(
+      "SELECT org_id AS orgId, version, etag, document_json AS documentJson, updated_by AS updatedBy, updated_at AS updatedAt FROM org_policy WHERE id = 1",
+    );
+    if (!row) return null;
+    const { documentJson, ...rest } = row;
+    return { ...rest, document: yield* decodeStoredPolicyJson(documentJson) };
+  }, Effect.orDie);
   return {
     getRuntime,
     workspaceAccess: Effect.fn("OrgPolicyObject.workspaceAccess")(
       function* (orgId: string, stage: string) {
-        const runtime = yield* getRuntime();
-        if (!runtime || runtime.orgId !== orgId || runtime.stage !== stage) return null;
-        const [row] = yield* query<{ data: string }>(
-          "SELECT data FROM workspace_grant WHERE id=1 AND version=?",
-          runtime.version,
+        const [row] = yield* query<{ config: string; version: number; data: string }>(
+          `SELECT r.config, r.version, g.data FROM company_runtime r
+           JOIN workspace_grant g ON g.id=r.id AND g.version=r.version WHERE r.id=1`,
         );
         if (!row) return null;
+        const runtime = yield* decodeRuntime(row.config);
+        if (runtime.orgId !== orgId || runtime.stage !== stage || runtime.version !== row.version)
+          return null;
         let grant = yield* decodeGrant(row.data);
         if (grant.resource !== resourceFor(runtime)) return null;
         const now = yield* Clock.currentTimeMillis;
@@ -131,21 +149,22 @@ export const makeOrgPolicyHandler = Effect.fn("OrgPolicyObject.makeHandler")(fun
       lock.withPermits(1),
       Effect.orDie,
     ),
-    getPolicy: Effect.fn("OrgPolicyObject.getPolicy")(function* () {
-      const [row] = yield* query<{
-        readonly orgId: string;
-        readonly version: number;
-        readonly etag: string;
-        readonly documentJson: string;
-        readonly updatedBy: string;
-        readonly updatedAt: string;
-      }>(
-        "SELECT org_id AS orgId, version, etag, document_json AS documentJson, updated_by AS updatedBy, updated_at AS updatedAt FROM org_policy WHERE id = 1",
-      );
-      if (!row) return null;
-      const { documentJson, ...rest } = row;
-      return { ...rest, document: yield* decodeStoredPolicyJson(documentJson) };
-    }, Effect.orDie),
+    getPolicy,
+    getScopedPolicy: Effect.fn("OrgPolicyObject.getScopedPolicy")(function* (
+      orgId: string,
+      stage: string,
+    ) {
+      const policy = yield* getPolicy();
+      const current = yield* getRuntime();
+      if (current?.orgId !== orgId || current.stage !== stage) return { policy, runtime: null };
+      return {
+        policy,
+        runtime: {
+          connection: current.executor.connection,
+          hasWorkspaceGrant: current.hasWorkspaceGrant,
+        },
+      };
+    }),
 
     writePolicyAndAudit: Effect.fn("OrgPolicyObject.writePolicyAndAudit")(function* (
       input: WritePolicyAndAuditInput,
@@ -232,6 +251,7 @@ export const euOrgObjects = (objects: Effect.Success<typeof OrgPolicyObject>) =>
 export const layerPolicyStorage = (
   objects: Effect.Success<typeof OrgPolicyObject>,
   runtimeContext: Alchemy.BaseRuntimeContext,
+  runtimeStage: (orgId: string) => string | undefined,
 ) => {
   const eu = euOrgObjects(objects);
   const objectFor = (orgId: string) => eu.getByName(orgId);
@@ -254,9 +274,16 @@ export const layerPolicyStorage = (
   return Layer.succeed(
     PolicyStorage,
     PolicyStorage.of({
-      getPolicy: Effect.fn("PolicyStorage.getPolicy")((orgId) =>
-        objectFor(orgId).getPolicy().pipe(run("getPolicy")),
-      ),
+      getPolicy: Effect.fn("PolicyStorage.getPolicy")((orgId, scoped) => {
+        const stage = scoped ? runtimeStage(orgId) : undefined;
+        const object = objectFor(orgId);
+        return stage === undefined
+          ? object.getPolicy().pipe(
+              run("getPolicy"),
+              Effect.map((policy) => ({ policy, runtime: null })),
+            )
+          : object.getScopedPolicy(orgId, stage).pipe(run("getScopedPolicy"));
+      }),
       writePolicyAndAudit: Effect.fn("PolicyStorage.writePolicyAndAudit")((input) =>
         objectFor(input.orgId).writePolicyAndAudit(input).pipe(run("writePolicyAndAudit")),
       ),

@@ -16,7 +16,7 @@ import * as Response from "effect/http/HttpServerResponse";
 import { primaryRole } from "@t3tools/shared/planaRoles";
 import type { PolicyHttpAuthConfig } from "./http.ts";
 import { projectFileKey } from "./projectFiles.ts";
-import { authenticateFileRequest, Envelope } from "./provisioning/appFiles.ts";
+import { authenticateAppRequest, parseAppRequest, Envelope } from "./provisioning/appApi.ts";
 import { hmacSign, hmacVerify } from "./sandboxBackup.ts";
 
 const denied = Response.empty({ status: 403 });
@@ -67,8 +67,8 @@ export const authorizeApp = (auth: PolicyHttpAuthConfig) =>
         Effect.provideService(Request.MaxBodySize, ByteSize.kibibytes(16)),
       );
       const now = yield* Clock.currentTimeMillis;
-      const intent = yield* authenticateFileRequest(
-        message,
+      const intent = yield* authenticateAppRequest(
+        yield* parseAppRequest(message),
         signature,
         executor.app,
         executor.fileKey,

@@ -68,10 +68,11 @@ export const make = (settings: PlanaAuthSettings) => {
       },
     },
   });
-  // Better Auth also signs a relay token on get-session, independently of /token.
+  // Only HTTP callers consume the relay token header. Internal session checks discard it.
   workspaceJwt.hooks.after = workspaceJwt.hooks.after.map((hook) => ({
     ...hook,
     matcher: (ctx) => {
+      if (!ctx.request) return false;
       const session = ctx.context.session?.session;
       return !!session?.activeOrganizationId && !session.impersonatedBy && hook.matcher(ctx);
     },

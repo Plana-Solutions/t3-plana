@@ -59,6 +59,7 @@ import {
   startProjectChat,
 } from "../plana/projectChat";
 import { projectFromPage, findPropertyApp, type PropertyApp } from "../plana/projectSidebar.logic";
+import { usePropertyPageActions } from "../plana/usePropertyPageActions";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useEnvironmentQuery } from "../state/query";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
@@ -80,16 +81,6 @@ import { mcpAppPages, mcpAppPagesConnectionKey } from "./state";
 
 const NO_ARGUMENTS = {};
 const NO_HIDDEN_APPS: ReadonlyArray<string> = [];
-const isPropertyPage = Schema.is(
-  Schema.Struct({
-    view: Schema.Literal("property"),
-    property: Schema.Struct({
-      id: Schema.NonEmptyString,
-      title: Schema.String,
-      sourceFolder: Schema.NonEmptyString,
-    }),
-  }),
-);
 const isContext = Schema.is(McpAppContextObject);
 const hasPageTarget = Schema.is(
   Schema.Struct({
@@ -103,7 +94,8 @@ function pageMessagePrompt(text: string, appId: string, context: string | null) 
   return `${text}\n\n${fence}${appId}\n${context}\n${fence}`;
 }
 
-function PooledPage({
+export function McpAppPageFrame({
+  inline = false,
   entry,
   chatActions,
   actions,
@@ -113,7 +105,8 @@ function PooledPage({
   state,
   hidden,
 }: {
-  readonly entry: PooledPageFrame;
+  readonly inline?: boolean;
+  readonly entry: Omit<PooledPageFrame, "lastUsed">;
   readonly chatActions: ReturnType<typeof useProjectChatActions>;
   readonly actions: HTMLDivElement | null;
   readonly active: boolean;
@@ -155,11 +148,13 @@ function PooledPage({
     provider && (pageTool === provider.showCaseTool || pageTool === `${appId}.show_files`);
   const source = toolCall.arguments;
   const project = active && isContext(source) ? pageProject(pageTool, source) : undefined;
-  const [upload, setUpload] = useState<{ id: string; folder: string; title: string } | null>(null);
-  const data = toolCall.result.structuredContent;
-  const property = active && propertyPage && isPropertyPage(data) ? data.property : null;
-  if (upload && (property?.id !== upload.id || property.sourceFolder !== upload.folder))
-    setUpload(null);
+  const propertyActions = usePropertyPageActions({
+    environmentId,
+    appId,
+    pageTool,
+    active: active && propertyPage,
+    data: toolCall.result.structuredContent,
+  });
   const beginPageNavigation = () => {
     const navigationCurrent = beginProjectNavigation(
       router,
@@ -183,7 +178,10 @@ function PooledPage({
   };
   const handlers: McpAppFrameHandlers = {
     ...(managed ? { authorizeApp } : {}),
-    ...(projectFiles ? { experimentalCapabilities: { "plana/project-file-preview": {} } } : {}),
+    experimentalCapabilities: {
+      ...(projectFiles ? { "plana/project-file-preview": {} } : {}),
+      ...(propertyPage && propertyActions.canCreate ? { "plana/create-result": {} } : {}),
+    },
     sendMessage: async (text, stillCurrent) => {
       if (isConfirmDialogActive()) {
         throw new McpAppHostRefusal({ message: "Another message is waiting for approval." });
@@ -230,9 +228,12 @@ function PooledPage({
           : null;
       setSelection({ toolCall, record, text: parsed.text });
     },
-    afterChange: () => {
+    afterChange: (name, result, samePage) => {
+      const opened =
+        managed && propertyActions.afterChange(name, result.structuredContent, samePage);
+
       // The project header shares its data with the case frame, even without a webhook.
-      if ((propertyPage && !property) || isCasePage(pageTool, source)) {
+      if ((propertyPage && !propertyActions.property && !opened) || isCasePage(pageTool, source)) {
         mcpAppPages.applyPagesChanged(appAtomRegistry, environmentId, { app: appId });
       } else {
         mcpAppPages.invalidateRows(appAtomRegistry, environmentId, appId);
@@ -245,10 +246,7 @@ function PooledPage({
           throw new McpAppHostRefusal({ message: "The app is in the background." });
         }
       };
-      if (property && url === "ui://plana/upload/" + encodeURIComponent(property.id)) {
-        setUpload({ id: property.id, folder: property.sourceFolder, title: property.title });
-        return;
-      }
+      if (propertyPage && propertyActions.openUpload(url)) return;
       let target = resolveMcpAppPageLink(state, url, pageTool, hidden);
       if (target && "rowApps" in target) {
         const rows = await loadRows({ environmentId, input: target });
@@ -328,15 +326,9 @@ function PooledPage({
             actions,
           )
         : null}
-      {upload && property?.id === upload.id && property.sourceFolder === upload.folder && (
-        <FolderImport
-          key={upload.id}
-          environmentId={environmentId}
-          app={appId}
-          destination={{ ...upload, close: () => setUpload(null) }}
-        />
-      )}
+      {propertyActions.dialog}
       <McpAppFrameView
+        fitContent={inline}
         // Capabilities are negotiated once per document, including after policy recovery.
         key={managed ? "managed" : "standard"}
         environmentId={environmentId}
@@ -401,9 +393,9 @@ export function McpAppPageView({
   const hidden = settings?.mcpAppPages.hidden ?? NO_HIDDEN_APPS;
   const executorApps =
     canOperate && state?._tag === "ready" && state.server === EXECUTOR_MCP_SERVER ? state.apps : [];
-  const propertyApp = findPropertyApp(executorApps.filter((app) => !hidden.includes(app.id)));
-  const managedPropertyAppId =
-    hosted && isManagedExecutor(settings, policy) ? findPropertyApp(executorApps)?.id : undefined;
+  const visibleApps = executorApps.filter((app) => !hidden.includes(app.id));
+  const propertyApp = findPropertyApp(visibleApps, pageAppId(pageTool));
+  const managedExecutor = hosted && isManagedExecutor(settings, policy);
   const found = findPage(state, pageTool);
   const appHidden = hidden.includes(pageAppId(pageTool));
   const row =
@@ -590,6 +582,10 @@ export function McpAppPageView({
         )}
         {visiblePool.map((entry) => {
           const visible = !background && shown && poolKey(entry) === wantKey;
+          // A background frame keeps its own capabilities while another app is active.
+          const provider = visible
+            ? propertyApp
+            : findPropertyApp(visibleApps, pageAppId(entry.pageTool));
           return (
             <div
               key={frameKey(entry)}
@@ -600,15 +596,15 @@ export function McpAppPageView({
                 visible && switchingInPlace && "opacity-70 transition-opacity duration-150",
               )}
             >
-              <PooledPage
+              <McpAppPageFrame
                 actions={
                   visible && canOperate && (activeMatches || openResult.isSuccess) ? actions : null
                 }
                 entry={entry}
                 chatActions={chatActions}
                 active={visible && !switchingInPlace}
-                managedPropertyAppId={managedPropertyAppId}
-                propertyApp={propertyApp}
+                managedPropertyAppId={managedExecutor ? provider?.id : undefined}
+                propertyApp={provider}
                 state={state}
                 hidden={hidden}
               />

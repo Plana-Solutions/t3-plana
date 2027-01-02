@@ -79,6 +79,7 @@ export interface SandboxBootDeps {
   ) => Effect.Effect<void, SandboxBootStepError>;
   readonly syncFiles: (
     target: SandboxBackupCredentials,
+    mode: "periodic" | "shutdown",
   ) => Effect.Effect<void, SandboxBootStepError>;
   readonly runCommand: (input: CommandSpec) => Effect.Effect<void, SandboxBootStepError>;
   readonly probeServerReady: (port: number) => Effect.Effect<boolean>;
@@ -221,18 +222,18 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
     if (managed) yield* Deferred.succeed(replicaTarget, initial);
     else yield* replicate(initial);
     let target = initial;
-    const sync = Effect.gen(function* () {
+    const sync = Effect.fn("SandboxBoot.syncFiles")(function* (mode: "periodic" | "shutdown") {
       target = yield* refresh.pipe(Effect.orElseSucceed(() => target));
       yield* deps
-        .syncFiles(target)
+        .syncFiles(target, mode)
         .pipe(
           Effect.catch((error) =>
-            Effect.logWarning("Periodic R2 file sync failed.", { detail: error.detail }),
+            Effect.logWarning("R2 file sync failed.", { mode, detail: error.detail }),
           ),
         );
     });
-    yield* Effect.addFinalizer(() => sync);
-    yield* sync.pipe(Effect.schedule(Schedule.spaced("60 seconds")), Effect.forkScoped);
+    yield* Effect.addFinalizer(() => sync("shutdown"));
+    yield* sync("periodic").pipe(Effect.schedule(Schedule.spaced("60 seconds")), Effect.forkScoped);
   });
 
   let booted = false;
@@ -347,7 +348,8 @@ const makeLiveDeps = Effect.fn("SandboxBoot.makeLiveDeps")(function* (stateDir: 
       );
     }),
     restoreFiles: (credentials) => backup.restore(credentials).pipe(Effect.mapError(mapSyncError)),
-    syncFiles: (credentials) => backup.sync(credentials).pipe(Effect.mapError(mapSyncError)),
+    syncFiles: (credentials, mode) =>
+      backup.sync(credentials, mode).pipe(Effect.mapError(mapSyncError)),
     runCommand: Effect.fn("SandboxBoot.restore")(function* ({ command, args, env }) {
       const fail = (detail: string) =>
         new SandboxBootStepError({ reason: "backup_restore_failed", detail });

@@ -289,12 +289,15 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
   const copyKey = "COPY_" + id.toUpperCase();
   const intent = yield* secret(copyKey);
   const profile = input.outcomeProfile;
-  if (profile && !expected && !intent) {
+  let requireLegacyPolicy = false;
+  if (!expected && !intent) {
     // Check compatibility before recording a copy intent that cannot be replayed.
     setStep("settings");
     const { settings } = yield* decodeSettings(yield* admin(settingsPath(source)));
+    requireLegacyPolicy = !settings.some((s) => s.name === "PLANA_POLICY_STAGE");
     if (
-      !settings.some((s) => s.name === "ASSESSMENT_OUTCOMES" && s.kind === "text") ||
+      (profile && !settings.some((s) => s.name === "ASSESSMENT_OUTCOMES" && s.kind === "text")) ||
+      settings.some((s) => s.name === "PLANA_POLICY_STAGE" && s.kind !== "text") ||
       !settings.some((s) => s.name === "PLANA_FILE_SIGNING_SEED" && s.kind === "generated")
     )
       return yield* Effect.fail("Incompatible property template");
@@ -306,6 +309,7 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
     source,
     commit,
     expected: expected ?? undefined,
+    requireLegacyPolicy,
     stage,
     ...(input.displayName ? { displayName: input.displayName } : {}),
     intent,
@@ -320,20 +324,29 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
     return acl;
   });
   let acl = yield* readAcl;
-  if (profile) {
-    setStep("settings");
-    const path = settingsPath(copy.id);
-    const readProfile = Effect.gen(function* () {
-      const { settings } = yield* decodeSettings(yield* admin(path));
-      return settings.find((s) => s.name === "ASSESSMENT_OUTCOMES");
-    });
-    let field = yield* readProfile;
-    if (!expected && field?.kind === "text" && !field.set) {
-      yield* admin(path + "/ASSESSMENT_OUTCOMES", { value: profile }, "PUT");
-      field = yield* readProfile;
+  setStep("settings");
+  const configPath = settingsPath(copy.id);
+  const readSettings = Effect.gen(function* () {
+    return (yield* decodeSettings(yield* admin(configPath))).settings;
+  });
+  let settings = yield* readSettings;
+  for (const [name, value] of [
+    ["PLANA_POLICY_STAGE", stage],
+    ["ASSESSMENT_OUTCOMES", profile],
+  ] as const) {
+    if (!value) continue;
+    const field = settings.find((s) => s.name === name);
+    if (!field && name === "PLANA_POLICY_STAGE") continue;
+    const actual = name === "PLANA_POLICY_STAGE" ? field?.value?.trim() : field?.value;
+    if (field?.kind !== "text" || (field.set ? actual !== value : expected !== null))
+      return yield* Effect.fail("Unexpected app setting " + name);
+    if (!field.set) {
+      yield* admin(configPath + "/" + name, { value }, "PUT");
+      settings = yield* readSettings;
+      const saved = settings.find((s) => s.name === name);
+      if (saved?.kind !== "text" || !saved.set || saved.value !== value)
+        return yield* Effect.fail("Unexpected app setting " + name);
     }
-    if (field?.kind !== "text" || !field.set || field.value !== profile)
-      return yield* Effect.fail("Wrong assessment profile");
   }
 
   setStep("audience");

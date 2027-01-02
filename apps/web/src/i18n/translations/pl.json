@@ -1,4 +1,6 @@
 {
+  "4a15c2fb7fc2a3c7": "Could not open app page.",
+  "8356ce8568c9343d": "Nie udało się przypisać kategorii do niektórych przesłanych plików. Nadal możesz je znaleźć po nazwie.",
   "ed4a3dd50d8cbea7": "Oczekiwanie na przypisanie roli przez administratora.",
   "284440cea306988b": "Zakończ sesje",
   "9afdd5d465bc816d": "Odblokuj użytkownika",
@@ -10225,11 +10227,13 @@
   "d87f14c8d9a1e099": "Overview",
   "777bcd512498bc96": "Udostępnione mi",
   "8c832a04815bdfdd": "Chats",
+  "bd0120dfa7e34f57": "Chats",
   "40dd8ed894fb6039": "No chats outside a project.",
   "3a16e63273d7d383": "Projects",
   "2a63e8ae6c452300": "No open projects.",
   "9cdee20b768684da": "Nowa nieruchomość",
   "f2308757ebc94c9d": "Properties",
+  "491c0c817ff59d80": "Properties",
   "98a7c1a47c931ca6": "No properties yet.",
   "c574f729548f136b": "No linked properties.",
   "5a0125dd9241cdec": "Wczytywanie…",
@@ -24783,5 +24787,11 @@
     },
     ". Być może istniał już wcześniej. Uwzględnić go w przeglądzie?"
   ],
-  "19ee56eba78b72da": "Nie udało się potwierdzić przeglądu. Spróbuj ponownie bez przesyłania plików."
+  "19ee56eba78b72da": "Nie udało się potwierdzić przeglądu. Spróbuj ponownie bez przesyłania plików.",
+  "c70050765266a99d": "Nad czym chcesz pracować?",
+  "3268e3e16b93c9d4": "Wszystkie nieruchomości",
+  "1d6faa61b1e6368a": "Pliki udostępnione",
+  "a387cc8ed95dee35": "Wszystkie dokumenty robocze",
+  "91f4ee8bf98a8bcd": "Upuść tutaj pliki lub foldery",
+  "89d35f96068fbc93": "Wyczyść wybór"
 }

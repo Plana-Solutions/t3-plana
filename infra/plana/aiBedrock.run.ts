@@ -26,8 +26,11 @@ export default Alchemy.Stack(
   },
   Effect.gen(function* () {
     const { stage } = yield* Alchemy.Stack;
+    if (stage !== "prod") {
+      return yield* Effect.die("Bedrock is only available on the production gateway.");
+    }
     const { accountId, region } = yield* AWS.AWSEnvironment.current;
-    const gateway = yield* Cloudflare.AI.Gateway.ref("PlanaAiGateway", { stack: "PlanaPolicy" });
+    const gateway = yield* Cloudflare.AI.Gateway.ref("PlanaStageGateway", { stack: "PlanaPolicy" });
     const { models, budget } = yield* PlanaAiBedrockConfig;
 
     const user = yield* AWS.IAM.User("BedrockUser", {

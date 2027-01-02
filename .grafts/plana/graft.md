@@ -171,7 +171,8 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   Executor with the plan revision when editing the lead or dates (`PlanaProjectSidebar.browser.test.tsx`).
   Starting a chat there uses a bound workspace when available, or
   the environment’s scratch workspace when unbound. The first turn carries the Executor app, desk
-  and case key. A standalone MCP page can
+  and case key. Malformed optional chat shortcuts leave the project available
+  (`apps/web/src/plana/projectSidebarState.test.ts`). A standalone MCP page can
   supply a named selection for a new scratch chat. T3 keeps the chip's reopening arguments
   locally and projects the app's selection through the shared composer path.
   Returning to all projects shows unlinked chats again. Reusing a draft outside a project
@@ -182,6 +183,10 @@ Each entry names the fork's tests that prove it. Run each one from its package d
 - **Property links belong to the selected project.** Linking and unlinking send only the
   chosen property IDs to the current app, desk and case. A missing property can be created
   and linked in a single action. `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`.
+- **Property uploads follow creation.** A retry uses the saved property's folder
+  and keeps completed uploads. Even if the dialog closes during indexing, enrichment
+  starts once after classification of saved files settles. `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx`
+  ("retries uploads in the saved folder without creating a second property").
 - **Project files open in the right panel.** Previewing a file from a project needs no
   chat. The file key, app, desk and case identify the selection. Only a matching Executor
   response can supply the file context for a message.

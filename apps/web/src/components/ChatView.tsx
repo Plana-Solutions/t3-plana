@@ -340,6 +340,7 @@ import { ProjectPageFilePanel } from "../plana/ProjectPageFilePanel";
 import { projectPageFile } from "../plana/projectSidebarState";
 import { usePlanaChat } from "../plana/PlanaProjectSidebar";
 import { ChatShortcuts } from "../plana/ChatShortcuts";
+import { projectSkillShortcuts } from "../plana/ProjectSkillShortcuts";
 import { useUiSurfaces } from "../uiSurfaces";
 import { withoutHiddenKeybindings } from "../uiSurfaces.logic";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
@@ -2296,15 +2297,11 @@ export default function ChatView(props: ChatViewProps) {
       : null;
   const canvasPreview = useThreadPreviewCanvasSource(activeThreadRef, shownPreviewMiniPlayer);
   const detailsCardThread = embedded ? null : activeThreadRef;
-  const projectHome =
-    isDraftHeroState &&
-    !embedded &&
-    !planaChat?.sendBlock &&
-    planaChat?.details?.project.supportsCompactView
-      ? planaChat.details
-      : null;
+  const projectDraft =
+    isDraftHeroState && !embedded && !planaChat?.sendBlock ? planaChat?.details : null;
+  const projectHome = projectDraft?.project.supportsCompactView ? projectDraft : null;
   const shortcuts = isDraftHeroState && !embedded ? planaChat?.shortcuts : null;
-  const hasChatHome = !!projectHome || !!shortcuts;
+  const hasChatHome = !!projectHome || !!shortcuts || !!projectDraft?.project.chatShortcuts?.length;
   const showChatHome = useComposerDraftStore(
     (store) =>
       hasChatHome && !composerDraftHasUserContent(store.getComposerDraft(composerDraftTarget)),
@@ -4232,6 +4229,17 @@ export default function ChatView(props: ChatViewProps) {
                             ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
+                                renderContextActions={
+                                  showChatHome && projectDraft && !composerBannerItems.length
+                                    ? projectSkillShortcuts(
+                                        environmentId,
+                                        projectDraft.app.id,
+                                        projectDraft.app.showCaseTool,
+                                        projectDraft.project,
+                                        !clientSettingsHydrated || needsLoadBalancing,
+                                      )
+                                    : undefined
+                                }
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}
                                 multipleModelSelections={multipleModelSelections}

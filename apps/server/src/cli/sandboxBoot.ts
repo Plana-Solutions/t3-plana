@@ -96,6 +96,7 @@ export interface SandboxBootDeps {
   readonly syncFiles: (
     stateDir: string,
     target: SandboxBackupTarget,
+    mode: "periodic" | "shutdown",
   ) => Effect.Effect<void, SandboxBootStepError>;
   readonly runCommand: (input: CommandSpec) => Effect.Effect<void, SandboxBootStepError>;
   readonly probeServerReady: (port: number) => Effect.Effect<boolean>;
@@ -250,20 +251,24 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
     if (managed) yield* Deferred.succeed(replicaTarget, initial);
     else yield* replicate(initial);
     let target = initial;
-    const sync = Effect.gen(function* () {
+    const sync = Effect.fn("SandboxBoot.syncFiles")(function* (mode: "periodic" | "shutdown") {
       if (isCredentialsNearExpiry(target, yield* Clock.currentTimeMillis)) {
         target = yield* refresh.pipe(Effect.orElseSucceed(() => target));
       }
       yield* deps
-        .syncFiles(config.stateDir, target)
+        .syncFiles(config.stateDir, target, mode)
         .pipe(
           Effect.catch((error) =>
-            Effect.logWarning("Periodic R2 file sync failed.", { detail: error.detail }),
+            Effect.logWarning("R2 file sync failed.", { mode, detail: error.detail }),
           ),
         );
     });
-    yield* Effect.addFinalizer(() => sync);
-    yield* Effect.sleep("60 seconds").pipe(Effect.andThen(sync), Effect.forever, Effect.forkScoped);
+    yield* Effect.addFinalizer(() => sync("shutdown"));
+    yield* Effect.sleep("60 seconds").pipe(
+      Effect.andThen(sync("periodic")),
+      Effect.forever,
+      Effect.forkScoped,
+    );
   });
 
   let booted = false;
@@ -390,8 +395,8 @@ function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
       restoreSandboxFiles({ stateDir, credentials, httpClient, syncState }).pipe(
         Effect.mapError(mapSyncError),
       ),
-    syncFiles: (stateDir, credentials) =>
-      syncSandboxFiles({ stateDir, credentials, httpClient, syncState }).pipe(
+    syncFiles: (stateDir, credentials, mode) =>
+      syncSandboxFiles({ stateDir, credentials, httpClient, syncState, mode }).pipe(
         Effect.mapError(mapSyncError),
       ),
     runCommand: Effect.fn("SandboxBoot.restore")(function* ({ command, args, env }) {

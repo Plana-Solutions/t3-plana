@@ -8,6 +8,8 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { HttpClient, HttpClientResponse } from "effect/http";
+import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
 
 import {
   createSandboxBackupSyncState,
@@ -15,6 +17,8 @@ import {
   signS3Request,
   syncSandboxFiles,
 } from "./sandboxBackupSync.ts";
+
+vi.mock(import("node:fs"), async (original) => ({ ...(await original()) }));
 
 const TEST_CREDS: SandboxBackupCredentials = {
   AccessKeyId: "AKIA_TEST_KEY",
@@ -176,6 +180,86 @@ describe("sandboxBackupSync", () => {
           syncState,
         });
         expect(r2.requests.length).toBe(countBefore);
+      }).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer)),
+  );
+
+  it.effect("skips warm attachment reads until shutdown verifies the contents", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const stateDir = yield* fs.makeTempDirectoryScoped();
+      const path = NodePath.join(stateDir, "attachments", "file.pdf");
+      NodeFS.mkdirSync(NodePath.dirname(path));
+      NodeFS.writeFileSync(path, "old");
+      const metadata = NodeFS.lstatSync(path, { bigint: true });
+      metadata.dev = 1n;
+      metadata.ino = 2n;
+      metadata.ctimeNs = 1_000_000_001n;
+      yield* TestClock.setTime(5_000);
+      using _stat = vi.spyOn(NodeFS, "lstatSync").mockReturnValue(metadata);
+      using read = vi.spyOn(NodeFS, "readFileSync");
+      const r2 = makeFakeR2();
+      const input = {
+        stateDir,
+        credentials: TEST_CREDS,
+        syncState: createSandboxBackupSyncState(),
+        httpClient: r2.httpClient,
+      };
+      const reads = () => read.mock.calls.filter(([name]) => name === path).length;
+      yield* syncSandboxFiles(input);
+      expect(reads()).toBe(1);
+      yield* syncSandboxFiles(input);
+      expect(reads()).toBe(1);
+      NodeFS.writeFileSync(path, "new");
+      yield* syncSandboxFiles({ ...input, mode: "shutdown" });
+      expect(reads()).toBe(2);
+      expect(new TextDecoder().decode(r2.objects.get("env-1/files/attachments/file.pdf"))).toBe(
+        "new",
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer)),
+  );
+
+  it.effect(
+    "retries a replaced attachment and catches same-size rewrites with a restored mtime",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const path = NodePath.join(stateDir, "attachments", "file.tmp");
+        NodeFS.mkdirSync(NodePath.dirname(path));
+        const write = (target: string, value: string) => {
+          NodeFS.writeFileSync(target, value);
+          NodeFS.utimesSync(target, 1, 1);
+        };
+        const r2 = makeFakeR2();
+        const input = {
+          stateDir,
+          credentials: TEST_CREDS,
+          syncState: createSandboxBackupSyncState(),
+          httpClient: r2.httpClient,
+        };
+        write(path, "old");
+        yield* TestClock.setTime(Math.ceil(NodeFS.statSync(path).ctimeMs) + 3_000);
+        yield* syncSandboxFiles(input);
+        write(path + ".part", "new");
+        NodeFS.renameSync(path + ".part", path);
+        const offline = HttpClient.make((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 503 }))),
+        );
+        expect(
+          (yield* Effect.flip(syncSandboxFiles({ ...input, httpClient: offline }))).operation,
+        ).toBe("put");
+        yield* syncSandboxFiles(input);
+        const key = "env-1/files/attachments/file.tmp";
+        expect(new TextDecoder().decode(r2.objects.get(key))).toBe("new");
+
+        yield* TestClock.setTime(Math.floor(NodeFS.statSync(path).ctimeMs));
+        yield* syncSandboxFiles(input);
+        write(path, "end");
+        yield* syncSandboxFiles(input);
+        expect(new TextDecoder().decode(r2.objects.get(key))).toBe("end");
+        NodeFS.unlinkSync(path);
+        yield* syncSandboxFiles(input);
+        expect(r2.objects.has(key)).toBe(false);
       }).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer)),
   );
 

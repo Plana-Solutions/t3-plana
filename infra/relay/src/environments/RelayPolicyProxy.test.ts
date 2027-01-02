@@ -12,6 +12,28 @@ import * as RelayPolicyProxy from "./RelayPolicyProxy.ts";
 const SIGNING_KEY = Redacted.make("relay-policy-test-signing-key");
 
 describe("RelayPolicyProxy", () => {
+  it.effect("reads the selected organization only when membership leaves a choice", () =>
+    Effect.gen(function* () {
+      const reads: string[] = [];
+      const resolve = RelayPolicyProxy.makeOrgResolver(
+        (userId) =>
+          Effect.succeed({
+            organizationIds: userId === "none" ? [] : userId === "single" ? ["a"] : ["a", "b"],
+          }),
+        (userId) => {
+          reads.push(userId);
+          return Effect.succeed(userId === "valid" ? "b" : "former");
+        },
+      );
+      expect(yield* resolve("none")).toBeNull();
+      expect(yield* resolve("single")).toBe("a");
+      expect(reads).toEqual([]);
+      expect(yield* resolve("valid")).toBe("b");
+      expect(yield* resolve("stale")).toBe("a");
+      expect(reads).toEqual(["valid", "stale"]);
+    }),
+  );
+
   it.effect(
     "resolves user -> orgId, mints org-scoped HMAC token, forwards If-None-Match/ETag/304, and isolates tenants",
     () =>

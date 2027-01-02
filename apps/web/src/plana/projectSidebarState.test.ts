@@ -8,6 +8,9 @@ import { assert, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   caseDisplayKey,
+  decodeProjectCase,
+  decodeProjectCases,
+  legacyProjectLink,
   decodeProjectFileAccess,
   caseIssueKey,
   openProjectView,
@@ -17,8 +20,10 @@ import {
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { createMemoryStorage } from "../lib/storage";
 import { mcpAppEnvironment } from "../state/mcpApps";
+import { sidebarCacheKey, writeSidebarCacheValue } from "./sidebarCache";
 import {
   appTool,
+  showMoreItems,
   saveAssessment,
   projectFilesRead,
   createCaseLinkAtoms,
@@ -55,6 +60,61 @@ const succeed = () =>
   );
 
 describe("Plana project sidebar", () => {
+  it("keeps projects available when an app returns malformed optional shortcuts", () => {
+    const valid = { label: "Review", modelContext: { action: "review" } };
+    const item = {
+      ...project,
+      chatShortcuts: [
+        { ...valid, label: "" },
+        { ...valid, modelContext: { text: "a".repeat(17_000) } },
+        { ...valid, icon: null },
+      ],
+    };
+    const expected = [{ ...project, chatShortcuts: [valid] }];
+    expect(decodeProjectCase(item)).toEqual(expected);
+    expect(decodeProjectCases({ items: [item] })).toEqual(expected);
+    expect(decodeProjectCase({ ...project, chatShortcuts: null })).toEqual([project]);
+    expect(legacyProjectLink("app.show_case", { view: "case", case: item })).toEqual({
+      title: project.title,
+      arguments: { desk: project.desk, key: project.key },
+    });
+  });
+
+  it("only parses reordered cache entries during pruning and expires both formats together", () => {
+    const entries = new Map<string, string>();
+    const store: Storage = {
+      get length() {
+        return entries.size;
+      },
+      key: (index) => [...entries.keys()][index] ?? null,
+      getItem: (key) => entries.get(key) ?? null,
+      setItem: (key, value) => entries.set(key, value),
+      removeItem: (key) => entries.delete(key),
+      clear: () => entries.clear(),
+    };
+    const current = sidebarCacheKey(environmentId, "current", {});
+    const reordered = sidebarCacheKey(environmentId, "reordered", {});
+    const fresh = sidebarCacheKey(environmentId, "fresh", {});
+    const savedAt = 1_700_000_000_000;
+    const expires = savedAt + 30 * 60 * 1000;
+    writeSidebarCacheValue(store, current, "result", savedAt);
+    const raw = store.getItem(current);
+    assert.isString(raw);
+    const fallback = JSON.stringify({ value: "result", savedAt });
+    store.setItem(reordered, fallback);
+
+    using parse = vi.spyOn(JSON, "parse");
+    writeSidebarCacheValue(store, fresh, "new", expires - 1);
+    expect(store.getItem(current)).toBe(raw);
+    expect(store.getItem(reordered)).toBe(fallback);
+    expect(parse).toHaveBeenCalledWith(fallback);
+    writeSidebarCacheValue(store, fresh, "new", expires);
+    expect(parse).not.toHaveBeenCalledWith(raw);
+    expect(store.getItem(current)).toBeNull();
+    expect(store.getItem(reordered)).toBeNull();
+    expect(store.getItem(fresh)).not.toBeNull();
+  });
+
   it("uses only the selected object and project for file previews and composer context", () => {
     const path = "projects/case-1/outputs/Förslag 2.md";
     const file = { desk: "general", caseKey: "1", key: `orgs/org-1/${path}` };
@@ -124,16 +184,27 @@ describe("Plana project sidebar", () => {
     const later = projectFilesRead(environmentId, page, tool, { ...args, cursor: "next" });
     assert.isDefined(later);
     expect(later).not.toBe(first);
-    const listing = { items: [{ name: "plan.pdf" }], nextCursor: "next" };
+    const listing = {
+      items: [{ name: "plan.pdf" }],
+      nextCursor: "next",
+      supportsPropertyUpdates: true,
+    };
+    const second = { items: [{ name: "map.pdf" }] };
     const registry = AtomRegistry.make({
       initialValues: [
         [first, AsyncResult.success({ structuredContent: listing }), { skipInitialRun: true }],
+        [later, AsyncResult.success({ structuredContent: second }), { skipInitialRun: true }],
       ],
     });
     try {
       expect(registry.get(appTool(environmentId, page, tool, args))).toMatchObject({
         _tag: "Success",
         value: listing,
+      });
+      showMoreItems(registry, environmentId, page, tool, args);
+      expect(registry.get(appTool(environmentId, page, tool, args))).toMatchObject({
+        _tag: "Success",
+        value: { items: [...listing.items, ...second.items], supportsPropertyUpdates: true },
       });
     } finally {
       registry.dispose();

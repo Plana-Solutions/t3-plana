@@ -46,6 +46,7 @@ const asset = vi.hoisted(() => ({
 }));
 const commands = vi.hoisted(() => ({
   labels: [] as Array<string>,
+  pendingWrite: undefined as Promise<void> | undefined,
   readOnly: true,
   destructive: false,
 }));
@@ -59,19 +60,26 @@ const setup = (html: string, proof: string | null = DOCUMENT_PROOF) => {
 };
 
 vi.mock(import("~/state/use-atom-command"), () => ({
-  useAtomCommand: ((command: { readonly label: string }) => async () => {
-    commands.labels.push(command.label);
-    return {
-      _tag: "Success",
-      value: {
-        callable: true,
-        readOnly: commands.readOnly,
-        tool: commands.destructive ? { annotations: { destructiveHint: true } } : undefined,
-        content: [],
-        contents: [],
-      },
-    };
-  }) as never,
+  useAtomCommand: ((command: { readonly label: string }) =>
+    async (request: { input?: { readOnlyName?: string } }) => {
+      commands.labels.push(command.label);
+      if (
+        command.label === "environment-command:mcp-apps:call-tool" &&
+        !request.input?.readOnlyName &&
+        commands.pendingWrite
+      )
+        await commands.pendingWrite;
+      return {
+        _tag: "Success",
+        value: {
+          callable: true,
+          readOnly: commands.readOnly,
+          tool: commands.destructive ? { annotations: { destructiveHint: true } } : undefined,
+          content: [],
+          contents: [],
+        },
+      };
+    }) as never,
 }));
 
 vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
@@ -229,9 +237,10 @@ describe("McpAppFrameView as a page", () => {
         const ask = (id, method, params) => parent.postMessage({jsonrpc:"2.0",id,method,params},"*");
         addEventListener("message", ({data}) => {
           if (data?.id === "init") ask("loaded", "ui/update-model-context", {});
+          if (data?.id === "read") ask("first", "tools/call", {name:"items.save"});
           if (data?.id === "first") ask("second", "tools/call", {name:"items.save"});
         });
-        document.querySelector("${target}").onclick = () => ask("first", "tools/call", {name:"items.save"});
+        document.querySelector("${target}").onclick = () => ask("read", "tools/call", {name:"items.get"});
         ask("init","ui/initialize",{});
       </script>`,
           DOCUMENT_PROOF,
@@ -242,8 +251,10 @@ describe("McpAppFrameView as a page", () => {
       const updateModelContext = vi.fn(async () => {});
       const afterChange = vi.fn();
       const unsubscribe = subscribeConfirmDialogHost(() => {});
+      const write = Promise.withResolvers<void>();
+      commands.pendingWrite = write.promise;
       try {
-        await using screen = await render(
+        const renderPage = () => (
           <div style={{ height: 300 }}>
             <McpAppFrameView
               environmentId={EnvironmentId.make("environment")}
@@ -254,7 +265,12 @@ describe("McpAppFrameView as a page", () => {
                 tool: "items.show",
                 resourceUri: "ui://items/list",
               }}
-              toolCall={{ tool: { name: "items.show" }, arguments: {}, result: { content: [] } }}
+              toolCall={{
+                tool: { name: "items.show" },
+                readOnlyTools: ["items.get"],
+                arguments: {},
+                result: { content: [] },
+              }}
               active
               handlers={{
                 sendMessage: undefined,
@@ -263,13 +279,29 @@ describe("McpAppFrameView as a page", () => {
                 skipToolConfirmation: (name) => name === "items.save",
               }}
             />
-          </div>,
+          </div>
         );
+        await using screen = await render(renderPage());
         await vi.waitFor(() => expect(updateModelContext).toHaveBeenCalled());
         await userEvent.click(screen.getByTitle("executor app"));
+        if (writes) {
+          await vi.waitFor(() =>
+            expect(
+              commands.labels.filter((label) => label === "environment-command:mcp-apps:call-tool"),
+            ).toHaveLength(2),
+          );
+          // A webhook refreshes the same record before the write response reaches the iframe.
+          await screen.rerender(renderPage());
+          write.resolve();
+          await vi.waitFor(() =>
+            expect(afterChange).toHaveBeenCalledWith("items.save", expect.anything(), true),
+          );
+        }
         await vi.waitFor(() => expect(readConfirmDialogState().status).toBe("confirming"));
         expect(afterChange).toHaveBeenCalledTimes(writes);
       } finally {
+        write.resolve();
+        commands.pendingWrite = undefined;
         unsubscribe();
       }
     },

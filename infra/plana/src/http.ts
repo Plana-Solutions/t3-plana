@@ -3,7 +3,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import { ProjectSlug, type SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
 import {
-  isTemporaryPlanaUpload,
+  planaUploadPathStatus,
   PLANA_REPORTING_HEADER,
   PolicyAccessLevel,
   PolicyActor,
@@ -51,6 +51,7 @@ const SandboxUser = Context.Reference<string | null>("Plana/SandboxUser", {
 type ReadPolicyOverlay = (input: {
   readonly orgId: string;
   readonly document: ManagedPolicyDocument;
+  readonly runtime: PolicyControlPlane.PolicyRuntime | null;
   readonly orgScoped: boolean;
   readonly sandboxUser?: string;
   readonly agentTraces: boolean;
@@ -264,17 +265,21 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
         .handle(
           "getPolicy",
           Effect.fn("PolicyHttp.getPolicy")(function* ({ params, headers }) {
-            const stored = yield* service
-              .getOrgPolicy(params.orgId)
-              .pipe(Effect.catch(toHttpError));
             const accessLevel = yield* PolicyAccessLevel;
             const orgScoped = yield* PolicyOrgScoped;
             const user = yield* SandboxUser;
+            const stored = yield* service
+              .getOrgPolicy(
+                params.orgId,
+                accessLevel === "read" && orgScoped && !!overlayReadPolicy,
+              )
+              .pipe(Effect.catch(toHttpError));
             const { document, reportingId } =
               accessLevel === "read" && overlayReadPolicy
                 ? yield* overlayReadPolicy({
                     orgId: params.orgId,
                     document: stored.document,
+                    runtime: stored.runtime,
                     orgScoped,
                     ...(user ? { sandboxUser: user } : {}),
                     agentTraces: headers["x-t3-agent-traces"] === "1",
@@ -495,12 +500,7 @@ const uploadSource = (auth: PolicyHttpAuthConfig) =>
       if (!upload) return HttpServerResponse.empty({ status: 503 });
       const url = new URL(request.url, "https://policy.plana.local");
       const path = url.searchParams.get("path")?.normalize("NFC");
-      if (
-        !path ||
-        isTemporaryPlanaUpload(path) ||
-        path.split("/").some((part) => !part || part.startsWith(".")) ||
-        /[\\\p{Cc}]/u.test(path)
-      )
+      if (!path || planaUploadPathStatus(path) !== "valid")
         return HttpServerResponse.empty({ status: 400 });
       const key = projectFileKey(orgId, undefined, path);
       if (new TextEncoder().encode(key).length > 1024)

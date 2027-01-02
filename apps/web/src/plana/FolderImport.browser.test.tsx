@@ -29,6 +29,7 @@ it("keeps relative paths across folder picker, mixed drops and multiple director
   selected.items.add(drawing);
   picker.files = selected.files;
   picker.dispatchEvent(new Event("change", { bubbles: true }));
+  await dialog.getByRole("button", { name: /^A\s*1$/ }).click();
   await expect.element(dialog.getByRole("button", { name: "Remove A/Plan.pdf" })).toBeVisible();
   const transfer = new DataTransfer();
   const folder = transfer.items.add(new File([], "B"))!;
@@ -54,6 +55,10 @@ it("keeps relative paths across folder picker, mixed drops and multiple director
     .dispatchEvent(
       new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer }),
     );
+  const folderButton = dialog.getByRole("button", { name: /^B\s*2$/ });
+  await expect.element(folderButton).toHaveAttribute("aria-expanded", "false");
+  await folderButton.click();
+  await dialog.getByRole("button", { name: /^C\s*1$/ }).click();
   for (const path of ["B/Plan.pdf", "B/C/Plan.pdf", "Ansökan.pdf"])
     await expect
       .element(dialog.getByRole("button", { name: "Remove " + path, exact: true }))
@@ -61,10 +66,6 @@ it("keeps relative paths across folder picker, mixed drops and multiple director
   const upload = dialog.getByRole("button", { name: "Upload" });
   await expect.element(upload).toBeDisabled();
   expect(dialog.element().textContent).not.toContain("Projects/demo");
-  const folderButton = dialog.getByRole("button", { name: /^B\s*2$/ });
-  await folderButton.click();
-  await expect.element(folderButton).toHaveAttribute("aria-expanded", "false");
-  await folderButton.click();
   await dialog.getByRole("button", { name: "Remove B/Plan.pdf" }).click();
   await expect.element(upload).toBeEnabled();
   await dialog.getByRole("button", { name: "Remove B/", exact: true }).click();

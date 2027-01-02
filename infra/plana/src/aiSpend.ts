@@ -47,10 +47,10 @@ const Analytics = Schema.Struct({
   }),
 });
 
-const query = `query ($account: string!, $gateway: string!, $start: Time!, $end: Time!) {
+const query = `query ($account: string!, $gateways: [string!]!, $start: Time!, $end: Time!) {
   viewer { accounts(filter: { accountTag: $account }) {
     totals: aiGatewayRequestsAdaptiveGroups(limit: 1000, orderBy: [sum_cost_DESC],
-      filter: {gateway: $gateway, datetime_geq: $start, datetime_lt: $end}) {
+      filter: {gateway_in: $gateways, datetime_geq: $start, datetime_lt: $end}) {
       dimensions { orgId: metadataValue(key: "orgId") }
       sum { cost }
     }
@@ -73,7 +73,8 @@ export const recordSpend = Effect.fn("AiSpend.record")(function* (input: {
           Request.bearerToken(input.token),
           Request.bodyJsonUnsafe({
             query,
-            variables: { account: input.account, gateway: input.gateway, ...window },
+            // Include pre-migration usage in month-to-date snapshots and late arrivals.
+            variables: { account: input.account, gateways: [input.gateway, "plana"], ...window },
           }),
         ),
       )

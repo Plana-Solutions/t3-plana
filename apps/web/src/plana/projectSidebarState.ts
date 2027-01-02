@@ -45,6 +45,7 @@ import { orchestrationEnvironment } from "../state/orchestration";
 import { mcpAppEnvironment } from "../state/mcpApps";
 import { globalEnvironmentIdAtom, serverEnvironment } from "../state/server";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
+import { onPropertyCreated } from "./propertyEnrichment";
 import {
   decodeProjectFileAccess,
   decodeProjectCase,
@@ -318,7 +319,15 @@ function readPlanaCatalog(get: Atom.AtomContext, environmentId: EnvironmentId | 
     const cached = readCachedSidebarCatalog(only);
     if (cached) {
       const app = findProjectApp(cached.apps);
-      if (app) return { environmentId: only, pages: cached, hidden: [], shown: cached.apps, app };
+      if (app)
+        return {
+          environmentId: only,
+          pages: cached,
+          hidden: [],
+          shown: cached.apps,
+          app,
+          loadingPropertyRow: true,
+        };
     }
     return { environmentId: only, app: null, loading: true };
   }
@@ -343,7 +352,15 @@ function readPlanaCatalog(get: Atom.AtomContext, environmentId: EnvironmentId | 
         const hidden = settings?.mcpAppPages.hidden ?? [];
         const visible = cached.apps.filter((entry) => !hidden.includes(entry.id));
         const app = findProjectApp(visible);
-        if (app) return { environmentId, pages: cached, hidden, shown: visible, app };
+        if (app)
+          return {
+            environmentId,
+            pages: cached,
+            hidden,
+            shown: visible,
+            app,
+            loadingPropertyRow: true,
+          };
       }
     }
     return {
@@ -364,19 +381,22 @@ function readPlanaCatalog(get: Atom.AtomContext, environmentId: EnvironmentId | 
       : null;
   const rowApps = pages.rowApps?.filter((id) => !hidden.includes(id));
   if (!rowApps?.length) return { environmentId, pages, hidden, shown: visible, app, livePages };
-  const detail = AsyncResult.getOrElse(
-    get(mcpAppPages.pages({ environmentId, input: { rowApps } })),
-    () => null,
-  );
-  const shown =
-    detail?._tag === "ready" && detail.server === pages.server
-      ? visible.map((entry) =>
-          rowApps.includes(entry.id)
-            ? { ...entry, rows: detail.apps.find((other) => other.id === entry.id)?.rows ?? [] }
-            : entry,
-        )
-      : visible;
-  return { environmentId, pages, hidden, shown, app, livePages };
+  const detail = mcpAppPages.sidebarRows(get, { environmentId, rowApps }, pages.server);
+  const shown = detail
+    ? visible.map((entry) => {
+        const rows = detail.get(entry.id);
+        return rows ? { ...entry, rows } : entry;
+      })
+    : visible;
+  return {
+    environmentId,
+    pages,
+    hidden,
+    shown,
+    app,
+    livePages,
+    loadingPropertyRow: rowApps.includes(app.id) && detail === undefined,
+  };
 }
 
 export const planaChatEnvironment = Atom.map(
@@ -404,7 +424,8 @@ async function invoke(
     reportFailure: false,
     label: "environment-command:plana:app-tool",
   });
-  return result._tag === "Success" && !result.value.isError ? result.value : null;
+  if (result._tag !== "Success" || result.value.isError) return null;
+  return result.value;
 }
 
 const appToolResult = Atom.family((request: PageRequest) =>
@@ -425,7 +446,7 @@ const appToolResult = Atom.family((request: PageRequest) =>
         get.registry,
         guarded
           ? { environmentId, input: { pageTool, readOnlyName: name, arguments: args } }
-          : request,
+          : { environmentId, input: { ...request.input, structuredOnly: true } },
       ),
     );
   }).pipe(Atom.setIdleTTL("5 minutes"), Atom.withLabel(`plana:app-tool:${request.input.name}`)),
@@ -542,6 +563,8 @@ const pageLimits = Atom.family((key: PageRequest) =>
   Atom.make(1).pipe(Atom.withLabel(`plana:page-limit:${key.input.name}`)),
 );
 
+const pageFlags = ["supportsPropertyUpdates", "supportsProjectDeletion"] as const;
+
 const pageChain = Atom.family((key: PageRequest) =>
   Atom.make((get) => {
     const limit = get(pageLimits(key));
@@ -549,8 +572,7 @@ const pageChain = Atom.family((key: PageRequest) =>
     const seen = new Set<string>();
     const items: unknown[] = [];
     let lastPage: Record<string, unknown> | undefined;
-    const permissions: { supportsPropertyUpdates?: boolean; supportsProjectDeletion?: boolean } =
-      {};
+    const permissions: Partial<Record<(typeof pageFlags)[number], boolean>> = {};
     for (;;) {
       const result = AsyncResult.map(
         get(request),
@@ -566,7 +588,7 @@ const pageChain = Atom.family((key: PageRequest) =>
           : { result };
       }
       // An omitted flag on a later cursor must not undo an earlier denial.
-      for (const flag of ["supportsPropertyUpdates", "supportsProjectDeletion"] as const) {
+      for (const flag of pageFlags) {
         if (Object.hasOwn(page, flag)) {
           permissions[flag] = permissions[flag] !== false && Reflect.get(page, flag) === true;
         }
@@ -727,12 +749,34 @@ export async function saveAnswer(
   return true;
 }
 
+const createdProperty = Schema.is(Schema.Struct({ id: Schema.NonEmptyString }));
+
+export async function createProperty(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  app: { readonly id: string; readonly showPropertyTool: string | null },
+  title: string,
+) {
+  const pageTool = app.showPropertyTool;
+  if (!pageTool) return null;
+  const name = app.id + ".properties.create";
+  const result = await invoke(registry, {
+    environmentId,
+    input: { pageTool, name, arguments: { title } },
+  });
+  if (!result) return null;
+  refreshApp(registry, environmentId, app.id);
+  const data = result.structuredContent;
+  if (!createdProperty(data)) return null;
+  void onPropertyCreated(registry, environmentId, app.id, name, data);
+  return data.id;
+}
+
 export async function saveProperty(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
   app: { readonly id: string; readonly showPropertyTool: string | null },
   change:
-    | { readonly title: string }
     | { readonly id: string; readonly title: string }
     | { readonly id: string; readonly archived: boolean },
 ) {
@@ -741,7 +785,7 @@ export async function saveProperty(
     environmentId,
     input: {
       pageTool: app.showPropertyTool,
-      name: `${app.id}.properties.${"id" in change ? "update" : "create"}`,
+      name: app.id + ".properties.update",
       arguments: change,
     },
   });
@@ -798,6 +842,14 @@ export async function changeProject(
     },
   });
   if (!result) return false;
+  if (action === "linkProperties" && change.create)
+    void onPropertyCreated(
+      registry,
+      environmentId,
+      appId,
+      appId + ".cases.linkProperties",
+      result.structuredContent,
+    );
   refreshApp(registry, environmentId, appId);
   return true;
 }

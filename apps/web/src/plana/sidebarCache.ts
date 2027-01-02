@@ -19,18 +19,32 @@ function storage(): Storage | null {
   }
 }
 
+function parseCachedEntry(raw: string) {
+  try {
+    return JSON.parse(raw) as { savedAt?: unknown; value?: unknown } | null;
+  } catch {
+    return null;
+  }
+}
+
+function cachedTimestamp(raw: string | null): unknown {
+  if (!raw) return;
+  // Our writer puts savedAt first so pruning can skip decoding every cached tool result.
+  const timestamp = /^\{"savedAt":(\d{1,16}),"value":/.exec(raw);
+  return timestamp ? Number(timestamp[1]) : parseCachedEntry(raw)?.savedAt;
+}
+
 function pruneSidebarStorage(store: Storage, now: number) {
   const entries: Array<{ readonly key: string; readonly savedAt: number }> = [];
   for (let i = store.length - 1; i >= 0; i--) {
     const key = store.key(i);
     if (!key?.startsWith(CACHE_PREFIX)) continue;
     try {
-      const raw = store.getItem(key);
-      const parsed = raw ? (JSON.parse(raw) as { savedAt?: unknown } | null) : null;
-      if (typeof parsed?.savedAt !== "number" || now - parsed.savedAt >= CACHE_TTL_MS) {
+      const savedAt = cachedTimestamp(store.getItem(key));
+      if (typeof savedAt !== "number" || now - savedAt >= CACHE_TTL_MS) {
         store.removeItem(key);
       } else {
-        entries.push({ key, savedAt: parsed.savedAt });
+        entries.push({ key, savedAt });
       }
     } catch {
       store.removeItem(key);
@@ -62,7 +76,7 @@ export function readCachedSidebarTool(key: string): unknown {
   try {
     const raw = store.getItem(key);
     if (!raw) return null;
-    const entry = JSON.parse(raw) as { savedAt?: unknown; value?: unknown } | null;
+    const entry = parseCachedEntry(raw);
     if (typeof entry?.savedAt !== "number" || Date.now() - entry.savedAt >= CACHE_TTL_MS) {
       store.removeItem(key);
       return null;
@@ -93,6 +107,18 @@ export function useCacheSidebarCatalog(
   useCacheSidebarValue(environmentId && prefix(environmentId) + "catalog", visible);
 }
 
+export function writeSidebarCacheValue(store: Storage, key: string, value: unknown, now: number) {
+  const raw = JSON.stringify({ savedAt: now, value });
+  try {
+    store.setItem(key, raw);
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === "QuotaExceededError")) return;
+    clearSidebarEntries(store, CACHE_PREFIX);
+    store.setItem(key, raw);
+  }
+  pruneSidebarStorage(store, now);
+}
+
 export function useCacheSidebarValue(key: string | undefined, value: unknown) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persist only committed live results for the next sidebar load
   useEffect(() => {
@@ -100,16 +126,7 @@ export function useCacheSidebarValue(key: string | undefined, value: unknown) {
     const store = storage();
     if (!store) return;
     try {
-      const now = Date.now();
-      const raw = JSON.stringify({ savedAt: now, value });
-      try {
-        store.setItem(key, raw);
-      } catch (error) {
-        if (!(error instanceof DOMException && error.name === "QuotaExceededError")) return;
-        clearCachedSidebar();
-        store.setItem(key, raw);
-      }
-      pruneSidebarStorage(store, now);
+      writeSidebarCacheValue(store, key, value, Date.now());
     } catch {
       // Storage may be full or disabled.
     }
@@ -119,7 +136,10 @@ export function useCacheSidebarValue(key: string | undefined, value: unknown) {
 export function clearCachedSidebar(environmentId?: EnvironmentId): void {
   const store = storage();
   if (!store) return;
-  const match = environmentId === undefined ? CACHE_PREFIX : prefix(environmentId);
+  clearSidebarEntries(store, environmentId === undefined ? CACHE_PREFIX : prefix(environmentId));
+}
+
+function clearSidebarEntries(store: Storage, match: string) {
   try {
     for (let i = store.length - 1; i >= 0; i--) {
       const key = store.key(i);

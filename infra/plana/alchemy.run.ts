@@ -13,6 +13,7 @@ import { BraintrustPromptSecrets } from "./src/braintrustDeployment.ts";
 import { companyFileBuckets, orgPrefix } from "./src/projectFiles.ts";
 import { planaStackSecrets } from "./src/stackSecrets.ts";
 import * as SandboxReleases from "./src/sandboxReleases.ts";
+import { PromoteDevPolicy } from "./src/policyRollout.ts";
 import * as PolicyWorker from "./src/worker.ts";
 
 export default Alchemy.Stack(
@@ -23,19 +24,10 @@ export default Alchemy.Stack(
     secrets: [...planaStackSecrets("/", "/braintrust"), BraintrustPromptSecrets],
   },
   Effect.gen(function* () {
-    const enabledProviders = yield* PlanaAiGateway.EnabledAiGatewayProviders;
+    const { providers: enabledProviders, azureOpenAi } = yield* PlanaAiGateway.gatewayConfiguration;
     const aiGateway =
       enabledProviders.length > 0 ? yield* PlanaAiGateway.PlanaAiGateway : undefined;
-    if (enabledProviders.includes("anthropic")) {
-      yield* PlanaAiGateway.PlanaAiGatewayAnthropicKey;
-    }
-    const azureOpenAi = enabledProviders.includes("azure-openai")
-      ? yield* Effect.gen(function* () {
-          const config = yield* PlanaAiGateway.PlanaAzureOpenAiConfig;
-          yield* PlanaAiGateway.PlanaAiGatewayAzureOpenAiKey;
-          return config;
-        })
-      : undefined;
+    if (aiGateway) yield* PlanaAiGateway.gatewayProviderKeys(enabledProviders);
     const { stage } = yield* Alchemy.Stack;
     const companies = yield* companyFileBuckets;
     for (const { id, orgId, bucket } of companies) {
@@ -77,14 +69,31 @@ export default Alchemy.Stack(
       });
     }
     const api = yield* PolicyWorker.PolicyApi;
+    if (yield* PolicyWorker.isDevPolicyDeployment) {
+      yield* PromoteDevPolicy({
+        accountId: api.accountId,
+        scriptName: api.workerName,
+        versionId: api.versionId,
+        urls: api.urls,
+      });
+    }
 
     return {
       ...(aiGateway === undefined ? {} : { aiGatewayId: aiGateway.gatewayId }),
-      ...(azureOpenAi === undefined
+      ...(azureOpenAi === undefined || aiGateway === undefined
         ? {}
         : {
             azureOpenAiResource: azureOpenAi.resourceName,
             azureOpenAiDeployment: azureOpenAi.deploymentName,
+            azureOpenAiEmbeddingsUrl: Output.all(aiGateway.accountId, aiGateway.gatewayId).pipe(
+              Output.map(([accountId, gatewayId]) =>
+                PlanaAiGateway.aiGatewayAzureEmbeddingsUrl({
+                  accountId,
+                  gatewayId,
+                  resourceName: azureOpenAi.resourceName,
+                }),
+              ),
+            ),
           }),
       aiGatewayProviders: enabledProviders,
       companyBuckets: Object.fromEntries(

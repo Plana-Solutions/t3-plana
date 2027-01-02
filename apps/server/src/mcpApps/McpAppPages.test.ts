@@ -709,6 +709,7 @@ describe("McpAppPages", () => {
       gateway: {
         'tools["items"].cases.list': (input) => ({ ok: true, value: { items: [input] } }),
         'tools["items"].cases.get': () => ({ ok: false, error: { message: "No such case." } }),
+        'tools["items"].files.categorize': () => ({ ok: false, error: { kind: "UnknownTool" } }),
         'tools["mcp-apps-inbox"].cases.list': () => ({ ok: true, value: { items: ["leak"] } }),
       },
     });
@@ -733,6 +734,10 @@ describe("McpAppPages", () => {
         isError: true,
       });
 
+      assert.strictEqual(
+        yield* reason(source.callTool("items.files.categorize", { items: [] }, true)),
+        "tool-not-callable",
+      );
       // Another app's tools, the gateway itself, and paths that could escape the app stay refused.
       for (const name of ["mcp-apps-inbox.cases.list", "call", 'items.x"].evil', "items."]) {
         assert.strictEqual(yield* reason(source.callTool(name, {})), "tool-not-callable");

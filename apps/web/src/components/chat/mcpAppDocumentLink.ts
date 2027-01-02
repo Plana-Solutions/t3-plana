@@ -94,10 +94,15 @@ export function attachMcpAppDocumentLink(
       documentCss = css;
       if (supportsDocumentCss) port?.postMessage({ documentCss: css });
     },
-    consumeClick: () => {
-      const recent = performance.now() - clickedAt < 1_000;
-      clickedAt = Number.NEGATIVE_INFINITY;
-      return recent;
+    captureClick: () => {
+      if (performance.now() - clickedAt >= 1_000) return undefined;
+      const click = clickedAt;
+      // Tool metadata can arrive after a later click. Only spend this request's own click.
+      return () => {
+        if (click !== clickedAt) return false;
+        clickedAt = Number.NEGATIVE_INFINITY;
+        return true;
+      };
     },
     post: (message: unknown) => {
       port?.postMessage({ message, origin: window.location.origin });

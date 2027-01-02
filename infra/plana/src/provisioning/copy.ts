@@ -16,6 +16,11 @@ const workspace = Schema.decodeUnknownEffect(
   Schema.Struct({ revision: Schema.Struct({ commit: Schema.NonEmptyString }), files }),
 );
 const created = Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.NonEmptyString }));
+const legacyOrigins = {
+  prod: "https://policy.planasolutions.ai",
+  staging: "https://plana-policy-api-staging.plana-marketing-site.workers.dev",
+  dev: "https://plana-policy-api-dev.plana-marketing-site.workers.dev",
+};
 const managed = Schema.decodeUnknownEffect(
   Schema.Struct({
     apps: Schema.Array(
@@ -72,6 +77,7 @@ export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, 
     key: string;
     displayName?: string;
     municipalityCode?: string;
+    requireLegacyPolicy?: boolean;
     stage?: "dev" | "staging" | "prod";
     source: string;
     commit: string;
@@ -113,23 +119,32 @@ export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, 
   const running = yield* deployment(yield* request(root + "/" + source + "/source"));
   if (running.id !== base.hostDeployment || running.sourceCommit !== commit)
     return yield* Effect.fail("Base deployment changed");
+  // Pinned templates without PLANA_POLICY_STAGE used a literal origin.
+  const policy = running.files.find((file) => file.path === "policy.ts" && !file.encoding);
+  const { municipalityCode, stage } = input;
+  const legacy = Object.values(legacyOrigins).find((origin) =>
+    municipalityCode !== undefined
+      ? policy?.content.includes(`const origin = "${origin}";`)
+      : policy?.content.trim() === `export const policyOrigin = "${origin}";`,
+  );
+  if (input.requireLegacyPolicy && !legacy)
+    return yield* Effect.fail(
+      municipalityCode ? "Incompatible municipal template" : "Incompatible property template",
+    );
+  const content =
+    policy && municipalityCode !== undefined
+      ? municipalPolicy(policy.content, municipalityCode)
+      : policy?.content;
+  if (municipalityCode !== undefined && !content)
+    return yield* Effect.fail("Incompatible municipal template");
   const snapshotFiles = running.files.map((file) =>
-    file.path === "policy.ts" && input.stage && input.stage !== "prod"
+    file === policy && content
       ? {
           ...file,
-          content: file.content.replace(
-            "https://policy.planasolutions.ai",
-            "https://plana-policy-api-" + input.stage + ".plana-marketing-site.workers.dev",
-          ),
+          content: stage && legacy ? content.replace(legacy, legacyOrigins[stage]) : content,
         }
       : file,
   );
-  if (input.municipalityCode !== undefined) {
-    const policy = snapshotFiles.find((file) => file.path === "policy.ts");
-    const content = policy && municipalPolicy(policy.content, input.municipalityCode);
-    if (!policy || !content) return yield* Effect.fail("Incompatible municipal template");
-    snapshotFiles[snapshotFiles.indexOf(policy)] = { ...policy, content };
-  }
   let copy = matches[0];
   if (!intent && !copy) {
     yield* remember(source + "/" + commit);

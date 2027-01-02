@@ -64,6 +64,7 @@ export interface McpAppSource {
   readonly callTool: (
     name: string,
     args: Record<string, unknown>,
+    structuredOnly?: boolean,
   ) => Effect.Effect<ProviderAdapter.ProviderAdapterV2McpCallToolResult, McpAppRequestError>;
   readonly readResource: (
     uri: string,
@@ -420,10 +421,12 @@ const gatewayPathOf = (appId: string, name: string) => {
 const fromGateway = (
   name: string,
   result: McpSchema.CallToolResult,
-): ProviderAdapter.ProviderAdapterV2McpCallToolResult => {
+  structuredOnly: boolean,
+): ProviderAdapter.ProviderAdapterV2McpCallToolResult | undefined => {
   if (result.isError === true) return toCallResult(result);
   const unwrapped = unwrapExecutorCall(name, result.structuredContent);
   if (!unwrapped.ok) {
+    if (unwrapped.unknownTool) return undefined;
     const rawMsg = Predicate.isObject(unwrapped.error) ? unwrapped.error["message"] : undefined;
     const text =
       unwrapped.message ??
@@ -432,7 +435,9 @@ const fromGateway = (
   }
   return {
     content:
-      unwrapped.value === undefined ? [] : [{ type: "text", text: encodeJson(unwrapped.value) }],
+      structuredOnly || unwrapped.value === undefined
+        ? []
+        : [{ type: "text", text: encodeJson(unwrapped.value) }],
     ...(unwrapped.value !== undefined ? { structuredContent: unwrapped.value } : {}),
     isError: false,
   };
@@ -929,17 +934,24 @@ const make = Effect.gen(function* () {
           tools.filter((tool) => inApp(tool.name)).map((tool) => encodeTool(tool)),
         ),
         gatewayCallable,
-        callTool: Effect.fn("McpAppPages.source.callTool")(function* (name, args) {
+        callTool: Effect.fn("McpAppPages.source.callTool")(function* (
+          name,
+          args,
+          structuredOnly = false,
+        ) {
           if (!inApp(name)) return yield* fail("tool-not-callable");
           const tool = tools.find((candidate) => candidate.name === name);
           if (tool !== undefined) return toCallResult(yield* callTool(server, tool, args));
           // Executor lists only page tools; an app's data tools run through its gateway.
           const path = gatewayPathOf(appId, name);
           if (gateway === undefined || path === undefined) return yield* fail("tool-not-callable");
-          return fromGateway(
+          const result = fromGateway(
             name,
             yield* callTool(server, gateway, { calls: { path, input: args } }),
+            structuredOnly,
           );
+          if (!result) return yield* fail("tool-not-callable");
+          return result;
         }),
         readResource: (uri) =>
           appPageUris.has(uri) ||

@@ -20,8 +20,7 @@ import {
   type McpAppPagesApp,
   type ScopedProjectRef,
 } from "@t3tools/contracts";
-import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
-import { Link, useRouter } from "@tanstack/react-router";
+import { deepEqual, Link, useRouter } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { part, plural, T, useGT } from "gt-react";
 import {
@@ -94,6 +93,7 @@ import {
   AppPagesMenu,
   prefetchAppPage,
   useAppPageLink,
+  useActiveAppPageArgs,
   ManageAppsButton,
   McpAppPagesSidebarGroup,
 } from "../mcpAppPages/McpAppPagesSidebarGroup";
@@ -120,6 +120,7 @@ import { MunicipalCaseDialog, useLaunchAssessment } from "./MunicipalCaseDialog"
 import { isManagedExecutor } from "./pageConfirmation";
 import { resolvePolicyApiUrl } from "./policyApiUrl";
 import { FolderImport } from "./FolderImport";
+import { propertyReference } from "./propertyEnrichment";
 import {
   OPEN_PROJECTS,
   startingProjectChat,
@@ -160,6 +161,7 @@ import {
   hasDocumentLibrary,
   showMoreItems,
   createBlankProject,
+  createProperty,
   saveProperty,
   changeProject,
   type ProjectLifecycleChange,
@@ -185,6 +187,8 @@ const LOOSE_CHAT_LIMIT = 20;
 interface PlanaSidebarTarget {
   readonly environmentId: EnvironmentId;
   readonly app: PropertyApp;
+  readonly createPropertyRow?: string | undefined;
+  readonly loadingPropertyRow?: boolean | undefined;
   readonly sidebarApps: ReadonlyArray<McpAppPagesApp>;
   readonly apps: ReadonlyArray<McpAppPagesApp>;
   readonly hidden: ReadonlyArray<string>;
@@ -208,6 +212,10 @@ export function usePlanaSidebar(): PlanaSidebarTarget | PendingCatalog | null {
   return {
     environmentId,
     app,
+    createPropertyRow: shown
+      .find((entry) => entry.id === app.id)
+      ?.rows.find((row) => row.action === "create" && row.pageTool === app.showPropertyTool)?.id,
+    loadingPropertyRow: catalog.loadingPropertyRow,
     sidebarApps: shown.map((entry) => sidebarAppEntries(entry, app)),
     apps: pages.apps,
     hidden,
@@ -1135,23 +1143,6 @@ function RestoreProperty({
   );
 }
 
-function propertyReference(
-  { environmentId, app }: PlanaSidebarTarget,
-  property: PropertySelection,
-) {
-  if (!app.showPropertyTool) throw new Error("Missing property page");
-  return mcpAppResourceContextRecord(
-    {
-      environmentId,
-      appId: app.id,
-      pageTool: app.showPropertyTool,
-      arguments: { id: property.id },
-      ...(property.modelContext ? { modelContext: property.modelContext } : {}),
-    },
-    property.title,
-  );
-}
-
 function PropertyRow({
   star,
   supportsUpdates,
@@ -1274,6 +1265,7 @@ function PropertyRow({
 function ItemDialog(
   props: {
     readonly target: PlanaSidebarTarget;
+    readonly onNavigate?: () => void;
     readonly onClose: () => void;
   } & (
     | {
@@ -1288,6 +1280,7 @@ function ItemDialog(
 ) {
   const gt = useGT();
   const formId = useId();
+  const router = useRouter();
   const existing = props.kind === "property" ? props.property : props.project;
   const [name, setName] = useState(existing?.title ?? "");
   const project = props.kind === "project" ? props.project : undefined;
@@ -1311,21 +1304,33 @@ function ItemDialog(
   const property = props.kind === "property";
   const label = property ? gt`Property name or designation` : gt`Project name`;
   const { environmentId, app } = props.target;
+  const openProperty = (id: string) => {
+    if (!app.showPropertyTool) return;
+    props.onClose();
+    props.onNavigate?.();
+    void router.navigate({
+      to: "/$environmentId/pages/$pageTool",
+      params: { environmentId, pageTool: app.showPropertyTool },
+      search: { args: { id } },
+    });
+  };
   const submit = async () => {
     if (disabled) return;
     setSaving(true);
     setError(null);
     if (props.kind === "property") {
-      if (
-        await saveProperty(
-          appAtomRegistry,
-          environmentId,
-          app,
-          props.property ? { id: props.property.id, title: name.trim() } : { title: name.trim() },
-        )
-      )
-        return props.onClose();
-      setError(existing ? gt`Could not update property.` : gt`Could not create property.`);
+      if (!props.property) {
+        const id = await createProperty(appAtomRegistry, environmentId, app, name.trim());
+        if (id) return openProperty(id);
+        setError(gt`Could not create property.`);
+      } else {
+        const saved = await saveProperty(appAtomRegistry, environmentId, app, {
+          id: props.property.id,
+          title: name.trim(),
+        });
+        if (saved) return props.onClose();
+        setError(gt`Could not update property.`);
+      }
     } else if (props.project) {
       const change = {
         action: "update",
@@ -1347,6 +1352,20 @@ function ItemDialog(
     }
     setSaving(false);
   };
+  const nameField = (
+    <Input
+      id={formId + "-name"}
+      aria-label={label}
+      placeholder={label}
+      value={name}
+      onChange={(event) => {
+        setName(event.target.value);
+        setError(null);
+      }}
+      disabled={saving}
+      required
+    />
+  );
   return (
     <Dialog
       open
@@ -1376,18 +1395,7 @@ function ItemDialog(
             }}
           >
             {details && <label htmlFor={formId + "-name"}>{label}</label>}
-            <Input
-              id={formId + "-name"}
-              aria-label={label}
-              placeholder={label}
-              value={name}
-              onChange={(event) => {
-                setName(event.target.value);
-                setError(null);
-              }}
-              disabled={saving}
-              required
-            />
+            {nameField}
             {details && (
               <>
                 <label className="grid gap-1.5">
@@ -1587,16 +1595,17 @@ function usePropertyEntries(props: RootProps) {
   const { environmentId, app } = target;
   const gt = useGT();
   const properties = usePropertyList(target);
-  const link = useAppPageLink(environmentId);
+  const activePageArgs = useActiveAppPageArgs(environmentId);
+  const activeArgs = app.showPropertyTool ? activePageArgs(app.showPropertyTool) : null;
+  const id = activeArgs?.["id"];
+  const activeId = typeof id === "string" && deepEqual(activeArgs, { id }) ? id : null;
   const propertyEntry = (
     property: PropertySelection & { subtitle?: string | null | undefined },
   ): SidebarEntry => ({
     target: { kind: "property", id: property.id, title: property.title },
     id: "property:" + property.id,
     title: [property.title, property.subtitle].join(" "),
-    active:
-      !!app.showPropertyTool &&
-      link(app.showPropertyTool, undefined, { args: { id: property.id } }).isActive,
+    active: property.id === activeId,
     render: (visit, star) => (
       <PropertyRow
         supportsUpdates={properties.supportsUpdates}
@@ -1674,6 +1683,11 @@ function RootView(props: RootProps & { account?: readonly (string | null)[] }) {
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const cases = useAppItems(target, `${app.id}.cases.list`, OPEN_PROJECTS, decodeProjectCases);
   const properties = usePropertyEntries(props);
+  const link = useAppPageLink(environmentId);
+  const createLink =
+    app.showPropertyTool && target.createPropertyRow
+      ? link(app.showPropertyTool, props.onNavigate, { row: target.createPropertyRow })
+      : null;
   const openProject = useOpenProject(target, canOperate, props.onNavigate);
   const chats = useLooseChats({ environmentId, appId: app.id, onNavigate: props.onNavigate });
   const projectEntry = (project: ProjectCase): SidebarEntry => ({
@@ -1752,6 +1766,7 @@ function RootView(props: RootProps & { account?: readonly (string | null)[] }) {
       {creating ? (
         <ItemDialog
           kind={creating}
+          onNavigate={props.onNavigate}
           target={target}
           onClose={() => setCreating(null)}
           onCreate={openProject}
@@ -1824,8 +1839,10 @@ function RootView(props: RootProps & { account?: readonly (string | null)[] }) {
               title={gt`New property`}
               size="icon-xs"
               variant="ghost"
-              disabled={!canOperate}
-              onClick={() => setCreating("property")}
+              disabled={!canOperate || (!createLink && target.loadingPropertyRow)}
+              {...(createLink
+                ? { render: createLink.render }
+                : { onClick: () => setCreating("property") })}
             >
               <PlusIcon className="size-3.5" />
             </Button>
@@ -2178,6 +2195,30 @@ function AssessmentHistory({
   );
 }
 
+function LinkedProperties({
+  target,
+  project,
+  onNavigate,
+}: RootProps & { readonly project: ProjectCase }) {
+  const { supportsUpdates } = usePropertyList(target);
+  return project.properties?.map((property) => (
+    <PropertyRow
+      key={property.id}
+      supportsUpdates={supportsUpdates}
+      target={target}
+      property={property}
+      project={project}
+      onNavigate={() => {
+        appAtomRegistry.set(
+          planaSidebarView(target.environmentId, target.app.id),
+          openProjectView(project),
+        );
+        onNavigate();
+      }}
+    />
+  ));
+}
+
 function ProjectView(props: {
   readonly desk: string;
   readonly target: PlanaSidebarTarget;
@@ -2211,7 +2252,6 @@ function ProjectView(props: {
     route?.kind === "server" && route.threadRef.environmentId === environmentId
       ? chats.find((chat) => chat.id === route.threadRef.threadId)
       : undefined;
-  const { supportsUpdates } = usePropertyList(target);
   const properties = project?.properties ?? [];
   const linkProperty =
     project?.supportsPropertyLinks && !project.deletedAt && canOperate ? (
@@ -2418,23 +2458,9 @@ function ProjectView(props: {
             <div className="px-2 py-1">{linkProperty}</div>
           ) : null}
           <SidebarMenu>
-            {properties.map((property) => (
-              <PropertyRow
-                supportsUpdates={supportsUpdates}
-                key={property.id}
-                target={target}
-                property={property}
-                project={project}
-                onNavigate={() => {
-                  if (project)
-                    appAtomRegistry.set(
-                      planaSidebarView(environmentId, app.id),
-                      openProjectView(project),
-                    );
-                  props.onNavigate();
-                }}
-              />
-            ))}
+            {project && properties.length > 0 && (
+              <LinkedProperties target={target} project={project} onNavigate={props.onNavigate} />
+            )}
             {project && properties.length === 0 && !linkProperty ? (
               <EmptyRow>
                 <T>No linked properties.</T>

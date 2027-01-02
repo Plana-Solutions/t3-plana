@@ -111,23 +111,28 @@ export const sharedChats = (config: {
     const body = registration(yield* request.json.pipe(Effect.orElseSucceed(() => null)));
     if (Option.isNone(body) || body.value.host !== (yield* endpoint(owner))) return denied;
     const { shareId, title, colleagues } = body.value;
-    const rows = yield* db
-      .prepare(`SELECT o.id AS owner, v.id AS viewer FROM member o
-      JOIN member v ON o.organizationId=v.organizationId AND v.id<>o.id
-      JOIN user u ON u.id=v.userId
-      WHERE o.organizationId=? AND o.userId=? AND u.email IN (SELECT value FROM json_each(?))`)
-      .bind(owner.orgId, owner.userId, yield* encodeColleagues(colleagues).pipe(Effect.orDie))
-      .all<{ owner: string; viewer: string }>();
-    if (rows.results.length !== colleagues.length) return denied;
-    yield* db.batch(
-      rows.results.map(({ owner: member, viewer }) =>
-        db
-          .prepare(
-            "INSERT INTO plana_chat_access(share_id,environment_id,owner_member,viewer_member,title) VALUES(?,?,?,?,?)",
-          )
-          .bind(shareId, owner.environmentId, member, viewer, title),
-      ),
-    );
+    // CROSS JOIN keeps SQLite on the bounded email list before it looks up viewer memberships.
+    const inserted = yield* db
+      .prepare(`WITH recipients AS MATERIALIZED (
+        SELECT o.id AS owner, v.id AS viewer FROM member o
+        CROSS JOIN user u
+        CROSS JOIN member v ON u.id=v.userId AND o.organizationId=v.organizationId AND v.id<>o.id
+        WHERE o.organizationId=? AND o.userId=? AND u.email IN (SELECT value FROM json_each(?))
+      )
+      INSERT INTO plana_chat_access(share_id,environment_id,owner_member,viewer_member,title)
+      SELECT ?, ?, owner, viewer, ? FROM recipients
+      WHERE (SELECT count(*) FROM recipients)=?`)
+      .bind(
+        owner.orgId,
+        owner.userId,
+        yield* encodeColleagues(colleagues).pipe(Effect.orDie),
+        shareId,
+        owner.environmentId,
+        title,
+        colleagues.length,
+      )
+      .run();
+    if (!inserted.meta.changes) return denied;
     return HttpServerResponse.empty({ status: 204 });
   });
 

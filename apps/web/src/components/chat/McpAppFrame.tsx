@@ -1,3 +1,4 @@
+import * as Equal from "effect/Equal";
 import {
   isMcpAppPageTarget,
   type EnvironmentId,
@@ -112,7 +113,7 @@ export interface McpAppFrameHandlers {
   /** Opens a `ui://` link, reached only from a click in the app. Only pages have one. */
   readonly openAppLink?: (url: string) => Promise<void>;
   /** Runs after a tool that is not read-only succeeds. */
-  readonly afterChange?: () => void;
+  readonly afterChange?: (name: string, result: McpAppCallToolResult, samePage: boolean) => void;
   readonly skipToolConfirmation?: (name: string, args: Record<string, unknown>) => boolean;
   readonly sharedRead?: (
     name: string,
@@ -473,11 +474,6 @@ export function McpAppFrameView(props: {
         requireActive();
         const { environmentId, input } = scope();
         const current = readLive().props;
-        const activated =
-          isMcpAppPageTarget(input) &&
-          documentLink.consumeClick() &&
-          document.activeElement === frameRef.current &&
-          navigator.userActivation?.isActive === true;
         if (isMcpAppPageTarget(input) && current.toolCall?.readOnlyTools?.includes(name)) {
           const checkRead = () => {
             requireCurrentDocument();
@@ -500,6 +496,12 @@ export function McpAppFrameView(props: {
           if (result._tag !== "Success") throw commandFailure(result);
           return result.value;
         }
+        const consumeClick =
+          isMcpAppPageTarget(input) &&
+          document.activeElement === frameRef.current &&
+          navigator.userActivation?.isActive === true
+            ? documentLink.captureClick()
+            : undefined;
         const info = await readLive().toolInfo({ environmentId, input: { ...input, name } });
         requireCurrentDocument();
         requireActive();
@@ -514,7 +516,7 @@ export function McpAppFrameView(props: {
         if (
           !info.value.readOnly &&
           !(
-            activated &&
+            consumeClick?.() &&
             !destructive &&
             current.toolCall === readLive().props.toolCall &&
             readLive().props.handlers.skipToolConfirmation?.(name, args)
@@ -532,7 +534,20 @@ export function McpAppFrameView(props: {
           input: { ...input, name, arguments: args },
         });
         if (result._tag !== "Success") throw commandFailure(result);
-        if (!info.value.readOnly) readLive().props.handlers.afterChange?.();
+        if (!info.value.readOnly) {
+          const latest = readLive().props;
+          // Refresh the live page, but never deliver a completed write to a replacement document.
+          const sameDocument = hostRef.current === host && latest.environmentId === environmentId;
+          const owner = sameDocument ? latest : current;
+          owner.handlers.afterChange?.(
+            name,
+            result.value,
+            sameDocument &&
+              latest.active &&
+              Equal.equals(latest.target, current.target) &&
+              Equal.equals(latest.toolCall?.arguments ?? {}, current.toolCall?.arguments ?? {}),
+          );
+        }
         return result.value;
       },
       readResource: async ({ uri }) => {

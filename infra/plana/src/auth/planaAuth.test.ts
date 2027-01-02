@@ -82,7 +82,7 @@ const policies = new Map<string, StoredOrgPolicy>();
 const policyStorage = Layer.succeed(
   PolicyStorage,
   PolicyStorage.of({
-    getPolicy: (orgId) => Effect.succeed(policies.get(orgId) ?? null),
+    getPolicy: (orgId) => Effect.succeed({ policy: policies.get(orgId) ?? null, runtime: null }),
     writePolicyAndAudit: ({
       orgId,
       expectedEtag,
@@ -411,6 +411,17 @@ it.layer(testLayer)("BetterAuth for Plana", (it) => {
           headers: authHeaders(newClient(), session.cookie),
         });
         assert.isString(current.headers.get("set-auth-jwt"));
+
+        const auth = yield* (yield* PlanaAuth.PlanaAuth).auth;
+        const internal = yield* Effect.promise(() =>
+          auth.api.getSession({
+            headers: new Headers({ cookie: session.cookie }),
+            returnHeaders: true,
+          }),
+        );
+        assert.equal(internal.response?.user.email, "anna@genova.test");
+        assert.isFalse(internal.headers.has("set-auth-jwt"));
+
         const verified = yield* verifyFromJwks(yield* tokenFor(session.cookie), AUDIENCE);
         assert.equal(verified.claims.email, "anna@genova.test");
         assert.equal(verified.claims.org_id, orgId);

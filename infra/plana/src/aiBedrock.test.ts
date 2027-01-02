@@ -19,10 +19,10 @@ it("formats Cloudflare AI Gateway Bedrock runtime URL and redacted BYOK JSON sec
   assert.equal(
     aiGatewayAwsBedrockBaseUrl({
       accountId: "cf-account-123",
-      gatewayId: "plana",
+      gatewayId: "plana-prod",
       region: "eu-north-1",
     }),
-    "https://gateway.ai.cloudflare.com/v1/cf-account-123/plana/aws-bedrock/bedrock-runtime/eu-north-1",
+    "https://gateway.ai.cloudflare.com/v1/cf-account-123/plana-prod/aws-bedrock/bedrock-runtime/eu-north-1",
   );
 
   const secret = encodeAwsBedrockByokSecret({

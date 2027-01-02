@@ -974,6 +974,10 @@ export const layerHostEnrollmentApi = HttpApiBuilder.group(
     const hostRequests = yield* HostRequests.HostRequests;
     const rateLimiter = yield* HostRequests.HostRequestRateLimiter;
     const linker = yield* EnvironmentLinker.EnvironmentLinker;
+    const enrollmentServices =
+      yield* Effect.context<
+        Effect.Services<ReturnType<typeof SandboxEnsureQueue.enrollmentPolicy>>
+      >();
     const requireHostCreateAllowed = Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
       if (yield* rateLimiter.allowCreate(request.headers["cf-connecting-ip"] ?? "unknown")) return;
@@ -1052,6 +1056,23 @@ export const layerHostEnrollmentApi = HttpApiBuilder.group(
           mapErrorTags({ ...environmentLinkErrorCases, ...hostRequestErrorCases }),
           mapRelayCommonApiErrors("not_authorized"),
         ),
+      )
+      .handle(
+        "getEnrollmentPolicy",
+        Effect.fn("relay.api.host.getEnrollmentPolicy")(function* ({ params, headers }) {
+          yield* appendRelayCredentialResponseHeaders;
+          const token = /^Bearer (\S+)$/iu.exec(headers.authorization)?.[1];
+          if (!token) return yield* relayAuthInvalidError("invalid_bearer");
+          const policy = yield* SandboxEnsureQueue.enrollmentPolicy(
+            token,
+            params.environmentId,
+          ).pipe(
+            Effect.provideContext(enrollmentServices),
+            Effect.catch(() => relayInternalErrorResponse("upstream_unavailable")),
+          );
+          if (policy === undefined) return yield* relayAuthInvalidError("not_authorized");
+          return policy;
+        }, mapRelayCommonApiErrors("not_authorized")),
       )
       .handle(
         "linkEnvironmentWithGrant",

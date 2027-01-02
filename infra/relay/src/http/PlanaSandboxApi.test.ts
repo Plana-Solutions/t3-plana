@@ -224,6 +224,69 @@ describe("link with a grant", () => {
     [{ alg: "EdDSA", typ: "test" }, payload, "sig"]
       .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
       .join(".");
+  it.effect("allows only live enrollment of the grant's own sandbox before deletion", () =>
+    Effect.gen(function* () {
+      const environmentId = sandboxEnvironmentIdForUser("user-1");
+      const token = unsignedJwt({ sub: "user-1" });
+      let deleted = false;
+      let spent = false;
+      let verified = true;
+      let reads = 0;
+      const request = yield* hostApi({
+        allowCreate: () => Effect.succeed(true),
+        deletionPending: () => deleted,
+        spent: () => spent,
+        verifyLinkChallenge: (input) =>
+          Effect.succeed(
+            verified && input.token === token && input.userId === "user-1"
+              ? {
+                  ...input.request,
+                  kind: "environment_link_challenge" as const,
+                  sub: input.userId,
+                  orgId: "org_acme",
+                  environmentId,
+                  jti: "grant",
+                  iat: 100,
+                  exp: 400,
+                  iss: "relay",
+                  aud: "relay",
+                }
+              : null,
+          ),
+        policy: (input) =>
+          Effect.sync(() => {
+            expect(input).toMatchObject({
+              userId: "user-1",
+              enrollmentOrgId: "org_acme",
+              environmentId,
+            });
+            reads++;
+            return {
+              _tag: "Loaded" as const,
+              document: { schemaVersion: 1 as const, organization: "Acme" },
+            };
+          }),
+      });
+      const read = (id: string) =>
+        request("/v1/host/enrollment-policy/" + id, undefined, {
+          authorization: "Bearer " + token,
+        });
+      const ok = yield* read(environmentId);
+      expect(ok.status).toBe(200);
+      expect(ok.headers.get("cache-control")).toBe("no-store");
+      expect((yield* read(sandboxEnvironmentIdForUser("user-2"))).status).toBe(401);
+      verified = false;
+      expect((yield* read(environmentId)).status).toBe(401);
+      verified = true;
+      spent = true;
+      expect((yield* read(environmentId)).status).toBe(401);
+      spent = false;
+      deleted = true;
+      expect((yield* read(environmentId)).status).toBe(401);
+      expect(reads).toBe(1);
+    }).pipe(Effect.scoped),
+  );
+
   const linkWithGrant = (
     grantFor: string | null,
     linked: Array<string>,

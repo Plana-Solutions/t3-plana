@@ -12,11 +12,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
 import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as RelayDb from "../db.ts";
-import { relayAccountDeletions } from "../persistence/schema.ts";
+import { relayAccountDeletions, relayDpopProofs } from "../persistence/schema.ts";
 import * as EnvironmentLinker from "./EnvironmentLinker.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 import * as EnvironmentWakeClient from "./EnvironmentWakeClient.ts";
@@ -56,6 +56,11 @@ const hasPendingDeletion = Effect.fn("relay.sandbox_ensure.has_pending_deletion"
   return rows.length > 0;
 });
 
+const sandboxLinkScopes = {
+  notificationsEnabled: true,
+  liveActivitiesEnabled: true,
+  managedTunnelsEnabled: true,
+} as const;
 const SANDBOX_LINK_GRANT_TTL_SECONDS = 5 * 60;
 export const SANDBOX_ENSURE_DEADLINE_MS = 65_000;
 const ENSURE_RESPONSE_MARGIN_MS = 5_000;
@@ -67,12 +72,9 @@ export const ensureUnlinkedSandbox = Effect.fn("relay.sandbox_ensure.ensure_unli
   const now = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
   const linkGrant = yield* (yield* RelayTokens.RelayTokens).issueLinkChallenge({
     userId,
+    orgId,
     environmentId: sandboxEnvironmentIdForUser(userId),
-    request: {
-      notificationsEnabled: true,
-      liveActivitiesEnabled: true,
-      managedTunnelsEnabled: true,
-    },
+    request: sandboxLinkScopes,
     jti: yield* (yield* SecureRandom.SecureRandom).uuidV4(),
     issuedAtEpochSeconds: now,
     expiresAtEpochSeconds: now + SANDBOX_LINK_GRANT_TTL_SECONDS,
@@ -120,6 +122,50 @@ export const ensureForAccount = Effect.fn("relay.sandbox_ensure.ensure_for_accou
     return yield* new EnvironmentWakeClient.SandboxEnsureError({ reason: readiness.reason });
   }
   return { status: readiness.status, environmentId };
+});
+
+/** Only a verified provisioning grant can request policy, never a normal link challenge. */
+export const enrollmentPolicy = Effect.fn("relay.sandbox_ensure.enrollment_policy")(function* (
+  token: string,
+  environmentId: string,
+) {
+  const subject = yield* decodeRelayJwt(token).pipe(
+    Effect.map((claims) => claims.sub),
+    Effect.orElseSucceed(() => undefined),
+  );
+  if (typeof subject !== "string" || sandboxEnvironmentIdForUser(subject) !== environmentId) return;
+  const grant = yield* (yield* RelayTokens.RelayTokens).verifyLinkChallenge({
+    token,
+    userId: subject,
+    request: sandboxLinkScopes,
+  });
+  if (
+    !grant?.orgId ||
+    grant.environmentId !== environmentId ||
+    (yield* hasPendingDeletion(subject))
+  )
+    return;
+  // The boot process and connect CLI both need policy, but only until the linker consumes the grant.
+  const spent = yield* (yield* RelayDb.RelayDb)
+    .select({ jti: relayDpopProofs.jti })
+    .from(relayDpopProofs)
+    .where(
+      and(
+        eq(relayDpopProofs.thumbprint, RelayTokens.LINK_CHALLENGE_THUMBPRINT),
+        eq(relayDpopProofs.jti, grant.jti),
+      ),
+    )
+    .limit(1);
+  if (spent.length > 0) return;
+  const proxy = yield* Effect.serviceOption(RelayPolicyProxy.RelayPolicyProxy);
+  if (Option.isNone(proxy)) return;
+  const policy = yield* proxy.value.getForUser({
+    userId: subject,
+    environmentId,
+    enrollmentOrgId: grant.orgId,
+    supportsLockedModel: true,
+  });
+  return policy._tag === "Loaded" ? policy.document : undefined;
 });
 
 export const linkGrantAccount = Effect.fn("relay.sandbox_link_grant.account")(function* (

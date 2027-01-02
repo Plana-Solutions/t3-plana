@@ -282,7 +282,7 @@ const make = Effect.gen(function* () {
         });
       }
       const consumedChallenge = yield* proofReplay.consume({
-        thumbprint: "relay-environment-link-challenge",
+        thumbprint: RelayTokens.LINK_CHALLENGE_THUMBPRINT,
         jti: challenge.jti,
         iat: challenge.iat,
         // Keep the challenge spent through verifyRelayJwt's clock tolerance and second rounding.

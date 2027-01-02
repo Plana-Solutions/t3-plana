@@ -51,6 +51,9 @@ export const SandboxBootFailureReason = Schema.Literals([
 ]);
 export type SandboxBootFailureReason = typeof SandboxBootFailureReason.Type;
 
+// Only populated while the provisioner is enrolling the sandbox. Never replicated with T3 state.
+export const SANDBOX_ENROLLMENT_DIR = "/run/t3-enrollment";
+export const SANDBOX_ENROLLMENT_GRANT = `${SANDBOX_ENROLLMENT_DIR}/grant`;
 export const SANDBOX_BOOT_STATUS_PATH = "/tmp/t3-sandbox-boot.json";
 
 export const SandboxBootPhase = Schema.Union([

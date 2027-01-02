@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId } from "@t3tools/contracts";
 import { signRelayJwt } from "@t3tools/shared/relayJwt";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
@@ -48,7 +49,10 @@ describe("RelayTokens", () => {
   it.effect("issues a user-bound environment link challenge", () =>
     Effect.gen(function* () {
       const relayTokens = yield* RelayTokens.RelayTokens;
+      const environmentId = EnvironmentId.make("env-sandbox");
       const token = yield* relayTokens.issueLinkChallenge({
+        orgId: "org_acme",
+        environmentId,
         userId: "user_123",
         request: {
           notificationsEnabled: true,
@@ -71,11 +75,23 @@ describe("RelayTokens", () => {
             managedTunnelsEnabled: true,
           },
         }),
-      ).toMatchObject({ sub: "user_123", jti: "challenge-1" });
+      ).toMatchObject({ sub: "user_123", jti: "challenge-1", orgId: "org_acme", environmentId });
       expect(
         yield* relayTokens.verifyLinkChallenge({
           token,
           userId: "attacker",
+          request: {
+            notificationsEnabled: true,
+            liveActivitiesEnabled: true,
+            managedTunnelsEnabled: true,
+          },
+        }),
+      ).toBeNull();
+      yield* TestClock.setTime(300_000);
+      expect(
+        yield* relayTokens.verifyLinkChallenge({
+          token,
+          userId: "user_123",
           request: {
             notificationsEnabled: true,
             liveActivitiesEnabled: true,

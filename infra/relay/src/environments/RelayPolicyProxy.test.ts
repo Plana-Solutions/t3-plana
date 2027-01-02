@@ -118,6 +118,22 @@ describe("RelayPolicyProxy", () => {
           etag: '"etag-v1"',
         });
         expect(resolveCalls).toBe(3);
+        orgForUser = "org_delta";
+        expect(
+          yield* proxy.getForUser({
+            userId: "user_1",
+            environmentId: "env-laptop",
+            enrollmentOrgId: "org_gamma",
+          }),
+        ).toEqual({ _tag: "NotFound" });
+        expect(seenRequests).toHaveLength(4);
+        expect(
+          yield* proxy.getForUser({
+            userId: "user_1",
+            environmentId: "env-laptop",
+            enrollmentOrgId: "org_delta",
+          }),
+        ).toMatchObject({ _tag: "Loaded", document: { organization: "org_delta" } });
         expect(seenRequests[3]?.url).toBe("http://plana-policy/v1/orgs/org_gamma/policy");
       }),
   );

@@ -1,6 +1,11 @@
 import * as Daytona from "@alchemy.run/daytona";
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentWakeRpcs, SANDBOX_BOOT_STATUS_PATH } from "@t3tools/contracts/sandbox";
+import {
+  EnvironmentWakeRpcs,
+  SANDBOX_BOOT_STATUS_PATH,
+  SANDBOX_ENROLLMENT_DIR,
+  SANDBOX_ENROLLMENT_GRANT,
+} from "@t3tools/contracts/sandbox";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Alchemy from "alchemy";
 import * as Duration from "effect/Duration";
@@ -51,6 +56,7 @@ const makeDaytona = (options?: { readonly provisioning?: boolean }) => {
     restarts: 0,
     waitedRunning: [] as Array<string>,
     linkFails: false,
+    enrollment: [] as string[],
     execs: [] as Array<ReadonlyArray<string>>,
     named: new Map<string, string>([
       ["sbx_acme_1", ENVIRONMENT_ID],
@@ -97,7 +103,29 @@ const makeDaytona = (options?: { readonly provisioning?: boolean }) => {
         return { id: "sbx_acme_1", status: "stopping" };
       }),
     resetSandboxIdleTimer: () => Effect.sync(() => void (state.idleResets += 1)),
+    getSandbox: () =>
+      Effect.succeed({
+        labels: {
+          "plana.org_id": "org_acme",
+          "t3.user_id": USER_ID,
+          "t3.environment_id": ENVIRONMENT_ID,
+        },
+      }),
     files: {
+      makeDir: (path: string, options: { mode: string }) =>
+        Effect.sync(() => {
+          expect([path, options.mode]).toEqual([SANDBOX_ENROLLMENT_DIR, "700"]);
+        }),
+      write: (path: string, value: string) =>
+        Effect.sync(() => {
+          expect(path).toBe(SANDBOX_ENROLLMENT_GRANT);
+          state.enrollment.push(value);
+        }),
+      remove: (path: string) =>
+        Effect.sync(() => {
+          expect(path).toBe(SANDBOX_ENROLLMENT_GRANT);
+          state.enrollment.push("removed");
+        }),
       readText: (path: string) =>
         Effect.gen(function* () {
           expect(yield* Alchemy.RuntimeContext).toBe(FAKE_RUNTIME_CONTEXT);
@@ -491,6 +519,11 @@ describe("daytonaWake", () => {
     return Effect.gen(function* () {
       const rpc = yield* RpcTest.makeClient(EnvironmentWakeRpcs);
 
+      const wrongOrg = yield* Effect.result(
+        rpc.ensureSandbox({ userId: USER_ID, orgId: "other", linked: false, linkGrant: "wrong" }),
+      );
+      expect(Result.isFailure(wrongOrg)).toBe(true);
+      expect(state.enrollment).toEqual([]);
       state.server = "never";
       const notReady = yield* Effect.result(
         rpc.ensureSandbox({ userId: USER_ID, orgId: "org_acme", linked: false, linkGrant: "g" }),
@@ -502,6 +535,7 @@ describe("daytonaWake", () => {
       expect(state.restarts).toBe(0);
       expect(state.execs).toEqual([]);
 
+      expect(state.enrollment).toEqual(["g", "removed"]);
       state.server = "serving";
       state.linkFails = true;
       const linkErr = yield* Effect.result(
@@ -514,6 +548,7 @@ describe("daytonaWake", () => {
       expect(state.restarts).toBe(0);
 
       state.found = undefined;
+      expect(state.enrollment).toEqual(["g", "removed", "g", "removed"]);
       const missingRestart = yield* Effect.result(rpc.restartSandbox({ userId: USER_ID }));
       expect(Result.isFailure(missingRestart) && missingRestart.failure).toMatchObject({
         _tag: "SandboxEnsureRpcError",

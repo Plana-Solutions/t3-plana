@@ -6,6 +6,8 @@ import {
   EnvironmentWakeRpcs,
   type EnvironmentWakeTarget,
   SANDBOX_BOOT_STATUS_PATH,
+  SANDBOX_ENROLLMENT_DIR,
+  SANDBOX_ENROLLMENT_GRANT,
   type SandboxAccountRequest,
   type SandboxEnsureErrorReason,
   type SandboxEnsureRequest,
@@ -176,8 +178,23 @@ export const makeDaytonaWakeHandlers = ({
   const linkSandbox = Effect.fn("DaytonaWake.link")(function* (
     sandbox: Daytona.ScopedDaytonaSandbox,
     environmentId: EnvironmentId,
-    linkGrant: string,
+    { userId, orgId, linkGrant }: Extract<SandboxEnsureRequest, { linked: false }>,
   ) {
+    const { labels } = yield* sandbox.getSandbox();
+    if (
+      labels?.["plana.org_id"] !== orgId ||
+      labels["t3.user_id"] !== userId ||
+      labels["t3.environment_id"] !== environmentId
+    ) {
+      return yield* new DaytonaWakeError({
+        message: "Sandbox ownership changed before enrollment",
+      });
+    }
+    // A retained disk may need live policy before the server can sign its new link proof.
+    yield* sandbox.files.makeDir(SANDBOX_ENROLLMENT_DIR, { mode: "700" });
+    yield* Effect.acquireRelease(sandbox.files.write(SANDBOX_ENROLLMENT_GRANT, linkGrant), () =>
+      sandbox.files.remove(SANDBOX_ENROLLMENT_GRANT).pipe(Effect.orDie),
+    );
     yield* sandbox
       .waitUntilReady(
         { command: buildServerAnswersProbeArgv({ environmentId }) },
@@ -201,7 +218,7 @@ export const makeDaytonaWakeHandlers = ({
         cause: linked.stderr.trim(),
       });
     }
-  });
+  }, Effect.scoped);
 
   return EnvironmentWakeRpcs.toLayer({
     retainIdleTunnel: Effect.fn("SandboxWakeWorker.retainIdleTunnel")(function* (
@@ -225,11 +242,7 @@ export const makeDaytonaWakeHandlers = ({
         getOrCreate(provisioning, environmentId, request),
       );
       if (request.linked) return { status: "ready" as const, environmentId };
-      yield* runFor(
-        environmentId,
-        "link_failed",
-        linkSandbox(sandbox, environmentId, request.linkGrant),
-      );
+      yield* runFor(environmentId, "link_failed", linkSandbox(sandbox, environmentId, request));
       // Boot again with the persisted relay credential so startup-only org limits take effect.
       yield* runFor(
         environmentId,

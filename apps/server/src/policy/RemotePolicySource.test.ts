@@ -315,6 +315,28 @@ it.layer(NodeServices.layer)("ManagedPolicy live source", (it) => {
         );
         assert.strictEqual(revoked.reason, "HTTP 404");
 
+        const unauthorized = async () => new Response(null, { status: 401 });
+        const denied = yield* ManagedPolicy.ManagedPolicy.pipe(
+          Effect.provide(
+            remotePolicyLayer(unauthorized, { cachePath, enrollment: Effect.undefined }),
+          ),
+          Effect.flip,
+        );
+        assert.strictEqual(denied.reason, "HTTP 401");
+        const enrolling = yield* ManagedPolicy.ManagedPolicy.pipe(
+          Effect.provide(
+            remotePolicyLayer(unauthorized, {
+              cachePath,
+              enrollment: Effect.succeed({
+                schemaVersion: 1,
+                organization: "Current policy",
+              }),
+            }),
+          ),
+        );
+        assert.strictEqual(enrolling.summary?.organization, "Current policy");
+        const rejectedReload = yield* Effect.flip(enrolling.reload);
+        assert.strictEqual(rejectedReload.reason, "HTTP 401");
         // Subsequent boot during outage falls back to the persisted cache.
         const fallbackLayer = remotePolicyLayer(
           async () => {

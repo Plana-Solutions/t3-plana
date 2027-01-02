@@ -11,6 +11,7 @@ import { RelayApi, RelayClientAuth, RelayClientPrincipal } from "@t3tools/contra
 
 import * as RelayHttpApi from "./Api.ts";
 import * as Devices from "../agentActivity/Devices.ts";
+import * as RelayPolicyProxy from "../environments/RelayPolicyProxy.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as RelayDb from "../db.ts";
@@ -66,6 +67,18 @@ const serve = (routes: Layer.Layer<never, never, HttpRouter.HttpRouter>) =>
     ),
   );
 
+const enrollmentDb = (pending?: () => boolean, spent?: () => boolean) =>
+  Layer.succeed(RelayDb.RelayDb, {
+    select: (fields: object) => ({
+      from: () => ({
+        where: () => ({
+          limit: () =>
+            Effect.sync(() => (("jti" in fields ? spent?.() : pending?.()) ? [fields] : [])),
+        }),
+      }),
+    }),
+  } as unknown as RelayDb.RelayDb["Service"]);
+
 export const clientApi = (input: {
   orgId?: string;
   deletionPending?: () => boolean;
@@ -104,16 +117,7 @@ export const clientApi = (input: {
             ...input.wake,
           })
         : SandboxWake.layerNoop,
-      Layer.succeed(RelayDb.RelayDb, {
-        select: () => ({
-          from: () => ({
-            where: () => ({
-              limit: () =>
-                Effect.sync(() => (input.deletionPending?.() ? [{ userId: "user-1" }] : [])),
-            }),
-          }),
-        }),
-      } as unknown as RelayDb.RelayDb["Service"]),
+      enrollmentDb(input.deletionPending),
     ]),
     Layer.provideMerge(
       Layer.succeed(RelayClientAuth, {
@@ -139,6 +143,10 @@ export const clientApi = (input: {
 };
 
 export const hostApi = (input: {
+  spent?: () => boolean;
+  verifyLinkChallenge?: RelayTokens.RelayTokens["Service"]["verifyLinkChallenge"];
+  policy?: RelayPolicyProxy.RelayPolicyProxy["Service"]["getForUser"];
+  deletionPending?: () => boolean;
   allowCreate: HostRequests.HostRequestRateLimiter["Service"]["allowCreate"];
   linker?: Partial<EnvironmentLinker.EnvironmentLinker["Service"]>;
   requests?: Partial<HostRequests.HostRequests["Service"]>;
@@ -149,6 +157,14 @@ export const hostApi = (input: {
         HttpServer.layerServices,
         RelayHttpApi.layerHostEnrollmentApi.pipe(
           Layer.provide([
+            Layer.mock(RelayTokens.RelayTokens, {
+              resolveDpopAccessTokenScopes: () => null,
+              verifyLinkChallenge: input.verifyLinkChallenge ?? (() => Effect.succeed(null)),
+            }),
+            enrollmentDb(input.deletionPending, input.spent),
+            Layer.mock(RelayPolicyProxy.RelayPolicyProxy, {
+              getForUser: input.policy ?? (() => Effect.succeed({ _tag: "NotFound" as const })),
+            }),
             Layer.succeed(RelayConfiguration.RelayConfiguration, relaySettings),
             Layer.mock(HostRequests.HostRequests, input.requests ?? {}),
             Layer.succeed(HostRequests.HostRequestRateLimiter, { allowCreate: input.allowCreate }),

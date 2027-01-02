@@ -18,6 +18,7 @@ export interface RemotePolicySourceOptions {
   readonly url: string;
   /** Null defers the request until the relay is linked. Undefined permits an anonymous request. */
   readonly bearerToken?: Effect.Effect<Redacted.Redacted<string> | null | undefined>;
+  readonly enrollment?: Effect.Effect<ManagedPolicyDocument | undefined, ManagedPolicyFileError>;
   readonly cachePath?: string | undefined;
   readonly bootRetries?: number | undefined;
   readonly bootRetryDelay?: Duration.Input | undefined;
@@ -135,6 +136,11 @@ export const makeRemotePolicySource = Effect.fn("RemotePolicySource.make")(funct
       "remote policy request failed",
       "remote policy request timed out",
     );
+    if (res.status === 401 && cache === undefined && options.enrollment) {
+      // Mark startup complete in memory. An enrollment read must never replace the on-disk policy.
+      const document = yield* options.enrollment;
+      if (document !== undefined) return candidate({ url: path, document });
+    }
     if (res.status === 304) {
       if (!cache) {
         return yield* new ManagedPolicyFileError({

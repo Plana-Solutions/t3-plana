@@ -36,6 +36,8 @@ interface HostPolicyRequest {
   readonly userId: string;
   readonly ifNoneMatch?: string | undefined;
   readonly supportsLockedModel?: boolean;
+  /** Enrollment requires a live match, even when the previous membership is still cached. */
+  readonly enrollmentOrgId?: string;
 }
 
 export class RelayPolicyProxy extends Context.Service<
@@ -112,8 +114,15 @@ export const makeLive = Effect.fn("RelayPolicyProxy.makeLive")(function* (
   return RelayPolicyProxy.of({
     getForUser: Effect.fn("RelayPolicyProxy.getForUser")(function* (input) {
       const { userId, ifNoneMatch, supportsLockedModel } = input;
-      const orgId = yield* Cache.get(orgCache, userId);
-      if (orgId === null) return { _tag: "NotFound" };
+      const orgId = yield* input.enrollmentOrgId === undefined
+        ? Cache.get(orgCache, userId)
+        : options.resolveOrgId(userId);
+      if (
+        orgId === null ||
+        (input.enrollmentOrgId !== undefined && orgId !== input.enrollmentOrgId)
+      ) {
+        return { _tag: "NotFound" };
+      }
       const token = yield* signPolicyReadToken(options.policySigningKey, {
         orgId,
         userId,

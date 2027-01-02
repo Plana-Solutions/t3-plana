@@ -10,7 +10,8 @@ import {
   type ManagedPolicyLimits,
   type ManagedPolicySummary,
 } from "@t3tools/contracts";
-import { RELAY_HOST_POLICY_PATH } from "@t3tools/contracts/relay";
+import { SANDBOX_ENROLLMENT_GRANT } from "@t3tools/contracts/sandbox";
+import { RELAY_ENROLLMENT_POLICY_PATH, RELAY_HOST_POLICY_PATH } from "@t3tools/contracts/relay";
 import { validateManagedClientSettings } from "@t3tools/shared/managedPolicySettings";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -499,8 +500,27 @@ const defaultPolicySourceLayer = Layer.effect(
             Effect.map((token) => (token ? Redacted.make(token) : undefined)),
           ),
         );
+    const enrollment =
+      relayUrl && provisionedEnvironmentId
+        ? yield* makeRemotePolicySource({
+            url: new URL(
+              `${RELAY_ENROLLMENT_POLICY_PATH}/${encodeURIComponent(provisionedEnvironmentId)}`,
+              relayUrl,
+            ).href,
+            bearerToken: (yield* FileSystem.FileSystem)
+              .readFileString(SANDBOX_ENROLLMENT_GRANT)
+              .pipe(
+                Effect.map((value) => (value.trim() ? Redacted.make(value.trim()) : null)),
+                Effect.orElseSucceed(() => null),
+              ),
+            bootRetries: 0,
+          })
+        : undefined;
     return yield* makeRemotePolicySource({
       url,
+      ...(enrollment
+        ? { enrollment: enrollment.read.pipe(Effect.map((result) => result.document)) }
+        : {}),
       bearerToken,
       cachePath: pathService.join(secretsDir, "managed-policy-cache.json"),
     });

@@ -301,8 +301,8 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   `infra/plana/src/service.test.ts`, `infra/plana/src/projectFiles.test.ts`.
 - **A sandbox is born linked, with a grant instead of an approval.** The sandbox is the
   account's own, so the relay's ensure (in the queue and in the app alike) issues a single-use,
-  five-minute link grant: upstream's link challenge with an `environmentId` claim, bound to the
-  account and the sandbox's environment. The wake Worker runs `t3 connect --grant` in the
+  five-minute link grant using upstream's link challenge. It names the account, organization
+  and sandbox environment. The wake Worker runs `t3 connect --grant` in the
   sandbox, which links its running server through upstream's `linkProof` and `relayConfig`
   endpoints and the relay's bearer-free `/v1/host/environment-links`. Nothing polls and nobody
   approves. The linker refuses a grant for any other environment, and the bearer-free route
@@ -353,6 +353,13 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   leaves removal retryable. A newer invitation or a live check of a replacement membership in the same company can unblock wakes.
   `infra/plana/src/auth/planaAuth.test.ts`, `infra/plana/src/daytonaWake.test.ts`,
   `infra/relay/src/accounts/AccountDeletion.test.ts`, `infra/relay/src/environments/SandboxWake.test.ts`.
+- **A retained sandbox can relink under current policy.** When a revoked credential returns
+  HTTP 401 during startup, the sandbox can fetch fresh policy with its unspent provisioning
+  grant. The relay checks the environment, pending deletion and live organization membership.
+  A denied read cannot restore cached policy. Linking consumes the grant and the wake worker
+  removes the temporary file. See `infra/relay/src/http/PlanaSandboxApi.test.ts`,
+  `infra/relay/src/environments/RelayPolicyProxy.test.ts`, `infra/plana/src/daytonaWake.test.ts`
+  and `apps/server/src/policy/RemotePolicySource.test.ts`.
 - **Release smoke installs the fork's alchemy tarballs.** The smoke resolves the lockfile in a
   copy of the workspace, so it copies `packages/sandbox-core/deps` next to upstream's own tarball
   folders. `node scripts/release-smoke.ts` from the repo root.

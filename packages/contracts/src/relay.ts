@@ -1039,6 +1039,7 @@ export const RelayHealthResponse = Schema.Struct({
 });
 export type RelayHealthResponse = typeof RelayHealthResponse.Type;
 
+export const RELAY_ENROLLMENT_POLICY_PATH = "/v1/host/enrollment-policy";
 export const RELAY_HOST_POLICY_PATH = "/v1/host/policy";
 
 const RelayHealthGroup = HttpApiGroup.make("health")
@@ -1407,6 +1408,15 @@ const RelayHostEnrollmentGroup = HttpApiGroup.make("hostEnrollment")
     }).annotate(
       OpenApi.Summary,
       "Claim an approval once and link the machine to the approving account",
+    ),
+    HttpApiEndpoint.get("getEnrollmentPolicy", `${RELAY_ENROLLMENT_POLICY_PATH}/:environmentId`, {
+      params: Schema.Struct({ environmentId: EnvironmentId }),
+      headers: RelayBearerRequestHeaders,
+      success: ManagedPolicyDocument,
+      error: RelayAuthAndInternalErrors,
+    }).annotate(
+      OpenApi.Summary,
+      "Read current sandbox policy while redeeming a provisioning grant",
     ),
     HttpApiEndpoint.post("linkEnvironmentWithGrant", "/v1/host/environment-links", {
       payload: RelayEnvironmentLinkRequest,

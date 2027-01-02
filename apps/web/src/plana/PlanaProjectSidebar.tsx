@@ -2095,7 +2095,7 @@ function AssessmentHistory({
     if (starting) return;
     setStarting(true);
     // Keep the command id until the launch is confirmed, even if the response is lost.
-    request.current ??= randomUUID();
+    if (request.current === null) request.current = randomUUID();
     try {
       const current = await Effect.runPromise(
         awaitAtomResult(appAtomRegistry, projectCaseRead(environmentId, app, permitDesk, caseKey), {
@@ -2109,14 +2109,14 @@ function AssessmentHistory({
         (await launch(current?.structuredContent, request.current, true))
       ) {
         request.current = null;
-        return;
       }
     } catch {
       // The same request can be retried from this action.
-    } finally {
-      setStarting(false);
     }
-    toastManager.add({ type: "error", title: gt`Could not start the assessment.` });
+    setStarting(false);
+    if (request.current !== null) {
+      toastManager.add({ type: "error", title: gt`Could not start the assessment.` });
+    }
   };
   return (
     <SidebarSection section="case-assessments" title={<T>Assessments</T>}>

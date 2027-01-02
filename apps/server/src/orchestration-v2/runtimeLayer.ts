@@ -10,6 +10,8 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as McpAppPages from "../mcpApps/McpAppPages.ts";
+import * as PlanaAssessment from "../mcpApps/PlanaAssessment.ts";
+import { layerIdentity } from "../environment/ServerEnvironment.ts";
 import * as McpAppRequests from "../mcpApps/McpAppRequests.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import * as McpSignIn from "../mcpApps/McpSignIn.ts";
@@ -382,9 +384,33 @@ const layerThreadTitleRegenerationProvided = ThreadTitleRegenerationService.laye
     ),
   ),
 );
+export const layerMcpAppPages = McpAppPages.layer.pipe(Layer.provide(FetchHttpClient.layer));
+
+const layerMcpAppRequestsProvided = McpAppRequests.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      McpAppModelContext.layer,
+      layerMcpAppPages,
+      layerOrchestratorProvided,
+      layerThreadManagementProvided,
+      layerProviderSessionManagerProvided,
+    ),
+  ),
+);
+
 const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
   Layer.provide(
     Layer.mergeAll(
+      PlanaAssessment.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            layerIdentity,
+            layerMcpAppPages,
+            layerMcpAppRequestsProvided,
+            ProjectionStore.layer,
+          ),
+        ),
+      ),
       layerRunFinalizationServiceProvided,
       layerCheckpointRollbackServiceProvided,
       layerProviderSessionManagerProvided,
@@ -409,20 +435,6 @@ const layerProviderRuntimeRecoveryProvided = ProviderRuntimeRecoveryService.laye
       layerEventSink,
       IdAllocator.layer,
       ProjectionStore.layer,
-    ),
-  ),
-);
-
-export const layerMcpAppPages = McpAppPages.layer.pipe(Layer.provide(FetchHttpClient.layer));
-
-const layerMcpAppRequestsProvided = McpAppRequests.layer.pipe(
-  Layer.provide(
-    Layer.mergeAll(
-      McpAppModelContext.layer,
-      layerMcpAppPages,
-      layerOrchestratorProvided,
-      layerThreadManagementProvided,
-      layerProviderSessionManagerProvided,
     ),
   ),
 );

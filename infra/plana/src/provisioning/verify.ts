@@ -10,9 +10,11 @@ import { orgPrefix } from "../projectFiles.ts";
 import {
   ConsentChallenge,
   FileKey,
+  VerificationBlock,
   type Executor,
   type ProvisioningConfig,
   type OutcomeProfile,
+  type Template,
   type Stage,
   type Storage,
 } from "./model.ts";
@@ -52,6 +54,10 @@ export const matchesReader = (orgId: string, storage: Storage | null, value: unk
   );
 };
 
+const isMunicipalResult = Schema.is(Schema.Struct({ municipality: Schema.String }));
+const isMunicipalSearch = Schema.is(
+  Schema.Struct({ items: Schema.Array(Schema.Struct({ id: Schema.NonEmptyString })) }),
+);
 const decodeIdentity = Schema.decodeUnknownEffect(
   Schema.Struct({ app: Schema.NonEmptyString, publicKey: FileKey }),
 );
@@ -60,6 +66,7 @@ interface VerificationInput {
   readonly storage: Storage;
   readonly app: string;
   readonly reporting: boolean;
+  readonly template: Template | null;
   readonly bindKey: (key: string) => Effect.Effect<boolean, never, Alchemy.RuntimeContext>;
 }
 
@@ -71,6 +78,7 @@ const appOnly = Schema.is(
     }),
   }),
 );
+const isVerificationBlock = Schema.is(VerificationBlock);
 const probe = Effect.fn("Provisioning.probe")(function* (
   url: string,
   access: string,
@@ -109,6 +117,24 @@ const probe = Effect.fn("Provisioning.probe")(function* (
     return result.execution.value;
   });
   const own = `tools["${slug}"]`;
+  if (input.template?.kind === "municipality") {
+    // The optimized gateway lists pages and exposes registry reads through call.
+    for (const kind of ["address", "property"]) {
+      const search = { kind, query: "tor" };
+      const result = yield* call(own + ".properties.suggest", search);
+      if (!result.ok || !isMunicipalSearch(result.value))
+        return yield* Effect.fail("Municipal registry unavailable");
+      const code = input.template.municipalityCode;
+      if (!isMunicipalResult(result.value) || result.value.municipality !== code)
+        return yield* Effect.fail("Municipality mismatch");
+      const first = result.value.items[0];
+      if (kind === "property" && first) {
+        const parcel = yield* call(own + ".properties.resolve", { ...search, id: first.id });
+        if (!parcel.ok || !isMunicipalResult(parcel.value) || parcel.value.municipality !== code)
+          return yield* Effect.fail("Municipal property verification failed");
+      }
+    }
+  }
   const projects = yield* call(own + ".cases.list");
 
   const identity = yield* call(own + ".files.identity");
@@ -119,15 +145,18 @@ const probe = Effect.fn("Provisioning.probe")(function* (
   const link = yield* call(own + ".files.presign", {
     key: orgPrefix(input.orgId) + "files/plana-verification",
   });
-  if (!link.ok || !matchesReader(input.orgId, input.storage, link.value)) {
+  if (!link.ok) return yield* Effect.fail("File grant unavailable");
+  if (!matchesReader(input.orgId, input.storage, link.value)) {
     return yield* Effect.fail("Unexpected file reader");
   }
   const objects = yield* call(own + ".files.list", { prefix: "plana-verification" });
-  if (!projects.ok || !objects.ok) return yield* Effect.fail("Business read denied");
-  yield* cases(projects.value);
-  yield* files(objects.value);
+  if (!projects.ok) return yield* Effect.fail("Case list unavailable");
+  if (!objects.ok) return yield* Effect.fail("File list unavailable");
+  yield* cases(projects.value).pipe(Effect.mapError(() => "Case list unavailable"));
+  yield* files(objects.value).pipe(Effect.mapError(() => "File list unavailable"));
   for (const path of [
     'tools["property-base"].cases.list',
+    'tools["municipality-base"].cases.list',
     "tools.executor.apps.install",
     "tools.executor.appManagement.create",
     "tools.executor.appManagement.copy",
@@ -159,6 +188,7 @@ export const prepareConsent = Effect.fn("Provisioning.prepareConsent")(function*
     readonly orgId: string;
     readonly storage: Storage;
     readonly executor: Executor;
+    readonly template: Template | null;
     readonly outcomeProfile: OutcomeProfile | null;
   },
 ) {
@@ -275,7 +305,13 @@ export const completeVerification = Effect.fn("Provisioning.completeVerification
   );
   if (checked._tag === "Failure" || fresh.access_token === grant.access_token) {
     yield* revoke(fresh.refresh_token ?? refresh).pipe(Effect.ignore);
-    return yield* Effect.fail("verification" as const);
+    if (checked._tag === "Success") return yield* Effect.fail("Unchanged access grant" as const);
+    const first = checked.cause.reasons[0];
+    return yield* Effect.fail(
+      first?._tag === "Fail" && isVerificationBlock(first.error)
+        ? first.error
+        : ("verification" as const),
+    );
   }
   return {
     resource: challenge.resource,

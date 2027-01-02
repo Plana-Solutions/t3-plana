@@ -32,6 +32,7 @@ import type { OrgRole } from "@t3tools/shared/planaRoles";
 import * as PolicyHttp from "./http.ts";
 import * as OrgPolicyObject from "./orgPolicyObject.ts";
 import { signProjectFilesToken } from "./projectFiles.ts";
+import { uploadOriginal } from "./provisioning/parent.ts";
 import { signSandboxBackupToken } from "./sandboxBackup.ts";
 import {
   PolicyControlPlane,
@@ -568,6 +569,41 @@ it.effect("returns 503 for /v1/sandbox-backup-credentials when backups are not c
       handler(new Request("https://policy.plana.local/v1/sandbox-backup-credentials")),
     );
     assert.equal(res.status, 503);
+  }),
+);
+
+it.effect("only reuses an existing case upload when the stored selection matches", () =>
+  Effect.gen(function* () {
+    const parent = {
+      orgId: "acme",
+      endpoint: "https://example.eu.r2.cloudflarestorage.com",
+      bucketName: "example",
+      region: "auto" as const,
+      accessKeyId: "example",
+      secretAccessKey: "test",
+    };
+    const uploadId = "146a475c-0a12-45df-b136-223a8bf7b810";
+    const upload = (stored: string) =>
+      uploadOriginal(
+        parent,
+        "orgs/acme/files/Projects/draft/plan.pdf",
+        null,
+        "application/pdf",
+        uploadId,
+      ).pipe(
+        Effect.provideService(FetchHttpClient.Fetch, async (_input, init) => {
+          if (init?.method === "PUT") {
+            const headers = new Headers(init.headers);
+            assert.equal(headers.get("if-none-match"), "*");
+            assert.equal(headers.get("x-amz-meta-upload-id"), uploadId);
+            return new Response(null, { status: 412 });
+          }
+          assert.equal(init?.method, "HEAD");
+          return new Response(null, { headers: { "x-amz-meta-upload-id": stored } });
+        }),
+      );
+    assert.equal(yield* upload(uploadId), 201);
+    assert.equal(yield* upload("different"), 409);
   }),
 );
 

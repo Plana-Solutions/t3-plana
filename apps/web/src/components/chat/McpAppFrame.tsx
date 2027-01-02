@@ -207,7 +207,7 @@ export function McpAppFrameView(props: {
   readonly toolCall: McpAppToolCall | undefined;
   readonly active: boolean;
   readonly handlers: McpAppFrameHandlers;
-  readonly hostControlsCss?: string;
+  readonly hostCss?: McpAppHostContext["styles"]["css"];
   readonly documentCss?: string | undefined;
   readonly fitContent?: boolean;
   readonly awaitingUser?: boolean;
@@ -383,9 +383,7 @@ export function McpAppFrameView(props: {
         theme: current.theme.appearance,
         styles: {
           variables: mcpAppStyleVariables(current.theme.variables),
-          ...(current.props.hostControlsCss === undefined
-            ? {}
-            : { css: { controls: current.props.hostControlsCss } }),
+          ...(current.props.hostCss === undefined ? {} : { css: current.props.hostCss }),
         },
         displayMode: current.displayMode,
         availableDisplayModes: canFullscreen ? ["inline", "fullscreen"] : ["inline"],
@@ -679,7 +677,7 @@ export function McpAppFrameView(props: {
   useEffect(() => {
     hostRef.current?.updateHostContext();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Context changes trigger a resend.
-  }, [theme, width, boxHeight, displayMode, toolDefinition, props.hostControlsCss]);
+  }, [theme, width, boxHeight, displayMode, toolDefinition, props.hostCss]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends a changed tool call to the MCP app host; a new host gets it when it attaches
   useEffect(() => {

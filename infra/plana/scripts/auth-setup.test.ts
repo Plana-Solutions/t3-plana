@@ -6,7 +6,11 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 
-import { reportingIdFor, type ReportingSelection } from "../src/provisioning/model.ts";
+import {
+  selectTemplate,
+  reportingIdFor,
+  type ProvisioningSelection,
+} from "../src/provisioning/model.ts";
 import type { PlanaEmail } from "../src/auth/email.ts";
 import * as PlanaAuth from "../src/auth/planaAuth.ts";
 import { parseCustomerFlag, setupCustomer, type CustomerSetup } from "./auth-setup.ts";
@@ -16,13 +20,18 @@ const sent: PlanaEmail[] = [];
 
 const connected = new Set<string>();
 const verified = new Set<string>();
-const started = new Map<string, ReportingSelection>();
+const templates = {
+  property: { source: "property", commit: "p1" },
+  municipality: { source: "municipality", commit: "m1" },
+};
+const started = new Map<string, ProvisioningSelection>();
 const submittedConsent: Array<{ orgId: string; callback: string }> = [];
 const testLayer = PlanaAuth.layer({
   baseURL: BASE_URL,
   audience: "https://relay.plana.test",
   setup: {
     stage: "dev",
+    municipalityEnabled: true,
     files: () => true,
     executor: (id) => connected.has(id),
     email: true,
@@ -37,6 +46,7 @@ const testLayer = PlanaAuth.layer({
         ? {
             step: "ready",
             generation: 1,
+            template: selectTemplate(templates, current?.municipalityCode),
             reportingId: current?.reportingId ?? null,
             outcomeProfile: current?.outcomeProfile ?? "standard",
             blocked: null,
@@ -49,6 +59,7 @@ const testLayer = PlanaAuth.layer({
           ? {
               step: "verify",
               generation: 1,
+              template: selectTemplate(templates, current?.municipalityCode),
               reportingId: current?.reportingId ?? null,
               outcomeProfile: current?.outcomeProfile ?? "standard",
               blocked: "consent",
@@ -118,6 +129,43 @@ it.layer(testLayer)("auth-setup", (it) => {
     }),
   );
 
+  it.effect("pins a municipal selection, preserves leading zeros and rejects reassignment", () =>
+    Effect.gen(function* () {
+      const company = { slug: "municipal-dev", name: "Municipal Dev" };
+      const start = { ...company, action: "start-municipality" as const, municipalityCode: "0181" };
+      const dry = yield* runSetup(false, start);
+      assert.isNull(dry.organizationId);
+      assert.equal(dry.baseApp, "municipality");
+      assert.isTrue(
+        yield* Effect.isFailure(runSetup(true, { ...company, action: "start-municipality" })),
+      );
+      assert.isTrue(yield* Effect.isFailure(runSetup(true, { ...start, municipalityCode: "181" })));
+      assert.isTrue(yield* Effect.isFailure(runSetup(true, { ...start, action: "start" })));
+      const created = yield* runSetup(true, start);
+      assert.isTrue(created.created);
+      const organizationId = created.organizationId!;
+      assert.deepEqual(created.progress?.template, {
+        kind: "municipality",
+        source: "municipality",
+        commit: "m1",
+        municipalityCode: "0181",
+      });
+      assert.isFalse((yield* runSetup(true, { ...start, organizationId })).created);
+      assert.isTrue(
+        yield* Effect.isFailure(
+          runSetup(true, { ...start, organizationId, municipalityCode: "0180" }),
+        ),
+      );
+      assert.isTrue(
+        yield* Effect.isFailure(runSetup(true, { ...company, organizationId, action: "start" })),
+      );
+      const status = yield* runSetup(false, { ...company, organizationId, action: "status" });
+      assert.deepEqual(status.progress?.template, created.progress?.template);
+      assert.isNull(selectTemplate({ ...templates, municipality: null }, "0181"));
+      assert.isNull(selectTemplate({ ...templates, municipality: templates.property }, "0181"));
+    }),
+  );
+
   it.effect("pins mutations and never combines a workflow transition with an invitation", () =>
     Effect.gen(function* () {
       const identity = { slug: "fresh", name: "Fresh" };
@@ -130,6 +178,7 @@ it.layer(testLayer)("auth-setup", (it) => {
         outcomeProfile: "property",
       });
       assert.equal(created.progress?.outcomeProfile, "property");
+      assert.equal(created.baseApp, "property");
       assert.equal(created.progress?.reportingId, reportingIdFor("dev", identity.slug, reportKey));
       assert.notEqual(
         created.progress?.reportingId,

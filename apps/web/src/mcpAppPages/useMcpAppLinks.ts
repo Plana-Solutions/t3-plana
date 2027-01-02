@@ -7,13 +7,21 @@ import {
 } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
 import { pageAppId } from "@t3tools/shared/mcpApp";
+import { assessmentPage, municipalApp } from "@t3tools/shared/planaAssessment";
 import * as Arr from "effect/Array";
 import * as Equal from "effect/Equal";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
-import { legacyProjectLink } from "../plana/projectSidebar.logic";
+import {
+  casePageArgs,
+  decodeProjectCase,
+  findProjectApp,
+  legacyProjectLink,
+} from "../plana/projectSidebar.logic";
+import { casePageIdentity } from "../plana/projectSidebarState";
+import { formatAppPageTitle } from "./pageLabels";
 import type { TimelineEntry } from "../session-logic";
 import { orchestrationEnvironment } from "../state/orchestration";
 import { serverEnvironment } from "../state/server";
@@ -22,6 +30,11 @@ import { mcpAppPages } from "./state";
 const isContextObject = Schema.is(McpAppContextObject);
 
 type AppEntry = Extract<TimelineEntry, { kind: "mcp-app" }>;
+
+// These page tools return the standalone board, even when called during an assessment.
+const isBoard = ({ mcpApp }: AppEntry) =>
+  mcpApp.server === "executor" &&
+  (mcpApp.tool === assessmentPage || mcpApp.tool === municipalApp + ".overview");
 
 const hasResult = Schema.is(
   Schema.Struct({
@@ -51,11 +64,16 @@ type Catalog = {
 };
 
 type RowMatch = { row: McpAppPageRow | undefined };
-type PageMatch = { sidebar: boolean; match: RowMatch };
+type PageMatch = {
+  page: McpAppPagesApp["pages"][number];
+  owner: ReturnType<typeof findProjectApp>;
+  match: RowMatch;
+};
 
 function matchRows(app: McpAppPagesApp, entries: LinkEntry[]) {
   const pages = new Map<LinkEntry, PageMatch>();
   const inputs = new Map<string, HashMap.HashMap<unknown, RowMatch>>();
+  const owner = app.projectTool ? findProjectApp([app]) : null;
   let remaining = 0;
   for (const entry of entries) {
     const { tool, resourceUri } = entry.mcpApp;
@@ -66,7 +84,7 @@ function matchRows(app: McpAppPagesApp, entries: LinkEntry[]) {
       const row = app.rows.find(
         (row) => row.pageTool === tool && Equal.equals(row.arguments, toolInput),
       );
-      pages.set(entry, { sidebar: page.sidebar, match: { row } });
+      pages.set(entry, { page, owner, match: { row } });
       return pages;
     }
     const wanted = inputs.get(tool) ?? HashMap.empty<unknown, RowMatch>();
@@ -76,7 +94,7 @@ function matchRows(app: McpAppPagesApp, entries: LinkEntry[]) {
       inputs.set(tool, HashMap.set(wanted, toolInput, match));
       remaining++;
     }
-    pages.set(entry, { sidebar: page.sidebar, match });
+    pages.set(entry, { page, owner, match });
   }
 
   // Keep only requested inputs and stop at their first row, including actions.
@@ -116,14 +134,27 @@ const chatPages = Atom.family(({ environmentId, server, ids, entries }: Catalog)
         const appId = pageAppId(tool);
         const matches = pages.get(appId);
         if (matches === null) return null;
-        const page = matches?.get(entry);
-        if (!page) return undefined;
-        const match = page.match.row;
+        const matched = matches?.get(entry);
+        if (!matched) return undefined;
+        const { page } = matched;
+        const match = matched.match.row;
         if (match?.action) return undefined;
         let target =
           match && isContextObject(match.arguments)
             ? { title: match.title, arguments: match.arguments }
             : undefined;
+        // A municipal show_case opens an editor. Link the case instead of mounting it in chat.
+        const owner =
+          server === "executor" && matched.owner?.showCaseTool === tool ? matched.owner : null;
+        if (!target && owner && !owner.showPropertyTool) {
+          const project = casePageIdentity(tool, entry.toolInput);
+          if (project) {
+            target = {
+              title: formatAppPageTitle(page.title, tool),
+              arguments: casePageArgs(owner, project.desk, project.key),
+            };
+          }
+        }
         if (!target) {
           if (revision === "live" || page.sidebar) return undefined;
           const result = get(
@@ -136,11 +167,14 @@ const chatPages = Atom.family(({ environmentId, server, ids, entries }: Catalog)
           if (item?.type !== "dynamic_tool" || item.status === "failed" || !hasResult(item.output))
             return undefined;
           const data = item.output.result.structuredContent;
+          const [record] = owner && !owner.showPropertyTool ? decodeProjectCase(data) : [];
           target = hasLink(data)
             ? data.pageLink
-            : server === "executor"
-              ? legacyProjectLink(tool, data)
-              : undefined;
+            : owner && record && !record.deletedAt
+              ? { title: record.title, arguments: casePageArgs(owner, record.desk, record.key) }
+              : server === "executor"
+                ? legacyProjectLink(tool, data)
+                : undefined;
           if (!target) return undefined;
         }
         return mcpAppResourceContextRecord(
@@ -170,7 +204,7 @@ export function useMcpAppLinks(environmentId: EnvironmentId, entries: readonly T
   const apps: LinkEntry[] = [];
   if (settings && server) {
     for (const entry of entries) {
-      if (entry.kind !== "mcp-app" || entry.mcpApp.server !== server) continue;
+      if (entry.kind !== "mcp-app" || entry.mcpApp.server !== server || isBoard(entry)) continue;
       const id = pageAppId(entry.mcpApp.tool);
       if (settings.hidden.includes(id)) continue;
       ids.add(id);
@@ -178,5 +212,8 @@ export function useMcpAppLinks(environmentId: EnvironmentId, entries: readonly T
       apps.push({ id: entry.id, itemId, sourceThreadId, revision, toolInput, mcpApp });
     }
   }
-  return useAtomValue(chatPages({ environmentId, server, ids: [...ids].sort(), entries: apps }));
+  const resolve = useAtomValue(
+    chatPages({ environmentId, server, ids: [...ids].sort(), entries: apps }),
+  );
+  return (entry: AppEntry) => (isBoard(entry) ? null : resolve?.(entry));
 }

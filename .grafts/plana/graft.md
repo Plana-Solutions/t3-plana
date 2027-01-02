@@ -162,6 +162,7 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   call without reloading the app"),
   `packages/contracts/src/settings.test.ts` ("app pages settings").
 - **Apps supply sidebar collections.** Generic app rows can group records and open a creation form on a read-only page of the same app. An inbox or checklist needs no property tools. See `apps/server/src/mcpApps/McpAppPages.test.ts` ("lists pages, sidebar pages and list_items rows") and `apps/web/src/plana/PlanaProjectSidebar.browser.test.tsx` ("drills into a project").
+- **Municipal assessments stay with the case.** A completed assessment queues one save with a stable identity. Starting a new review preserves previous answers. Other officers can read the saved answer without the private conversation. See `RunExecutionService.test.ts` ("commits an assessment save"), `planaAssessment.test.ts` and `PlanaProjectSidebar.browser.test.tsx` ("opens each assessment").
 - **Project chats follow the case.** Opening a case through an app link or restoring a project page
   from its URL selects the same app, desk and case in the sidebar. Property pages leave that
   selection intact. `apps/web/src/mcpAppPages/framePool.test.ts` and
@@ -298,6 +299,9 @@ Each entry names the fork's tests that prove it. Run each one from its package d
   `infra/relay/src/accounts/AccountDeletion.test.ts`,
   `infra/relay/src/http/Api.test.ts`,
   `apps/web/src/components/HostedEmptyState.browser.test.tsx`.
+- **The base app is fixed at first setup.** Policy pins the approved template revision and any
+  municipality code. A second start cannot change the selection. Existing assignments survive the
+  migration. `infra/plana/scripts/auth-setup.test.ts`, `infra/plana/src/orgPolicyObject.test.ts`.
 - **Executor owns the company connection's permissions.** Provisioning runs inside the Cloudflare
   Effect Workflow, creates EU R2 storage and a scoped connection for the company's app copy, and on
   retry and verification checks the binding while preserving the apps, accounts, tools and events

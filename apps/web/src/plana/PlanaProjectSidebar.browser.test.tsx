@@ -26,6 +26,7 @@ import { SidebarProvider } from "../components/ui/sidebar";
 import { DraftId } from "../composerDraftStore";
 import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
+import { useRightPanelStore } from "../rightPanelStore";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
 import { useQuietThreadShells, useServerConfigs } from "../state/entities";
@@ -38,6 +39,7 @@ import { onPropertyCreated } from "./propertyEnrichment";
 import { categorizeUploads } from "./categorizeUploads";
 import { PlanaProjectSidebar, ProjectTrash, usePlanaChat } from "./PlanaProjectSidebar";
 import {
+  findProjectApp,
   findPropertyApp,
   sidebarAppEntries,
   openProjectView,
@@ -46,6 +48,7 @@ import {
 } from "./projectSidebar.logic";
 import {
   appTool,
+  caseResultForPage,
   showMoreItems,
   changeProject,
   saveProperty,
@@ -118,6 +121,7 @@ vi.mock("../auth/planaAuthClient", () => ({
 vi.mock("./policyApiUrl", { spy: true });
 vi.mock("./propertyEnrichment", { spy: true });
 vi.mock("./categorizeUploads", () => ({ categorizeUploads: vi.fn() }));
+vi.mock("./pageConfirmation", () => ({ isManagedExecutor: () => true }));
 vi.mock("../hooks/useThreadRouteTarget", () => ({ useThreadRouteTarget: vi.fn(() => null) }));
 
 const APP_ID = "zz-property-spike";
@@ -1057,6 +1061,297 @@ describe("PlanaProjectSidebar in Chromium", () => {
     await screen.getByRole("button", { name: "Search · Properties" }).click();
     await expect.element(panel.getByRole("searchbox")).toHaveValue("");
     await userEvent.keyboard("{Escape}");
+  });
+
+  it("keeps municipal cases in the compact sidebar without property queries or actions", async () => {
+    using stack = new DisposableStack();
+    vi.mocked(isPlanaAuthConfigured).mockReturnValue(true);
+    stack.defer(() => vi.mocked(isPlanaAuthConfigured).mockReset());
+    vi.mocked(resolvePolicyApiUrl).mockReturnValue("https://policy.example");
+    stack.defer(() => vi.mocked(resolvePolicyApiUrl).mockReset());
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    stack.defer(() => appAtomRegistry.set(planaSidebarView(environmentId, APP_ID), ROOT_VIEW));
+    const municipal: McpAppPagesApp = {
+      ...apps[0]!,
+      projectTool: app.showCaseTool,
+      pages: apps[0]!.pages
+        .filter((p) => p.pageTool !== app.showPropertyTool)
+        .map((p) => ({ ...p, readOnly: true })),
+    };
+    expect(findProjectApp([municipal])).toBeNull();
+    const hostedBoard = {
+      id: "municipal-dev",
+      rows: [],
+      pages: apps[0]!.pages
+        .filter((p) => p.pageTool !== app.showPropertyTool)
+        .map((page) => ({
+          ...page,
+          pageTool: page.pageTool.replace(APP_ID, "municipal-dev"),
+          resourceUri: "ui://municipality-base/board.html",
+        })),
+    };
+    expect(findProjectApp([hostedBoard])).toEqual({
+      id: "municipal-dev",
+      showCaseTool: "municipal-dev.show_case",
+      overviewTool: "municipal-dev.overview",
+      showPropertyTool: null,
+    });
+    expect(findProjectApp([{ ...hostedBoard, pages: hostedBoard.pages.slice(0, 1) }])).toBeNull();
+    const board = {
+      ...municipal,
+      pages: [
+        ...municipal.pages,
+        ...["properties.suggest", "properties.resolve"].map((name) => ({
+          pageTool: APP_ID + "." + name,
+          title: name,
+          resourceUri: "ui://overview",
+          sidebar: false,
+          readOnly: true as const,
+        })),
+      ],
+    };
+    const primary = findProjectApp([board])!;
+    const record = { desk: "bygglov", key: "5" };
+    const project = { app: primary.id, ...record };
+    const result = caseResultForPage(environmentId, primary.showCaseTool, { project });
+    expect(result).not.toBeNull();
+    expect(result).toBe(caseResultForPage(environmentId, primary.showCaseTool, record));
+    expect(
+      caseResultForPage(environmentId, primary.showCaseTool, {
+        ...record,
+        project: { ...project, app: "other" },
+      }),
+    ).toBeNull();
+    expect(result).not.toBe(caseResultForPage(environmentId, "other.show_case", record));
+    vi.mocked(appTool).mockClear().mockImplementation(fakeAppTool);
+    vi.mocked(useQuietThreadShells).mockReturnValue(shells);
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map() as unknown as ReturnType<typeof useServerConfigs>,
+    );
+    const startThread = vi.fn().mockResolvedValue(null);
+    vi.mocked(useNewThreadHandler).mockReturnValue(startThread);
+    appAtomRegistry.set(planaSidebarView(environmentId, APP_ID), ROOT_VIEW);
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <SidebarProvider>
+          <PlanaProjectSidebar
+            target={{
+              ...target,
+              app: primary,
+              apps: [board],
+              sidebarApps: [sidebarAppEntries(board, primary)],
+            }}
+            onNavigate={vi.fn()}
+          />
+        </SidebarProvider>
+      </AppAtomRegistryProvider>,
+      { locale: "sv" },
+    );
+    await expect.element(screen.getByText("Ärenden", { exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "Ärendebord", exact: true }))
+      .toHaveAttribute("href", expect.stringContaining("/pages/" + app.overviewTool));
+    const toggle = screen.getByRole("button", { name: "Ärenden", exact: true });
+    await toggle.click();
+    await expect.element(screen.getByRole("link", { name: "Ärendebord" })).toBeVisible();
+    await toggle.click();
+    await screen.getByRole("button", { name: "Nytt ärende" }).click();
+    const dialog = page.getByRole("dialog", { name: "Nytt ärende" });
+    await expect.element(dialog).toBeVisible();
+    await expect.element(dialog.getByText("Fastighetsbeteckning")).toBeVisible();
+    await expect.element(dialog.getByRole("button", { name: "Välj mapp" })).toBeVisible();
+    await dialog.getByRole("button", { name: "Avbryt" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Fastigheter", { exact: true })).not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("button", { name: "Nytt projekt" }))
+      .not.toBeInTheDocument();
+    expect(
+      vi.mocked(appTool).mock.calls.some(([, , name]) => name.endsWith(".properties.list")),
+    ).toBe(false);
+    await screen.getByText(cases[0]!.title).click();
+    await vi.waitFor(() =>
+      expect(screen.router!.state.location.pathname).toBe("/env-spike/chat-case1"),
+    );
+    expect(startThread).not.toHaveBeenCalled();
+    await screen.getByRole("button", { name: "Ny chatt", exact: true }).click();
+    expect(startThread).toHaveBeenCalledOnce();
+  });
+
+  it("confirms case removal and restores it through the native case menu", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    vi.mocked(isPlanaAuthConfigured).mockReturnValue(true);
+    stack.defer(() => vi.mocked(isPlanaAuthConfigured).mockReset());
+    const municipal = {
+      ...app,
+      id: "municipal-dev",
+      showCaseTool: "municipal-dev.show_case",
+      showPropertyTool: null,
+    };
+    const view = planaSidebarView(environmentId, municipal.id);
+    const record: ProjectCase = {
+      ...cases[0]!,
+      desk: "bygglov",
+      displayKey: "BL 2026-7",
+      supportsProjectDeletion: true,
+    };
+    const current = Atom.make(AsyncResult.success(record));
+    appAtomRegistry.set(view, openProjectView(record));
+    stack.defer(() => appAtomRegistry.set(view, ROOT_VIEW));
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useQuietThreadShells).mockReturnValue([]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map() as unknown as ReturnType<typeof useServerConfigs>,
+    );
+    vi.mocked(useNewThreadHandler).mockReturnValue(vi.fn());
+    vi.mocked(appTool).mockImplementation((env, tool, name, args) =>
+      name === "municipal-dev.cases.get" ? current : fakeAppTool(env, tool, name, args),
+    );
+    const change = vi.mocked(changeProject).mockReset().mockResolvedValue(true);
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <ConfirmDialogHost />
+        <SidebarProvider>
+          <PlanaProjectSidebar target={{ ...target, app: municipal }} onNavigate={vi.fn()} />
+        </SidebarProvider>
+      </AppAtomRegistryProvider>,
+    );
+    await screen.getByRole("button", { name: "Case actions" }).click();
+    await page.getByRole("menuitem", { name: "Delete case" }).click();
+    const dialog = page.getByRole("alertdialog");
+    await expect.element(dialog).toBeVisible();
+    expect(dialog.element().textContent).toContain(record.displayKey);
+    expect(change).not.toHaveBeenCalled();
+    await dialog.getByRole("button", { name: "Confirm" }).click();
+    expect(change).toHaveBeenLastCalledWith(
+      appAtomRegistry,
+      environmentId,
+      municipal.id,
+      expect.objectContaining({ key: record.key }),
+      { action: "delete" },
+    );
+    appAtomRegistry.set(current, AsyncResult.success({ ...record, deletedAt: "2026-12-30" }));
+    appAtomRegistry.set(view, openProjectView(record));
+    await screen.getByRole("button", { name: "Restore case" }).click();
+    expect(change).toHaveBeenLastCalledWith(
+      appAtomRegistry,
+      environmentId,
+      municipal.id,
+      expect.objectContaining({ key: record.key }),
+      { action: "restore" },
+    );
+  });
+
+  it("opens accessible assessment chats and case files, keeping other officers' reviews read-only", async () => {
+    using stack = new DisposableStack();
+    const municipal = {
+      ...app,
+      id: "municipal-dev",
+      showCaseTool: "municipal-dev.show_case",
+      showPropertyTool: null,
+    };
+    const view = planaSidebarView(environmentId, municipal.id);
+    stack.defer(() => appAtomRegistry.set(view, ROOT_VIEW));
+    const record = { ...cases[0]!, desk: "bygglov", states: [] };
+    const caseAtom = caseResultForPage(environmentId, municipal.showCaseTool, {
+      desk: record.desk,
+      key: record.key,
+    })!;
+    appAtomRegistry.set(caseAtom, { case: record });
+    stack.defer(() => appAtomRegistry.set(caseAtom, null));
+    appAtomRegistry.set(view, openProjectView(record));
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    const ref = scopeThreadRef(environmentId, ThreadId.make("review-chat"));
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: ref });
+    stack.defer(() => vi.mocked(useThreadRouteTarget).mockReset());
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      shell(ref.threadId, "Review", "2026-12-10T11:00:00.000Z", [
+        { ...case1Link(), scope: "municipal-dev/bygglov", key: record.key },
+      ]),
+    ]);
+    const key = "orgs/demo/files/Projects/draft/Plans/Garage.pdf";
+    const files = Atom.make(
+      AsyncResult.success({
+        items: [{ key, name: "Projects/draft/Plans/Garage.pdf", source: "files" }],
+      }),
+    );
+    const current = Atom.make(AsyncResult.success(record));
+    vi.mocked(appTool).mockImplementation((env, tool, name, args) => {
+      if (name === "municipal-dev.files.list") return files;
+      if (name === "municipal-dev.cases.get") return current;
+      return fakeAppTool(env, tool, name, args);
+    });
+    const open = vi.spyOn(useRightPanelStore.getState(), "openProjectFile");
+    stack.defer(() => open.mockRestore());
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map() as unknown as ReturnType<typeof useServerConfigs>,
+    );
+    vi.mocked(useNewThreadHandler).mockReturnValue(vi.fn());
+    const items = [
+      {
+        assessmentId: "initial-a",
+        persisted: true,
+        assessment:
+          "Original opinion\n\n[Drawing](/mnt/plana/files/Projects/draft/Plans/Garage.pdf)\n\n[Private](/scratch/Garage.pdf)",
+      },
+      {
+        assessmentId: "review-1798576200000-review-chat",
+        persisted: true,
+        assessment: "Updated opinion",
+      },
+    ];
+    vi.mocked(useEnvironmentQuery).mockImplementation((atom) => ({
+      data: atom === null ? null : { content: [], structuredContent: { items } },
+      dataUpdatedAt: 0,
+      error: null,
+      failure: null,
+      isPending: false,
+      isSuccess: true,
+      refresh: () => {},
+    }));
+    stack.defer(() => vi.mocked(useEnvironmentQuery).mockReset());
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <SidebarProvider>
+          <PlanaProjectSidebar target={{ ...target, app: municipal }} onNavigate={vi.fn()} />
+        </SidebarProvider>
+      </AppAtomRegistryProvider>,
+      { locale: "sv" },
+    );
+    await expect.element(screen.getByRole("button", { name: "Ny bedömning" })).toBeEnabled();
+    await expect.element(screen.getByText("Review", { exact: true })).toBeVisible();
+    await screen.getByRole("button", { name: "Första bedömning" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect.element(dialog.getByText("Original opinion")).toBeVisible();
+    await dialog.getByRole("button", { name: "Garage.pdf" }).click();
+    expect(open).toHaveBeenCalledExactlyOnceWith(ref, {
+      appId: municipal.id,
+      desk: record.desk,
+      caseKey: record.key,
+      key,
+      name: "Plans/Garage.pdf",
+    });
+    open.mockClear();
+    await screen.getByRole("button", { name: /2026/ }).click();
+    await vi.waitFor(() =>
+      expect(screen.router!.state.location.pathname).toBe("/env-spike/review-chat"),
+    );
+    await screen.getByRole("button", { name: "Plans/Garage.pdf" }).click();
+    expect(open).toHaveBeenCalledWith(ref, {
+      appId: municipal.id,
+      desk: record.desk,
+      caseKey: record.key,
+      key,
+      name: "Plans/Garage.pdf",
+    });
   });
 
   it("promotes a property only while its tool and environment are active", async () => {

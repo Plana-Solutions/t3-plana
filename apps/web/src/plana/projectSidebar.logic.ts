@@ -11,6 +11,7 @@ import {
   type ThreadIssueKey,
 } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { municipalApp } from "@t3tools/shared/planaAssessment";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -20,13 +21,41 @@ export interface PropertyApp {
   readonly propertyOverviewTool?: string;
   readonly showCaseTool: string;
   readonly filesTool?: string;
-  readonly showPropertyTool: string;
+  readonly showPropertyTool: string | null;
+}
+
+export function findProjectApp(apps: ReadonlyArray<McpAppPagesApp>): PropertyApp | null {
+  const propertyApp = findPropertyApp(apps);
+  if (propertyApp) return propertyApp;
+  for (const app of apps) {
+    const showCaseTool = `${app.id}.show_case`;
+    const overviewTool = `${app.id}.overview`;
+    if (
+      app.pages.some((page) => page.pageTool === showCaseTool) &&
+      app.pages.some((page) => page.pageTool === overviewTool && page.sidebar) &&
+      // Older hosted catalogs omit optional page metadata and non-page registry tools.
+      (app.id === municipalApp ||
+        (app.projectTool === showCaseTool &&
+          [
+            showCaseTool,
+            overviewTool,
+            app.id + ".properties.suggest",
+            app.id + ".properties.resolve",
+          ].every((name) => app.pages.some((page) => page.pageTool === name && page.readOnly))))
+    )
+      return { id: app.id, showCaseTool, overviewTool, showPropertyTool: null };
+  }
+  return null;
+}
+
+export function casePageArgs(app: PropertyApp, desk: string, key: string) {
+  return app.showPropertyTool ? { desk, key } : { project: { app: app.id, desk, key } };
 }
 
 export function findPropertyApp(
   apps: ReadonlyArray<McpAppPagesApp>,
   id?: string,
-): PropertyApp | null {
+): (PropertyApp & { readonly showPropertyTool: string }) | null {
   for (const app of apps) {
     if (id !== undefined && app.id !== id) continue;
     const tools = new Set(app.pages.map((page) => page.pageTool));
@@ -54,7 +83,11 @@ export function sidebarAppEntries(entry: McpAppPagesApp, primary: PropertyApp): 
     tool === primary.overviewTool || tool === primary.propertyOverviewTool;
   return {
     ...entry,
-    pages: entry.pages.filter((page) => !isOverview(page.pageTool)),
+    pages: entry.pages.filter(
+      (page) =>
+        !isOverview(page.pageTool) &&
+        (primary.showPropertyTool !== null || page.pageTool !== primary.showCaseTool),
+    ),
     rows: entry.rows.filter(
       (row) =>
         !isOverview(row.pageTool) &&
@@ -177,6 +210,30 @@ export const ProjectFileTarget = Schema.Struct({
 });
 export type ProjectFileTarget = typeof ProjectFileTarget.Type;
 export const isProjectFileTarget = Schema.is(ProjectFileTarget);
+
+const isCaseFileList = Schema.is(
+  Schema.Struct({
+    items: Schema.Array(
+      Schema.Struct({
+        key: Schema.NonEmptyString,
+        name: Schema.NonEmptyString,
+        source: Schema.String,
+      }),
+    ),
+  }),
+);
+
+export function caseFiles(page: unknown) {
+  return isCaseFileList(page) ? page.items : [];
+}
+
+export function caseDocuments(page: unknown) {
+  return caseFiles(page).filter((item) => item.source === "files");
+}
+
+export function caseFileName(name: string) {
+  return name.replace(/^Projects\/[^/]+\//, "");
+}
 
 const decodePresignResult = Schema.decodeUnknownOption(
   Schema.Struct({

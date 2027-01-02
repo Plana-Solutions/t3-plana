@@ -9,7 +9,7 @@ import {
   UploadIcon,
   XIcon,
 } from "lucide-react";
-import { Fragment, useRef, useState, type DragEvent } from "react";
+import { Fragment, useRef, useState, type DragEvent, type ReactNode } from "react";
 
 import { isPlanaAuthConfigured } from "../auth/planaAuthConfig";
 import { formatBytes } from "../lib/formatBytes";
@@ -44,6 +44,15 @@ interface Props {
     readonly close: () => void;
     readonly afterCreate?: ((completion: Promise<void>) => void) | undefined;
     readonly folder: string;
+    readonly allowFolders?: boolean;
+    readonly maxFiles?: number;
+    readonly onAdded?: (path: string, size: number) => void;
+    readonly form?: {
+      fields: ReactNode;
+      label: string;
+      disabled: boolean;
+      submit: (signal: AbortSignal) => Promise<boolean>;
+    };
   };
 }
 
@@ -83,8 +92,13 @@ const uploadKey = (orgId: string, path: string) => "orgs/" + orgId + "/files/" +
 const fitsUploadKey = (orgId: string, path: string) =>
   encoder.encode(uploadKey(orgId, path)).length <= 1024;
 
-function prepareFolder(orgId: string, selection: readonly PickedFile[], folder?: string) {
-  const files: { file: File; path: string }[] = [];
+function prepareFolder(
+  orgId: string,
+  selection: readonly PickedFile[],
+  destination: Props["destination"],
+) {
+  const folder = destination?.folder;
+  const files: { file: File; path: string; uploadId?: string }[] = [];
   const omitted: string[] = [];
   const paths = new Set<string>();
   for (const { file, relativePath } of selection) {
@@ -102,7 +116,11 @@ function prepareFolder(orgId: string, selection: readonly PickedFile[], folder?:
     } else {
       if (paths.has(path)) continue;
       paths.add(path);
-      files.push({ file, path: selectedPath });
+      files.push({
+        file,
+        path: selectedPath,
+        ...(destination?.form ? { uploadId: randomUUID() } : {}),
+      });
     }
   }
   return { files, omitted };
@@ -208,9 +226,11 @@ export async function uploadFolder(
   try {
     let token = await getBearerToken();
     const url = new URL(`/v1/orgs/${encodeURIComponent(orgId)}/files`, apiUrl);
-    for (const { file, path } of files.slice(added + skipped)) {
+    for (const { file, path, uploadId } of files.slice(added + skipped)) {
       if (!token) return 401;
       url.searchParams.set("path", path);
+      if (uploadId) url.searchParams.set("uploadId", uploadId);
+      else url.searchParams.delete("uploadId");
       const put = (bearer: string) =>
         fetch(url, {
           method: "PUT",
@@ -302,6 +322,8 @@ function FolderPicker(
   const gt = useGT();
   const destination = props.destination;
   const folder = destination?.folder;
+  const form = destination?.form;
+  const allowFolders = destination?.allowFolders ?? !!destination?.afterCreate;
   const folderPicker = useRef<HTMLInputElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const active = useRef<AbortController | null>(null);
@@ -320,6 +342,7 @@ function FolderPicker(
   const [failure, setFailure] = useState<number | null>(null);
   const uncertain = useRef(new Set<string>());
   const files = selection?.files ?? [];
+  const overLimit = destination?.maxFiles !== undefined && files.length > destination.maxFiles;
   const done = progress.added + progress.skipped;
   const remove = (path: string) => {
     const remaining = files.filter((item, index) => {
@@ -352,7 +375,7 @@ function FolderPicker(
     setBusy(true);
     setFailure(null);
     const uploads = folder
-      ? files.map(({ file, path }) => ({ file, path: (folder + "/" + path).normalize("NFC") }))
+      ? files.map((item) => ({ ...item, path: (folder + "/" + item.path).normalize("NFC") }))
       : files;
     const addedFiles: Array<{ file: File; key: string }> = [];
     let completed = done;
@@ -367,8 +390,10 @@ function FolderPicker(
               completed = next.added + next.skipped;
               setProgress(next);
             },
-            ({ file, path }) =>
-              addedFiles.push({ file, key: uploadKey(props.connection.orgId, path) }),
+            ({ file, path }) => {
+              if (destination?.onAdded) destination.onAdded(path, file.size);
+              else addedFiles.push({ file, key: uploadKey(props.connection.orgId, path) });
+            },
           )
         : progress;
     // Cancel stops subsequent PUTs. Files already committed still need indexing.
@@ -393,6 +418,8 @@ function FolderPicker(
       );
     }
     if (signal.aborted) return;
+    const saved = typeof result !== "number" && form && (await form.submit(signal));
+    if (signal.aborted) return;
     active.current = null;
     setBusy(false);
     if (typeof result === "number") {
@@ -403,11 +430,16 @@ function FolderPicker(
       setFailure(result);
       return;
     }
-    const { added, skipped } = result;
-    toastManager.add({
-      type: "success",
-      title: gt`Uploaded ${{ added }} files. Skipped ${{ skipped }} existing files.`,
-    });
+    if (form) {
+      if (!saved) return;
+      mcpAppPages.applyPagesChanged(appAtomRegistry, props.environmentId, { app: props.app });
+    } else {
+      const { added, skipped } = result;
+      toastManager.add({
+        type: "success",
+        title: gt`Uploaded ${{ added }} files. Skipped ${{ skipped }} existing files.`,
+      });
+    }
     setSelection(null);
     destination?.close();
   };
@@ -427,7 +459,7 @@ function FolderPicker(
           };
         })
       : selected;
-    const batch = prepareFolder(props.connection.orgId, picks, folder);
+    const batch = prepareFolder(props.connection.orgId, picks, destination);
     if (!batch.files.length && !batch.omitted.length) {
       toastManager.add({
         type: "error",
@@ -471,7 +503,7 @@ function FolderPicker(
       .map((item) => item.webkitGetAsEntry?.() ?? item.getAsFile());
     if (!sources.length) sources.push(...Array.from(event.dataTransfer.files));
     if (
-      !destination.afterCreate &&
+      !allowFolders &&
       sources.some((source) => source && "isDirectory" in source && source.isDirectory)
     ) {
       toastManager.add({ type: "error", title: gt`Choose files` });
@@ -538,10 +570,11 @@ function FolderPicker(
       <Dialog
         open={!!destination || selection !== null}
         onOpenChange={(open) => {
-          if (!open) close();
+          if (!open && !(form && busy)) close();
         }}
       >
         <DialogPopup
+          showCloseButton={!form || !busy}
           onDragEnterCapture={dragOver}
           onDragOverCapture={dragOver}
           onDragLeaveCapture={(event) => {
@@ -558,6 +591,11 @@ function FolderPicker(
             <DialogTitle>{destination?.title ?? <T>Upload folder</T>}</DialogTitle>
           </DialogHeader>
           <DialogPanel>
+            {form && (
+              <fieldset disabled={busy} className="mb-4 min-w-0">
+                {form.fields}
+              </fieldset>
+            )}
             {!destination && (
               <p className="break-all font-medium">
                 {(files[0]?.path ?? selection?.omitted[0])?.split("/")[0]} · {files.length}{" "}
@@ -573,7 +611,7 @@ function FolderPicker(
                 <UploadIcon className="size-5 text-muted-foreground" />
                 {reading ? (
                   <T>Loading…</T>
-                ) : destination.afterCreate ? (
+                ) : allowFolders ? (
                   <T>Drop files or folders here</T>
                 ) : (
                   <T>Drop files to attach</T>
@@ -586,7 +624,7 @@ function FolderPicker(
                   >
                     <T>Choose files</T>
                   </Button>
-                  {destination.afterCreate && (
+                  {allowFolders && (
                     <>
                       <input
                         type="file"
@@ -643,6 +681,11 @@ function FolderPicker(
                 </ul>
               </div>
             )}
+            {overLimit && (
+              <p role="alert" className="mt-2 text-sm text-destructive">
+                {files.length} / {destination.maxFiles} <T>Files</T>
+              </p>
+            )}
             {files.length > 0 && (busy || failure !== null) && (
               <div
                 role="status"
@@ -675,19 +718,29 @@ function FolderPicker(
             )}
           </DialogPanel>
           <DialogFooter>
-            <Button variant="outline" onClick={close}>
+            <Button variant="outline" disabled={!!form && busy} onClick={close}>
               <T>Cancel</T>
             </Button>
-            {files.length > 0 && retryable && (
+            {(!!form || files.length > 0) && retryable && (
               <Button
-                disabled={busy || reading}
+                disabled={busy || reading || overLimit || form?.disabled}
                 onClick={() => {
                   if (active.current) return;
                   const completion = start();
                   destination?.afterCreate?.(completion);
                 }}
               >
-                {failure !== null ? (
+                {form ? (
+                  busy ? (
+                    done < files.length ? (
+                      gt`Uploading…`
+                    ) : (
+                      gt`Creating case…`
+                    )
+                  ) : (
+                    form.label
+                  )
+                ) : failure !== null ? (
                   gt`Retry`
                 ) : busy ? (
                   gt`Uploading…`

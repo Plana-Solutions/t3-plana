@@ -1,3 +1,10 @@
+import {
+  assessmentPage,
+  assessmentSaved,
+  type AssessmentWrite,
+  municipalApp,
+  permitDesk,
+} from "@t3tools/shared/planaAssessment";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
@@ -25,6 +32,7 @@ import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import { waitForAtomValue } from "../state/waitForAtomValue";
 
 import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentCatalog } from "../connection/catalog";
@@ -45,6 +53,7 @@ import {
   findPropertyApp,
   isExecutorAppLink,
   linkedCase,
+  findProjectApp,
   ROOT_VIEW,
   type PlanaSidebarView,
   type ProjectFileTarget,
@@ -253,13 +262,16 @@ const isPageProject = Schema.is(
   }),
 );
 
-export function caseResultForPage(environmentId: EnvironmentId, pageTool: string, input: unknown) {
+export function casePageIdentity(pageTool: string, input: unknown) {
   const app = pageAppId(pageTool);
-  if (pageTool !== `${app}.show_case` || !isPageArguments(input)) return null;
-  const { desk, key } = input;
-  return typeof desk === "string" && typeof key === "string"
-    ? activeCaseResult(environmentId, app, desk, key)
-    : null;
+  if (pageTool !== app + ".show_case" || !isPageArguments(input)) return null;
+  const project = "project" in input ? input.project : { app, desk: input.desk, key: input.key };
+  return isPageProject(project) && project.app === app ? project : null;
+}
+
+export function caseResultForPage(environmentId: EnvironmentId, pageTool: string, input: unknown) {
+  const project = casePageIdentity(pageTool, input);
+  return project ? activeCaseResult(environmentId, project.app, project.desk, project.key) : null;
 }
 
 export function enterPlanaPage(
@@ -272,7 +284,7 @@ export function enterPlanaPage(
   const owner = pageAppId(pageTool);
   const isCase = pageTool === `${owner}.show_case`;
   const project = isCase
-    ? { app: owner, desk: args?.desk, key: args?.key }
+    ? casePageIdentity(pageTool, args)
     : pageTool === `${owner}.show_files`
       ? { app: owner, desk: args?.desk, key: args?.caseKey }
       : args?.project;
@@ -306,7 +318,7 @@ function readPlanaCatalog(get: Atom.AtomContext, environmentId: EnvironmentId | 
     if (!only || other) return null;
     const cached = readCachedSidebarCatalog(only);
     if (cached) {
-      const app = findPropertyApp(cached.apps);
+      const app = findProjectApp(cached.apps);
       if (app)
         return {
           environmentId: only,
@@ -339,7 +351,7 @@ function readPlanaCatalog(get: Atom.AtomContext, environmentId: EnvironmentId | 
       if (cached) {
         const hidden = settings?.mcpAppPages.hidden ?? [];
         const visible = cached.apps.filter((entry) => !hidden.includes(entry.id));
-        const app = findPropertyApp(visible);
+        const app = findProjectApp(visible);
         if (app)
           return {
             environmentId,
@@ -362,7 +374,7 @@ function readPlanaCatalog(get: Atom.AtomContext, environmentId: EnvironmentId | 
   const hidden = settings?.mcpAppPages.hidden ?? [];
   const visible = pages.apps.filter((app) => !hidden.includes(app.id));
   const livePages = hosted && settings ? pages : undefined;
-  const app = findPropertyApp(visible);
+  const app = findProjectApp(visible);
   if (!app)
     return hosted
       ? { environmentId, app: null, loading: false, catalogOnly: false, livePages, hidden }
@@ -450,6 +462,69 @@ export function projectCaseRead(
     environmentId,
     input: { pageTool: app.showCaseTool, name: app.id + ".cases.get", arguments: { desk, key } },
   });
+}
+
+const assessmentList = Schema.is(
+  Schema.Struct({
+    items: Schema.Array(
+      Schema.Struct({
+        assessmentId: Schema.String,
+        assessment: Schema.String,
+        persisted: Schema.Literal(true),
+      }),
+    ),
+  }),
+);
+
+export function municipalAssessments(environmentId: EnvironmentId, key: string) {
+  return appToolResult({
+    environmentId,
+    input: {
+      pageTool: assessmentPage,
+      name: municipalApp + ".assessments.list",
+      arguments: { desk: permitDesk, key },
+    },
+  });
+}
+
+export function savedAssessments(data: unknown) {
+  return assessmentList(data)
+    ? data.items.toSorted((a, b) => b.assessmentId.localeCompare(a.assessmentId))
+    : [];
+}
+
+export async function saveAssessment(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: AssessmentWrite,
+  waitForServer: boolean,
+) {
+  const list = municipalAssessments(environmentId, input.key);
+  const contains = (data: unknown) =>
+    savedAssessments(data).some((item) => item.assessmentId === input.assessmentId);
+  // Give the outbox first chance on a live run. Reopened answers recover immediately.
+  if (
+    waitForServer &&
+    (await waitForAtomValue({
+      registry,
+      atom: list,
+      timeoutMs: 90_000,
+      predicate: (value) => contains(AsyncResult.getOrElse(value, () => null)?.structuredContent),
+    }))
+  )
+    return true;
+  const persisted = async () => {
+    const result = await Effect.runPromise(awaitAtomResult(registry, list, { refresh: true }));
+    return contains(result?.structuredContent);
+  };
+  if (await persisted()) return true;
+  const result = await invoke(registry, {
+    environmentId,
+    input: { pageTool: assessmentPage, name: municipalApp + ".assessments.save", arguments: input },
+  });
+  if (!assessmentSaved(result?.structuredContent, input)) return persisted();
+  registry.refresh(list);
+  return true;
 }
 
 export function projectFilesRead(
@@ -679,10 +754,11 @@ const createdProperty = Schema.is(Schema.Struct({ id: Schema.NonEmptyString }));
 export async function createProperty(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
-  app: { readonly id: string; readonly showPropertyTool: string },
+  app: { readonly id: string; readonly showPropertyTool: string | null },
   title: string,
 ) {
   const pageTool = app.showPropertyTool;
+  if (!pageTool) return null;
   const name = app.id + ".properties.create";
   const result = await invoke(registry, {
     environmentId,
@@ -699,11 +775,12 @@ export async function createProperty(
 export async function saveProperty(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
-  app: { readonly id: string; readonly showPropertyTool: string },
+  app: { readonly id: string; readonly showPropertyTool: string | null },
   change:
     | { readonly id: string; readonly title: string }
     | { readonly id: string; readonly archived: boolean },
 ) {
+  if (!app.showPropertyTool) return false;
   const result = await invoke(registry, {
     environmentId,
     input: {

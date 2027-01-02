@@ -113,6 +113,10 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     scopeId: CheckpointScopeId,
   }),
   Schema.Struct({
+    type: Schema.Literal("app-assessment.save"),
+    runId: RunId,
+  }),
+  Schema.Struct({
     type: Schema.Literal("checkpoint.capture"),
     runId: RunId,
     scopeId: CheckpointScopeId,
@@ -157,6 +161,7 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "provider-session.detach",
   "provider-thread.rollback",
   "checkpoint.capture",
+  "app-assessment.save",
   "scheduled-tasks.cleanup",
   "terminal.cleanup",
   "preview.cleanup",

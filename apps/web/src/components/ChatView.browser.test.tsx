@@ -320,6 +320,52 @@ it.each(["new", "existing"] as const)(
   },
 );
 
+it("opens a cited PDF in the right panel with developer tools hidden", async () => {
+  const thread = threadWithHistory("file-citation", 1);
+  using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
+  using _asset = answerRpc(WS_METHODS.assetsCreateUrl, () =>
+    Effect.succeed({ relativeUrl: "/drawing.pdf", expiresAt: Number.MAX_SAFE_INTEGER }),
+  );
+  using _environment = installFakeEnvironment(
+    [
+      {
+        ...thread,
+        items: thread.items.map((item) =>
+          item.type === "assistant_message"
+            ? { ...item, text: "[Drawing](/workspace/render/drawing.pdf)" }
+            : item,
+        ),
+      },
+    ],
+    { managedPolicy: { organization: "Plana", lockedSettings: [], ui: { hidden: ["dev"] } } },
+  );
+  await page.viewport(1600, 1000);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await userEvent.click(page.getByText("drawing.pdf").first());
+  await vi.waitFor(() => {
+    expect(document.querySelector("[data-right-panel-tabbar]")?.textContent).toContain(
+      "drawing.pdf",
+    );
+  });
+  await vi.waitFor(
+    () => {
+      expect(
+        document.querySelector("[data-right-panel-surface-content] iframe")?.getAttribute("src"),
+      ).toContain("/drawing.pdf");
+    },
+    { timeout: 10000 },
+  );
+  expect(page.getByRole("button", { name: "Add panel surface" }).elements()).toHaveLength(0);
+});
+
 it("a file picked after the phone composer collapses still attaches", async () => {
   const thread = threadWithHistory("thread-40993", 1);
   using _environment = installFakeEnvironment([thread]);

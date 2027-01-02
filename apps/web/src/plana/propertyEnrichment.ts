@@ -45,6 +45,7 @@ export function propertyReference(
   }: { environmentId: EnvironmentId; app: Pick<PropertyApp, "id" | "showPropertyTool"> },
   property: PropertySelection,
 ) {
+  if (!app.showPropertyTool) throw new Error("Missing property page");
   return mcpAppResourceContextRecord(
     {
       environmentId,

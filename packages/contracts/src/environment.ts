@@ -243,6 +243,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   planaFeedbackAnswer: Schema.optionalKey(Schema.Boolean),
   /** Answers `issues.linkedThreads`, the threads an issue is linked to. */
   issueLinkedThreads: Schema.optionalKey(Schema.Boolean),
+  savesCaseAssessments: Schema.optionalKey(Schema.Boolean),
   organizationChatSharing: Schema.optionalKey(Schema.Boolean),
   /** Keeps more than one account per standalone issue tracker; older servers keep one. */
   issueTrackerAccounts: Schema.optionalKey(Schema.Boolean),

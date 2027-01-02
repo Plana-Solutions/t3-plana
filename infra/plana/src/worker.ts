@@ -329,7 +329,6 @@ export const layer = PolicyApi.make(
         secret: secret.value,
       });
     });
-    const provisioningEnabled = provisioningConfig !== null;
     const fileDb = yield* Cloudflare.D1.QueryDatabase(yield* Provisioning.PlanaAuthDb);
     const runtimeFor = Effect.fn("PolicyWorker.runtimeFor")(function* (orgId: string) {
       const current = yield* orgPolicyObjects
@@ -379,14 +378,18 @@ export const layer = PolicyApi.make(
         tokenKey: filesKey.value,
         buckets,
         resolve,
-        upload: Effect.fn("PolicyWorker.upload")(function* (orgId, key, body) {
+        upload: Effect.fn("PolicyWorker.upload")(function* (orgId, key, body, uploadId) {
           const contentType = key.toLowerCase().endsWith(".pdf")
             ? "application/pdf"
             : "application/octet-stream";
           const writer = writers.get(orgId);
-          if (!writer) {
-            const parent = yield* resolve(orgId).pipe(Effect.orElseSucceed(() => undefined));
-            return parent ? yield* uploadOriginal(parent, key, body, contentType) : 503;
+          if (!writer || uploadId) {
+            const parent = yield* (
+              buckets.get(orgId) ?? resolve(orgId).pipe(Effect.orElseSucceed(() => undefined))
+            );
+            return parent
+              ? yield* uploadOriginal({ ...parent, orgId }, key, body, contentType, uploadId)
+              : 503;
           }
           return yield* writer
             .put(key, body, {
@@ -404,7 +407,9 @@ export const layer = PolicyApi.make(
 
     const provisioning = yield* Provisioning.make(
       stage,
-      provisioningEnabled,
+      provisioningConfig && stage !== "dev"
+        ? { ...provisioningConfig, municipality: null }
+        : provisioningConfig,
       executorConnections,
       projectFilesConfig ? parentToken : undefined,
       new Set(projectFilesConfig?.buckets.keys()),
@@ -418,6 +423,7 @@ export const layer = PolicyApi.make(
       baseURL: authBaseUrl,
       setup: {
         stage,
+        municipalityEnabled: stage === "dev" && !!provisioningConfig?.municipality,
         email: deliveryEnabled,
         provisioning: (...args) => runSetup(provisioning.command(...args)),
         files: (orgId) => projectFilesConfig?.buckets.has(orgId) ?? false,

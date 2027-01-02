@@ -1310,13 +1310,16 @@ export default function ChatView(props: ChatViewProps) {
   );
   const canReuseTerminal = activeThreadKnownSessionsRaw !== null;
   const previewPanelOpen = activeRightPanelKind === "preview" && browserAvailable;
-  // A panel saved open or maximized must not take the chat's space once `dev` is hidden.
-  const rightPanelOpen = devVisible && rightPanelState.isOpen;
+  // Chat citations use the native file viewer even when developer tools are hidden.
+  const rightPanelOpen =
+    rightPanelState.isOpen && (devVisible || activeRightPanelSurface?.kind === "file");
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
   const rightPanelPresenceValue = {
     activeSurface: activeRightPanelSurface,
-    surfaces: rightPanelState.surfaces,
+    surfaces: devVisible
+      ? rightPanelState.surfaces
+      : rightPanelState.surfaces.filter((surface) => surface.kind === "file"),
   };
   const rightPanelPresence = usePanelPresence(
     rightPanelOpen && activeThreadRef !== null,
@@ -3849,7 +3852,7 @@ export default function ChatView(props: ChatViewProps) {
       {...panelToggleControlProps}
       showThreadPanelControl={!inlineRightPanelOwnsTitleBar && detailsVisible}
       showTerminalControl={devVisible}
-      showRightPanelControl={devVisible}
+      showRightPanelControl={devVisible || rightPanelOpen}
     />
   );
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
@@ -4655,7 +4658,10 @@ export default function ChatView(props: ChatViewProps) {
           draft={composerDraftTarget}
         />
       ) : null}
-      {rightPanelPresent && activeThreadRef && !embedded && devVisible ? (
+      {rightPanelPresent &&
+      activeThreadRef &&
+      !embedded &&
+      (devVisible || renderedRightPanelSurface?.kind === "file") ? (
         <ChatRightPanel
           ref={rightPanelTabsRef}
           sheet={shouldUsePlanSidebarSheet}
@@ -4710,15 +4716,15 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
-          onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
-          browserAvailable={canOperatePreview && browserAvailable}
-          terminalAvailable={activeProject !== null && canOperateTerminal}
-          diffAvailable={diffAvailable}
-          filesAvailable={activeProject !== null}
-          pullRequestAvailable={pullRequestSurfaceAvailable}
-          pullRequestsAvailable={linkedItemsSurfaceAvailable}
-          deviceAvailable={activeThreadRef !== null}
-          sideChatAvailable={sideChat.available}
+          onAddSideChat={devVisible && sideChatsOffered ? openSideChatStable : undefined}
+          browserAvailable={devVisible && canOperatePreview && browserAvailable}
+          terminalAvailable={devVisible && activeProject !== null && canOperateTerminal}
+          diffAvailable={devVisible && diffAvailable}
+          filesAvailable={devVisible && activeProject !== null}
+          pullRequestAvailable={devVisible && pullRequestSurfaceAvailable}
+          pullRequestsAvailable={devVisible && linkedItemsSurfaceAvailable}
+          deviceAvailable={devVisible}
+          sideChatAvailable={devVisible && sideChat.available}
           sideChatDisabledReason={sideChatDisabledReason}
         >
           {rightPanelContent}

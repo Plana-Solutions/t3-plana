@@ -14,7 +14,10 @@ export const OrgId = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,128}
 export const OutcomeProfile = Schema.Literals(["standard", "property"]);
 export type OutcomeProfile = typeof OutcomeProfile.Type;
 export const ReportKey = Schema.String.check(Schema.isUUID(4));
-export interface ReportingSelection {
+export const MunicipalityCode = Schema.String.check(Schema.isPattern(/^[0-9]{4}$/));
+export const BaseApp = Schema.Literals(["property", "municipality"]);
+export interface ProvisioningSelection {
+  readonly municipalityCode?: string;
   readonly reportingId?: string;
   readonly outcomeProfile?: OutcomeProfile;
 }
@@ -26,6 +29,25 @@ export const reportingIdFor = (stage: string, slug: string, key: string) =>
   hashTelemetryId(JSON.stringify(["plana:report", stage, slug, key.toLowerCase()]));
 
 const Id = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,100}$/));
+
+export const Revision = Schema.Struct({ source: Id, commit: Id });
+export const Template = Schema.Union([
+  Schema.Struct({ ...Revision.fields, kind: Schema.Literal("property") }),
+  Schema.Struct({
+    ...Revision.fields,
+    kind: Schema.Literal("municipality"),
+    municipalityCode: MunicipalityCode,
+  }),
+]);
+export type Template = typeof Template.Type;
+export function selectTemplate(
+  config: Pick<ProvisioningConfig, "property" | "municipality">,
+  municipalityCode?: string,
+): Template | null {
+  if (municipalityCode === undefined) return { kind: "property", ...config.property };
+  if (!config.municipality || config.municipality.source === config.property.source) return null;
+  return { kind: "municipality", ...config.municipality, municipalityCode };
+}
 
 export const ParentSecret = Schema.fromJsonString(
   Schema.Struct({
@@ -89,7 +111,20 @@ export const StorageBlock = Schema.Literals([
   "Secret unavailable",
 ]);
 
+export const VerificationBlock = Schema.Literals([
+  "Missing app-only assessment tool",
+  "Missing call tool",
+  "File identity unavailable",
+  "File identity mismatch",
+  "File grant unavailable",
+  "Unexpected file reader",
+  "Case list unavailable",
+  "File list unavailable",
+  "Unexpected scope",
+  "Unchanged access grant",
+]);
 export const Block = Schema.Literals([
+  ...VerificationBlock.literals,
   ...StorageBlock.literals,
   "storage",
   "directory",
@@ -118,6 +153,7 @@ export const ConsentChallenge = Schema.Struct({
 export type ConsentChallenge = typeof ConsentChallenge.Type;
 
 export const Progress = Schema.Struct({
+  template: Schema.optionalKey(Schema.NullOr(Template)),
   step: Schema.Literals(["starting", "storage", "executor", "verify", "ready"]),
   generation: Schema.Int,
   blocked: Schema.NullOr(Block),
@@ -139,6 +175,6 @@ export interface ProvisioningConfig {
   readonly nextDevelopers: string;
   readonly nextMaintainer: string;
   readonly nextPassword: Redacted.Redacted<string>;
-  readonly propertyBase: string;
-  readonly propertyCommit: string;
+  readonly property: { readonly source: string; readonly commit: string };
+  readonly municipality: { readonly source: string; readonly commit: string } | null;
 }

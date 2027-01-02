@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { MunicipalityCode } from "./model.ts";
 
 const files = Schema.NonEmptyArray(
   Schema.Struct({
@@ -56,6 +57,18 @@ const identical = (
   );
 };
 
+const isMunicipalityCode = Schema.is(MunicipalityCode);
+const municipalPolicy = (content: string, code: string) => {
+  const marker = "__PLANA_MUNICIPALITY_CODE__";
+  if (
+    !isMunicipalityCode(code) ||
+    content.split(marker).length !== 2 ||
+    !content.includes("PLANA_FILE_SIGNING_SEED: Settings.generated()")
+  )
+    return null;
+  return content.replace(marker, code);
+};
+
 export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, R>(
   request: (path: string, body?: unknown) => Effect.Effect<unknown, E>,
   remember: (intent: string) => Effect.Effect<unknown, F, R>,
@@ -63,6 +76,7 @@ export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, 
     api: string;
     key: string;
     displayName?: string;
+    municipalityCode?: string;
     requireLegacyPolicy?: boolean;
     stage?: "dev" | "staging" | "prod";
     source: string;
@@ -105,16 +119,30 @@ export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, 
   const running = yield* deployment(yield* request(root + "/" + source + "/source"));
   if (running.id !== base.hostDeployment || running.sourceCommit !== commit)
     return yield* Effect.fail("Base deployment changed");
-  // Only pinned legacy copies used a one-line policy.ts. Settings-based copies stay byte-identical.
+  // Pinned templates without PLANA_POLICY_STAGE used a literal origin.
   const policy = running.files.find((file) => file.path === "policy.ts" && !file.encoding);
-  const legacy = Object.values(legacyOrigins).find(
-    (origin) => policy?.content.trim() === `export const policyOrigin = "${origin}";`,
+  const { municipalityCode, stage } = input;
+  const legacy = Object.values(legacyOrigins).find((origin) =>
+    municipalityCode !== undefined
+      ? policy?.content.includes(`const origin = "${origin}";`)
+      : policy?.content.trim() === `export const policyOrigin = "${origin}";`,
   );
   if (input.requireLegacyPolicy && !legacy)
-    return yield* Effect.fail("Incompatible property template");
+    return yield* Effect.fail(
+      municipalityCode ? "Incompatible municipal template" : "Incompatible property template",
+    );
+  const content =
+    policy && municipalityCode !== undefined
+      ? municipalPolicy(policy.content, municipalityCode)
+      : policy?.content;
+  if (municipalityCode !== undefined && !content)
+    return yield* Effect.fail("Incompatible municipal template");
   const snapshotFiles = running.files.map((file) =>
-    input.stage && legacy && file === policy
-      ? { ...file, content: file.content.replace(legacy, legacyOrigins[input.stage]) }
+    file === policy && content
+      ? {
+          ...file,
+          content: stage && legacy ? content.replace(legacy, legacyOrigins[stage]) : content,
+        }
       : file,
   );
   let copy = matches[0];

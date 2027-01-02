@@ -2,6 +2,7 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentId, ProjectId, ThreadId, type ThreadIssueLink } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { assert, describe, expect, it, vi } from "vite-plus/test";
 
@@ -18,10 +19,12 @@ import {
 } from "./projectSidebar.logic";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { createMemoryStorage } from "../lib/storage";
+import { mcpAppEnvironment } from "../state/mcpApps";
 import { sidebarCacheKey, writeSidebarCacheValue } from "./sidebarCache";
 import {
   appTool,
   showMoreItems,
+  saveAssessment,
   projectFilesRead,
   createCaseLinkAtoms,
   MAX_CASE_LINK_ATTEMPTS,
@@ -140,6 +143,36 @@ describe("Plana project sidebar", () => {
     expect(
       decodeProjectFileAccess({ ...grant, sandboxPath: "outputs/Förslag 2.md" }, file)?.sandboxPath,
     ).toBeNull();
+  });
+
+  it("recovers a missing assessment on reopen and reconciles a lost save response", async () => {
+    const registry = AtomRegistry.make();
+    const input = {
+      desk: "bygglov",
+      key: "2",
+      assessmentId: "initial-a",
+      assessment: "Findings",
+      expectedRevision: 0,
+    } as const;
+    const writes: unknown[] = [];
+    const tool = vi
+      .spyOn(mcpAppEnvironment.callTool, "run")
+      .mockImplementation((_registry, request) => {
+        if ("name" in request.input && request.input.name === "municipal-dev.assessments.save") {
+          writes.push(request.input.arguments);
+          return Effect.succeed({ content: [], isError: true });
+        }
+        const items = writes.length ? [{ ...input, persisted: true }] : [];
+        return Effect.succeed({ content: [], structuredContent: { items } });
+      });
+    try {
+      expect(await saveAssessment(registry, environmentId, input, false)).toBe(true);
+      expect(await saveAssessment(registry, environmentId, input, false)).toBe(true);
+      expect(writes).toEqual([input]);
+    } finally {
+      tool.mockRestore();
+      registry.dispose();
+    }
   });
 
   it("shares the frame's first file page with the sidebar and keeps later pages separate", () => {

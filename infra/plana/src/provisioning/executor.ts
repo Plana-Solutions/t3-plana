@@ -17,6 +17,7 @@ import {
   type Block,
   type ProvisioningConfig,
   type OutcomeProfile,
+  type Template,
   type Stage,
   type Storage,
 } from "./model.ts";
@@ -100,8 +101,7 @@ export type ExecutorConfig = Pick<
   | "nextDevelopers"
   | "nextMaintainer"
   | "nextPassword"
-  | "propertyBase"
-  | "propertyCommit"
+  | "property"
 >;
 
 export const validateNextOrigin = Effect.fn("Provisioning.nextOrigin")(function* (
@@ -235,6 +235,7 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
     readonly storage: Storage;
     readonly executor: Executor | null;
     readonly displayName?: string;
+    readonly template: Template | null;
     readonly outcomeProfile: OutcomeProfile | null;
   },
   setStep: (step: Block) => void,
@@ -243,8 +244,9 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
   const origin = yield* validateNextOrigin(stage, config.nextOrigin);
   const org = config.nextOrg;
   const developers = config.nextDevelopers;
-  const source = expected?.source ?? config.propertyBase;
-  const commit = expected?.commit ?? config.propertyCommit;
+  const { source, commit } = input.template ?? expected ?? config.property;
+  if (expected && (expected.source !== source || expected.commit !== commit))
+    return yield* Effect.fail("Template assignment changed");
   const id = yield* companyFileId(orgId);
   const key = `plana-${stage}-${id}`;
   const email = key + "@bots.plana.invalid";
@@ -333,7 +335,10 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
   setStep("copy");
   const copyKey = "COPY_" + id.toUpperCase();
   const intent = yield* secret("/executor-bots", copyKey);
-  const profile = input.outcomeProfile;
+  const municipal = input.template?.kind === "municipality" ? input.template : null;
+  if (municipal && input.outcomeProfile !== "standard")
+    return yield* Effect.fail("Invalid municipal profile");
+  const profile = municipal ? undefined : input.outcomeProfile;
   let requireLegacyPolicy = false;
   if (!expected && !intent) {
     // Check compatibility before recording a copy intent that cannot be replayed.
@@ -345,7 +350,7 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
       settings.some((s) => s.name === "PLANA_POLICY_STAGE" && s.kind !== "text") ||
       !settings.some((s) => s.name === "PLANA_FILE_SIGNING_SEED" && s.kind === "generated")
     )
-      return yield* Effect.fail("Incompatible property template");
+      return yield* Effect.fail("Incompatible base app");
   }
   setStep("copy");
   const copy = yield* ensureCopy(admin, (value) => secret("/executor-bots", copyKey, value), {
@@ -356,6 +361,7 @@ const reconcile = Effect.fn("Provisioning.reconcile")(function* (
     expected: expected ?? undefined,
     requireLegacyPolicy,
     stage,
+    ...(municipal && { municipalityCode: municipal.municipalityCode }),
     ...(input.displayName ? { displayName: input.displayName } : {}),
     intent,
   });
@@ -430,6 +436,7 @@ export const reconcileExecutor = Effect.fn("Provisioning.reconcileExecutor")(fun
     readonly storage: Storage;
     readonly executor: Executor | null;
     readonly displayName?: string;
+    readonly template: Template | null;
     readonly outcomeProfile: OutcomeProfile | null;
   },
 ) {

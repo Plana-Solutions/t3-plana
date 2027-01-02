@@ -518,6 +518,66 @@ it.effect("uses running Apps v2 source and reconciles a lost create without anot
   }),
 );
 
+it.effect("pins municipal defaults before copying and keeps signing material generated", () =>
+  Effect.gen(function* () {
+    const source = [
+      'const origin = "https://policy.planasolutions.ai";',
+      "PLANA_FILE_SIGNING_SEED: Settings.generated(),",
+      'MUNICIPALITY_CODE: Settings.text("Kommunkod", { default: "__PLANA_MUNICIPALITY_CODE__" }),',
+      'ASSESSMENT_OUTCOMES: Settings.text("Assessment outcomes", { default: "standard" }),',
+    ].join("\n");
+    const request = (path: string, body?: unknown) => {
+      if (path.endsWith("/resources?view=managed"))
+        return Effect.succeed({
+          apps: [
+            {
+              app: {
+                id: company.source,
+                name: "Base",
+                slug: "base",
+                repository: "repo",
+                hostDeployment: "running",
+              },
+            },
+          ],
+        });
+      if (path.endsWith("/source"))
+        return Effect.succeed({
+          id: "running",
+          sourceCommit: "approved",
+          files: [{ path: "policy.ts", content: source }],
+        });
+      assert.deepEqual(body, {
+        name: company.key,
+        files: [
+          {
+            path: "policy.ts",
+            content: source
+              .replace(
+                "https://policy.planasolutions.ai",
+                "https://plana-policy-api-dev.plana-marketing-site.workers.dev",
+              )
+              .replace("__PLANA_MUNICIPALITY_CODE__", "0181"),
+          },
+        ],
+      });
+      return Effect.fail("checked");
+    };
+    const run = (municipalityCode: string) =>
+      ensureCopy(request, () => Effect.void, {
+        ...company,
+        expected: undefined,
+        commit: "approved",
+        stage: "dev",
+        municipalityCode,
+        requireLegacyPolicy: true,
+        intent: null,
+      });
+    assert.equal(yield* Effect.flip(run("0181")), "checked");
+    assert.equal(yield* Effect.flip(run("invalid")), "Incompatible municipal template");
+  }),
+);
+
 it("requires the assigned EU bucket, organization path and reader even for an empty listing", () => {
   const storage = {
     account: "account",

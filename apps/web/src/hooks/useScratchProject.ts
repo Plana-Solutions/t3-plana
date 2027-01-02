@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { RegistryContext } from "@effect/atom-react";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
@@ -21,7 +21,6 @@ import {
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "~/state/environments";
-import { caseLinks } from "../plana/projectSidebarState";
 import { environmentProjects, projectEnvironment } from "~/state/projects";
 import { type NewThreadHandler, useNewThreadHandler } from "./useHandleNewThread";
 
@@ -95,18 +94,6 @@ export function createScratchProjectActions(input: {
     return null;
   };
 
-  const startUnlinkedThread: NewThreadHandler = async (project, options) => {
-    const pending = input.registry.get(caseLinks.pending);
-    const started = await input.handleNewThread(project, options);
-    if (started)
-      caseLinks.clear(
-        input.registry,
-        scopeThreadRef(project.environmentId, started.threadId),
-        pending,
-      );
-    return started;
-  };
-
   const startScratchThread = async (
     environmentId: EnvironmentId,
     isCurrent?: () => boolean,
@@ -114,12 +101,12 @@ export function createScratchProjectActions(input: {
   ) => {
     const project = await openScratchProject(environmentId, undefined, isCurrent);
     if (project && isCurrent?.() !== false) {
-      const started = await startUnlinkedThread(
-        scopeProjectRef(project.environmentId, project.id),
-      ).catch((error: unknown) => {
-        if (isCurrent?.() !== false)
-          reportScratchFailure(m(msg("Could not start without a project")), error);
-      });
+      const started = await input
+        .handleNewThread(scopeProjectRef(project.environmentId, project.id))
+        .catch((error: unknown) => {
+          if (isCurrent?.() !== false)
+            reportScratchFailure(m(msg("Could not start without a project")), error);
+        });
       if (started && isCurrent?.() !== false) onStarted?.();
     }
   };
@@ -129,7 +116,6 @@ export function createScratchProjectActions(input: {
     scratchEnvironmentId,
     openScratchProject,
     startScratchThread,
-    startUnlinkedThread,
   };
 }
 

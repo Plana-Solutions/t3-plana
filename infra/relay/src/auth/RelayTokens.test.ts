@@ -49,7 +49,10 @@ describe("RelayTokens", () => {
   it.effect("issues a user-bound environment link challenge", () =>
     Effect.gen(function* () {
       const relayTokens = yield* RelayTokens.RelayTokens;
+      const environmentId = EnvironmentId.make("env-sandbox");
       const token = yield* relayTokens.issueLinkChallenge({
+        orgId: "org_acme",
+        environmentId,
         userId: "user_123",
         request: {
           notificationsEnabled: true,
@@ -72,7 +75,7 @@ describe("RelayTokens", () => {
             managedTunnelsEnabled: true,
           },
         }),
-      ).toMatchObject({ sub: "user_123", jti: "challenge-1" });
+      ).toMatchObject({ sub: "user_123", jti: "challenge-1", orgId: "org_acme", environmentId });
       expect(
         yield* relayTokens.verifyLinkChallenge({
           token,
@@ -84,29 +87,18 @@ describe("RelayTokens", () => {
           },
         }),
       ).toBeNull();
-    }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect("carries a link grant's environment through challenge verification", () =>
-    Effect.gen(function* () {
-      const relayTokens = yield* RelayTokens.RelayTokens;
-      const request = {
-        notificationsEnabled: true,
-        liveActivitiesEnabled: true,
-        managedTunnelsEnabled: true,
-      };
-      yield* TestClock.setTime(150_000);
-      const grant = yield* relayTokens.issueLinkChallenge({
-        userId: "user_123",
-        environmentId: EnvironmentId.make("env-sandbox"),
-        request,
-        jti: "grant-1",
-        issuedAtEpochSeconds: 100,
-        expiresAtEpochSeconds: 200,
-      });
+      yield* TestClock.setTime(300_000);
       expect(
-        yield* relayTokens.verifyLinkChallenge({ token: grant, userId: "user_123", request }),
-      ).toMatchObject({ sub: "user_123", environmentId: "env-sandbox" });
+        yield* relayTokens.verifyLinkChallenge({
+          token,
+          userId: "user_123",
+          request: {
+            notificationsEnabled: true,
+            liveActivitiesEnabled: true,
+            managedTunnelsEnabled: true,
+          },
+        }),
+      ).toBeNull();
     }).pipe(Effect.provide(layer)),
   );
 

@@ -1,4 +1,16 @@
-import { planaUploadPathStatus, type EnvironmentId } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
+import {
+  isHiddenPlanaUploadPath,
+  isTemporaryPlanaUpload,
+  isValidPlanaUploadPath,
+  orgFilesPath,
+  PLANA_UPLOAD_MAX_BYTES,
+  type EnvironmentId,
+} from "@t3tools/contracts";
+import { Checkbox } from "../components/ui/checkbox";
+import { useFolderIntakeAvailable } from "./projectSidebarState";
+import { newFolderReview, useFolderReview } from "./useFolderReview";
+
 import { T, Var, useGT } from "gt-react";
 import {
   ChevronRightIcon,
@@ -30,7 +42,7 @@ import { toastManager } from "../components/ui/toast";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { mcpAppPages } from "../mcpAppPages/state";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import type { ControlPlaneConnection } from "./companyPolicy.logic";
+
 import { authClient, getPlanaToken } from "../auth/planaAuthClient";
 import { resolvePolicyApiUrl } from "./policyApiUrl";
 import { categorizeUploads } from "./categorizeUploads";
@@ -78,11 +90,7 @@ async function readEntry(
   }
 }
 
-const encoder = new TextEncoder();
 const uploadKey = (orgId: string, path: string) => "orgs/" + orgId + "/files/" + path;
-const fitsUploadKey = (orgId: string, path: string) =>
-  encoder.encode(uploadKey(orgId, path)).length <= 1024;
-
 function prepareFolder(orgId: string, selection: readonly PickedFile[], folder?: string) {
   const files: { file: File; path: string }[] = [];
   const omitted: string[] = [];
@@ -90,13 +98,11 @@ function prepareFolder(orgId: string, selection: readonly PickedFile[], folder?:
   for (const { file, relativePath } of selection) {
     const path = (folder ? folder + "/" + relativePath : relativePath).normalize("NFC");
     const selectedPath = relativePath.normalize("NFC");
-    const status = planaUploadPathStatus(path);
-    if (status === "skip") continue;
+    if (!path || isTemporaryPlanaUpload(path) || isHiddenPlanaUploadPath(path)) continue;
     if (
       (folder && file.name.includes("/")) ||
-      file.size > 100_000_000 ||
-      status === "invalid" ||
-      !fitsUploadKey(orgId, path)
+      file.size > PLANA_UPLOAD_MAX_BYTES ||
+      !isValidPlanaUploadPath(orgId, path)
     ) {
       omitted.push(selectedPath);
     } else {
@@ -105,7 +111,10 @@ function prepareFolder(orgId: string, selection: readonly PickedFile[], folder?:
       files.push({ file, path: selectedPath });
     }
   }
-  return { files, omitted };
+  const oversized =
+    !folder &&
+    new TextEncoder().encode(JSON.stringify(files.map(({ path }) => path))).length > 512 * 1024;
+  return { files, omitted, oversized, review: folder || oversized ? null : newFolderReview() };
 }
 
 type UploadFiles = Array<{ file: File; path: string; completed: boolean }>;
@@ -197,20 +206,24 @@ interface Progress {
   readonly skipped: number;
 }
 
-export async function uploadFolder(
-  { apiUrl, orgId, getBearerToken }: ControlPlaneConnection,
+async function uploadFolder(
+  { orgId, apiUrl }: { orgId: string; apiUrl: string },
   files: ReturnType<typeof prepareFolder>["files"],
   { added, skipped }: Progress,
   signal: AbortSignal,
   onProgress: (progress: Progress) => void,
-  onAdded?: (item: { file: File; path: string }) => void,
+  onAdded: (item: { file: File; path: string }) => void,
+  review?: { paths: Set<string>; retryPath: string | undefined },
 ) {
+  if (added + skipped === files.length) return { added, skipped };
   try {
-    let token = await getBearerToken();
-    const url = new URL(`/v1/orgs/${encodeURIComponent(orgId)}/files`, apiUrl);
+    let token = await getPlanaToken();
+    const url = new URL(orgFilesPath(encodeURIComponent(orgId)), apiUrl);
     for (const { file, path } of files.slice(added + skipped)) {
       if (!token) return 401;
       url.searchParams.set("path", path);
+      // Raw fetch, not PolicyHttpApi: HttpApiClient's binary payload buffers a
+      // Uint8Array, while a File body streams uploads of up to 100 MB.
       const put = (bearer: string) =>
         fetch(url, {
           method: "PUT",
@@ -222,15 +235,21 @@ export async function uploadFolder(
       signal.throwIfAborted();
       let response = await put(token);
       if (response.status === 401) {
-        token = await getBearerToken();
+        token = await getPlanaToken();
         if (!token) return 401;
         signal.throwIfAborted();
         response = await put(token);
       }
-      if (response.status === 409) skipped++;
-      else if (response.status === 201) {
+      if (response.status === 409) {
+        skipped++;
+        if (path === review?.retryPath) {
+          if (!signal.aborted) onProgress({ added, skipped });
+          return path;
+        }
+      } else if (response.status === 201) {
         added++;
-        onAdded?.({ file, path });
+        review?.paths.add(path);
+        onAdded({ file, path });
       } else return response.status;
       if (!signal.aborted) onProgress({ added, skipped });
     }
@@ -278,7 +297,8 @@ function MemberImport(props: Props & { readonly apiUrl: string }) {
       header={props.header}
       {...(props.destination && { destination: props.destination })}
       organizationName={organization.name}
-      connection={{ apiUrl: props.apiUrl, orgId: organization.id, getBearerToken: getPlanaToken }}
+      apiUrl={props.apiUrl}
+      orgId={organization.id}
     />
   ) : null;
 }
@@ -296,11 +316,15 @@ async function readDrop(sources: (File | FileSystemEntry | null)[], signal: Abor
 function FolderPicker(
   props: Props & {
     readonly organizationName: string;
-    readonly connection: ControlPlaneConnection;
+    readonly apiUrl: string;
+    readonly orgId: string;
   },
 ) {
   const gt = useGT();
   const destination = props.destination;
+  const navigate = useNavigate();
+  const review = useFolderReview(props.environmentId, props.app, props.orgId);
+  const [reviewFailed, setReviewFailed] = useState(false);
   const folder = destination?.folder;
   const folderPicker = useRef<HTMLInputElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -313,6 +337,12 @@ function FolderPicker(
     };
   });
   const [selection, setSelection] = useState<ReturnType<typeof prepareFolder> | null>(null);
+  const available = useFolderIntakeAvailable(
+    props.environmentId,
+    selection && !destination ? props.app : null,
+  );
+  const [reviewRequested, setReviewRequested] = useState(false);
+  const [uncertainReview, setUncertain] = useState<string | null>(null);
   const [progress, setProgress] = useState<Progress>({ added: 0, skipped: 0 });
   const [busy, setBusy] = useState(false);
   const [reading, setReading] = useState(false);
@@ -327,7 +357,7 @@ function FolderPicker(
       const name = item.path;
       return path && (path.endsWith("/") ? !name.startsWith(path) : name !== path);
     });
-    setSelection(path ? { files: remaining, omitted: selection?.omitted ?? [] } : null);
+    setSelection(path && selection ? { ...selection, files: remaining } : null);
     setFailure(null);
   };
   const retryable =
@@ -345,7 +375,12 @@ function FolderPicker(
     setSelection(null);
     destination?.close();
   };
-  const start = async () => {
+  const start = async (includeRetry = false) => {
+    if (active.current || !selection || !files.length) return;
+    if (uncertainReview && includeRetry) selection.review?.paths.add(uncertainReview);
+    setUncertain(null);
+    setReviewFailed(false);
+    const batch = reviewRequested ? selection.review : null;
     const controller = new AbortController();
     const { signal } = controller;
     active.current = controller;
@@ -359,7 +394,7 @@ function FolderPicker(
     const result =
       files.length > done
         ? await uploadFolder(
-            props.connection,
+            props,
             uploads,
             progress,
             signal,
@@ -367,8 +402,10 @@ function FolderPicker(
               completed = next.added + next.skipped;
               setProgress(next);
             },
-            ({ file, path }) =>
-              addedFiles.push({ file, key: uploadKey(props.connection.orgId, path) }),
+            ({ file, path }) => addedFiles.push({ file, key: uploadKey(props.orgId, path) }),
+            batch
+              ? { paths: batch.paths, retryPath: failure !== null ? files[done]?.path : undefined }
+              : undefined,
           )
         : progress;
     // Cancel stops subsequent PUTs. Files already committed still need indexing.
@@ -385,14 +422,27 @@ function FolderPicker(
         });
       }
       // The creation form does not display files. Refreshing it can interrupt a retry.
-      mcpAppPages.applyPagesChanged(
-        appAtomRegistry,
-        props.environmentId,
-        { app: props.app },
-        !destination?.afterCreate || signal.aborted,
-      );
+      if (destination?.afterCreate && !signal.aborted)
+        mcpAppPages.invalidateRows(appAtomRegistry, props.environmentId, props.app);
+      else mcpAppPages.applyPagesChanged(appAtomRegistry, props.environmentId, { app: props.app });
     }
     if (signal.aborted) return;
+    if (typeof result === "string") {
+      setUncertain(result);
+      active.current = null;
+      setBusy(false);
+      return;
+    }
+    if (typeof result !== "number" && batch && batch.paths.size > 0) {
+      const accepted = await review(batch, controller.signal).catch(() => false);
+      if (controller.signal.aborted) return;
+      if (!accepted) {
+        setReviewFailed(true);
+        active.current = null;
+        setBusy(false);
+        return;
+      }
+    }
     active.current = null;
     setBusy(false);
     if (typeof result === "number") {
@@ -406,6 +456,17 @@ function FolderPicker(
     const { added, skipped } = result;
     toastManager.add({
       type: "success",
+      ...(batch &&
+        batch.paths.size > 0 && {
+          actionProps: {
+            children: gt`Open thread`,
+            onClick: () =>
+              void navigate({
+                to: "/$environmentId/$threadId",
+                params: { environmentId: props.environmentId, threadId: batch.threadId },
+              }),
+          },
+        }),
       title: gt`Uploaded ${{ added }} files. Skipped ${{ skipped }} existing files.`,
     });
     setSelection(null);
@@ -427,7 +488,7 @@ function FolderPicker(
           };
         })
       : selected;
-    const batch = prepareFolder(props.connection.orgId, picks, folder);
+    const batch = prepareFolder(props.orgId, picks, folder);
     if (!batch.files.length && !batch.omitted.length) {
       toastManager.add({
         type: "error",
@@ -440,6 +501,9 @@ function FolderPicker(
     setFailure(null);
     if (!destination) {
       setProgress({ added: 0, skipped: 0 });
+      setUncertain(null);
+      setReviewFailed(false);
+      setReviewRequested(false);
       setSelection(batch);
       return;
     }
@@ -447,6 +511,7 @@ function FolderPicker(
       if (!previous) return batch;
       const paths = new Set(previous.files.map(({ path }) => path));
       return {
+        ...previous,
         files: [...previous.files, ...batch.files.filter(({ path }) => !paths.has(path))],
         omitted: [...new Set([...previous.omitted, ...batch.omitted])],
       };
@@ -663,6 +728,37 @@ function FolderPicker(
                 </T>
               </p>
             </div>
+            {selection?.review && files.length > 0 && (available || reviewRequested) && (
+              <label className="mt-3 flex items-center gap-2 text-sm">
+                <Checkbox
+                  checked={reviewRequested}
+                  disabled={busy || done > 0 || failure !== null}
+                  onCheckedChange={setReviewRequested}
+                />
+                {gt`Review uploaded folder`}
+              </label>
+            )}
+            {available && selection?.oversized && (
+              <p role="alert">
+                <T>
+                  This folder is too large for automatic review. Upload smaller folders for review
+                  or continue with file storage only.
+                </T>
+              </p>
+            )}
+            {uncertainReview && (
+              <p role="alert" className="mt-2 break-all text-sm">
+                <T>
+                  We found <Var>{uncertainReview}</Var> after retrying. It may have been there
+                  before this upload. Include it in the review?
+                </T>
+              </p>
+            )}
+            {reviewFailed && (
+              <p role="alert" className="mt-2 text-destructive text-sm">
+                <T>Could not confirm the review. Retry without uploading again.</T>
+              </p>
+            )}
             {failure !== null && (
               <p role="alert" className="mt-2 text-destructive text-sm">
                 {failure === 404 || failure === 503
@@ -678,25 +774,33 @@ function FolderPicker(
             <Button variant="outline" onClick={close}>
               <T>Cancel</T>
             </Button>
-            {files.length > 0 && retryable && (
-              <Button
-                disabled={busy || reading}
-                onClick={() => {
-                  if (active.current) return;
-                  const completion = start();
-                  destination?.afterCreate?.(completion);
-                }}
-              >
-                {failure !== null ? (
-                  gt`Retry`
-                ) : busy ? (
-                  gt`Uploading…`
-                ) : destination ? (
-                  gt`Upload`
-                ) : (
-                  <T>Upload folder</T>
-                )}
-              </Button>
+            {uncertainReview ? (
+              <>
+                <Button variant="outline" onClick={() => void start()}>{gt`Skip`}</Button>
+                <Button onClick={() => void start(true)}>{gt`Include in review`}</Button>
+              </>
+            ) : (
+              files.length > 0 &&
+              retryable && (
+                <Button
+                  disabled={busy || reading}
+                  onClick={() => {
+                    if (active.current) return;
+                    const completion = start();
+                    destination?.afterCreate?.(completion);
+                  }}
+                >
+                  {failure !== null || reviewFailed ? (
+                    gt`Retry`
+                  ) : busy ? (
+                    gt`Uploading…`
+                  ) : destination ? (
+                    gt`Upload`
+                  ) : (
+                    <T>Upload folder</T>
+                  )}
+                </Button>
+              )
             )}
           </DialogFooter>
         </DialogPopup>

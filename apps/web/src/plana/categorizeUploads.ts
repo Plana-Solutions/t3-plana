@@ -86,10 +86,10 @@ export async function categorizeUploads({
       mcpAppEnvironment.callTool
         .run(appAtomRegistry, {
           environmentId,
-          input: { pageTool, name, arguments: { items }, structuredOnly: true },
+          input: { pageTool, name, arguments: { items } },
         })
         .pipe(Effect.map((result) => (result.isError ? null : result.structuredContent)));
-    // Executor's gateway marks every app path callable. An empty batch checks support
+    // An empty batch checks support
     // without disclosing a file or asking the classifier to process anything.
     const probe = yield* send([]).pipe(
       Effect.catchIf(

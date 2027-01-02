@@ -1,5 +1,4 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { sandboxReleasePath } from "@t3tools/contracts/sandbox";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
@@ -14,12 +13,11 @@ export const bucket = Cloudflare.R2.Bucket("PlanaSandboxReleases", {
 export const serve = Effect.fn("SandboxReleases.serve")(
   function* (
     request: HttpServerRequest.HttpServerRequest,
-    pathname: string,
+    name: string,
     key: Redacted.Redacted<string>,
     role: (owner: { orgId: string; userId: string }) => Effect.Effect<string | null>,
     releases: Pick<Cloudflare.R2.ReadBucketClient, "get">,
   ) {
-    const name = pathname.slice(sandboxReleasePath.length + 1);
     if (
       request.method !== "GET" ||
       (name !== "latest-linux.yml" &&

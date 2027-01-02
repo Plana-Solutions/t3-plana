@@ -3,7 +3,7 @@ import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { ClientSettings, EnvironmentId, ServerSettings, UiSurface } from "@t3tools/contracts";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import {
   sourceControlClients,
@@ -55,6 +55,9 @@ export type SettingsSearchScope =
 
 export interface SettingsSearchItem {
   readonly id: string;
+  readonly clientSetting?: keyof ClientSettings;
+  readonly serverSetting?: keyof ServerSettings;
+  readonly surface?: UiSurface;
   readonly title: string | Msg;
   readonly to: SettingsPath;
   readonly targetId?: string;
@@ -380,6 +383,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "default-permissions",
+    serverSetting: "defaultRuntimeMode",
     title: msg("Permissions"),
     to: "/settings/threads",
     scope: "project-defaults",
@@ -425,6 +429,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "chat-width",
+    clientSetting: "chatWidth",
     title: msg("Chat width"),
     to: "/settings/appearance",
     searchTerms: [msg("wide full width column layout messages composer monitor")],
@@ -447,6 +452,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "sidebar-row-layout",
+    clientSetting: "sidebarRowLayout",
     title: msg("Sidebar thread rows"),
     to: "/settings/appearance",
     searchTerms: [
@@ -481,6 +487,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "interface-font",
+    clientSetting: "fontFamilySans",
     title: msg("Interface font"),
     to: "/settings/appearance",
     searchTerms: [msg("typography family size system sans")],
@@ -555,12 +562,14 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "snooze-limited-threads",
+    serverSetting: "snoozeLimitedThreads",
     title: msg("Snooze until limits reset"),
     to: "/settings/threads",
     searchTerms: [msg("usage quota rate limit reset wake recover continue")],
   },
   {
     id: "auto-resume-limited-threads",
+    serverSetting: "autoResumeLimitedThreads",
     title: msg("Resume after usage limits"),
     to: "/settings/threads",
     searchTerms: [msg("usage quota rate limit reset recover continue")],
@@ -588,6 +597,7 @@ const SETTINGS_SEARCH_ITEMS = [
 
   {
     id: "tool-call-visibility",
+    clientSetting: "toolCallVisibility",
     title: msg("Tool calls in chat"),
     to: "/settings/chat",
     searchTerms: [
@@ -598,6 +608,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "zen-activity",
+    clientSetting: "zenActivity",
     title: msg("Show live previews in Zen"),
     to: "/settings/chat",
     targetId: isPlanaAuthConfigured() ? "zen-activity" : "tool-call-visibility",
@@ -624,6 +635,8 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "guest-links",
+    surface: "connect",
+    serverSetting: "guestSharingEnabled",
     title: msg("Guest links"),
     to: "/settings/labs",
     scope: "environment",
@@ -631,6 +644,8 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "linked-environments-beta",
+    surface: "connect",
+    serverSetting: "linkedEnvironmentsEnabled",
     title: msg("Linked environments"),
     to: "/settings/labs",
     scope: "environment",
@@ -638,6 +653,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "workflows-beta",
+    serverSetting: "workflowsEnabled",
     title: msg("Workflows"),
     to: "/settings/labs",
     scope: "environment",
@@ -654,6 +670,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "prompt-suggestions-beta",
+    serverSetting: "promptSuggestionsEnabled",
     title: msg("Suggest next prompt"),
     to: "/settings/labs",
     scope: "environment",
@@ -661,6 +678,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "mcp-gateway-beta",
+    serverSetting: "mcpGatewayEnabled",
     title: msg("MCP gateway"),
     to: "/settings/labs",
     scope: "environment",
@@ -818,6 +836,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "compact-idle-threads",
+    serverSetting: "idleCompaction",
     title: msg("Compact idle threads"),
     to: "/settings/providers",
     scope: "environment-defaults",
@@ -851,6 +870,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "thread-notifications",
+    clientSetting: "notificationMode",
     title: msg("Thread notifications"),
     to: "/settings/general",
     searchTerms: [msg("notification sound alert completion input approval desktop")],
@@ -863,6 +883,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "language",
+    clientSetting: "language",
     title: msg("Language"),
     to: "/settings/general",
     searchTerms: [
@@ -873,12 +894,14 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "time-format",
+    clientSetting: "timestampFormat",
     title: msg("Time format"),
     to: "/settings/general",
     searchTerms: [msg("timestamp clock locale system browser os 12 hour 24 hour")],
   },
   {
     id: "response-streaming",
+    serverSetting: "responseStreamingMode",
     title: msg("Response streaming"),
     to: "/settings/threads",
     scope: "project-defaults",
@@ -904,6 +927,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "proactive-panels",
+    clientSetting: "proactivePanelsEnabled",
     title: msg("Open pull requests and changes panels proactively"),
     to: "/settings/diffs",
     searchTerms: [
@@ -912,6 +936,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "skills-in-slash-menu",
+    clientSetting: "showSkillsInSlashMenu",
     title: msg("Show skills in slash menu"),
     to: "/settings/chat",
     searchTerms: [msg("command menu dollar $ slash /")],
@@ -924,12 +949,14 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "send-shortcut",
+    clientSetting: "sendShortcut",
     title: msg("Send shortcut"),
     to: "/settings/chat",
     searchTerms: [msg("enter return command ctrl multiline prompt new line composer")],
   },
   {
     id: "follow-up-behavior",
+    clientSetting: "followUpBehavior",
     title: msg("Follow-up behavior"),
     to: "/settings/chat",
     searchTerms: [msg("queue steer running turn send default behavior composer")],
@@ -946,6 +973,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "provider-update-checks",
+    serverSetting: "enableProviderUpdateChecks",
     title: msg("Provider update checks"),
     to: "/settings/maintenance",
     searchTerms: [
@@ -955,6 +983,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "continue-threads-after-server-update",
+    serverSetting: "continueThreadsAfterServerUpdate",
     title: msg("Continue threads after restarts"),
     to: "/settings/maintenance",
     scope: "project-defaults",
@@ -966,6 +995,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "keep-awake-while-agents-work",
+    serverSetting: "keepAwakeWhileAgentsWork",
     title: msg("Keep awake while agents work"),
     to: "/settings/maintenance",
     scope: "environment-defaults",
@@ -973,6 +1003,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "background-activity",
+    serverSetting: "backgroundActivity",
     title: msg("Background activity"),
     to: "/settings/maintenance",
     scope: "environment-defaults",
@@ -998,6 +1029,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "start-from-origin",
+    serverSetting: "newWorktreesStartFromOrigin",
     title: msg("Start from remote"),
     to: "/settings/worktrees",
     scope: "project-defaults",
@@ -1025,12 +1057,14 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "archive-confirmation",
+    clientSetting: "confirmThreadArchive",
     title: msg("Archive confirmation"),
     to: "/settings/general",
     searchTerms: [msg("ask before thread second click inline action")],
   },
   {
     id: "delete-confirmation",
+    clientSetting: "confirmThreadDelete",
     title: msg("Delete confirmation"),
     to: "/settings/general",
     searchTerms: [msg("ask before thread chat history")],
@@ -1084,6 +1118,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "mobile-app",
+    surface: "mobileClients",
     title: msg("Mobile app"),
     to: "/settings/about",
     searchTerms: [msg("phone tablet iPhone iPad iOS Android App Store Google Play QR")],
@@ -1246,6 +1281,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "agent-browser-access",
+    serverSetting: "enableAgentBrowserAccess",
     title: msg("Agent browser access"),
     to: "/settings/browser",
     scope: "project-defaults",
@@ -1263,6 +1299,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "agent-device-access",
+    serverSetting: "enableAgentDeviceAccess",
     title: msg("Agents can use devices"),
     to: "/settings/devices",
     targetId: "devices",
@@ -1270,6 +1307,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "device-hub",
+    serverSetting: "enableDeviceSupport",
     title: msg("Use devices"),
     to: "/settings/devices",
     targetId: "devices",
@@ -1357,6 +1395,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "automatic-pull",
+    serverSetting: "defaultAutoPull",
     title: msg("Automatically pull"),
     to: "/settings/source-control",
     scope: "project-defaults",
@@ -1364,6 +1403,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "remove-agent-credits-on-merge",
+    serverSetting: "removeAgentCreditsOnMerge",
     title: msg("Remove agent credits when merging"),
     to: "/settings/source-control",
     scope: "project-defaults",
@@ -1409,6 +1449,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "worktree-branch-naming",
+    serverSetting: "branchNamingMode",
     title: msg("Worktree branch naming"),
     to: "/settings/worktrees",
     searchTerms: [msg("static semantic prefix custom prompt instructions feat fix refactor chore")],
@@ -1448,6 +1489,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "review-guides",
+    serverSetting: "reviewGuidesEnabled",
     title: msg("Review guides (beta)"),
     to: "/settings/source-control",
     searchTerms: [msg("pull request pr guided review guide tour beta experimental")],
@@ -1532,6 +1574,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "t3-connect",
+    surface: "connect",
     localEnvironmentOnly: true,
     title: msg("T3 Connect"),
     to: "/settings/access",
@@ -1542,6 +1585,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "mcp-url",
+    surface: "connect",
     localEnvironmentOnly: true,
     title: msg("MCP URL"),
     to: "/settings/access",
@@ -1550,6 +1594,8 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "connect-device-approval",
+    surface: "connect",
+    serverSetting: "requireConnectDeviceApproval",
     title: msg("Require approval for new devices"),
     to: "/settings/access",
     targetId: "connections-environment",
@@ -1561,6 +1607,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "hold-webhooks-while-offline",
+    surface: "connect",
     localEnvironmentOnly: true,
     title: msg("Hold webhooks while offline"),
     to: "/settings/access",
@@ -1571,6 +1618,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "publish-agent-activity",
+    surface: "connect",
     localEnvironmentOnly: true,
     title: msg("Publish agent activity"),
     to: "/settings/access",
@@ -1654,7 +1702,11 @@ const SETTINGS_SEARCH_ITEMS = [
 
 export type SettingsSearchItemId = (typeof SETTINGS_SEARCH_ITEMS)[number]["id"];
 
-const SEARCH_ITEMS_BY_ID = new Map(SETTINGS_SEARCH_ITEMS.map((item) => [item.id, item] as const));
+const SEARCH_ITEMS_BY_ID = new Map<string, SettingsSearchItem>(
+  SETTINGS_SEARCH_ITEMS.map((item) => [item.id, item]),
+);
+export const settingRow = (id: string | undefined) =>
+  id === undefined ? undefined : SEARCH_ITEMS_BY_ID.get(id);
 
 const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScope | null>> = {
   "/settings/diagnostics": "environment",

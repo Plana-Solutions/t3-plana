@@ -4,7 +4,6 @@ import { useGT } from "gt-react";
 import { ArrowUpRightIcon } from "lucide-react";
 
 import type { PropertyApp } from "./projectSidebar.logic";
-import { documentLibraryTool, hasDocumentLibrary } from "./projectSidebarState";
 
 export function ChatShortcuts({
   environmentId,
@@ -16,9 +15,9 @@ export function ChatShortcuts({
   shown: ReadonlyArray<McpAppPagesApp>;
 }) {
   const gt = useGT();
-  const library =
-    shown.find((entry) => entry.id === app.id && hasDocumentLibrary(entry)) ??
-    shown.find(hasDocumentLibrary);
+  const library = shown
+    .flatMap((entry) => entry.pages)
+    .find((page) => page.sidebar && page.readOnly && page.pageTool.endsWith(".artifacts.library"));
   const files = shown
     .find((entry) => entry.id === app.id)
     ?.pages.find((page) => page.sidebar && page.pageTool === app.filesTool);
@@ -83,7 +82,7 @@ export function ChatShortcuts({
       ),
     },
     {
-      pageTool: library && documentLibraryTool(library),
+      pageTool: library?.pageTool,
       label: gt`All working documents`,
       tint: "text-warning-foreground",
       drawing: (

@@ -1,15 +1,20 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { EnvironmentId } from "@t3tools/contracts";
+import { sandboxBackupCredentialsPath } from "@t3tools/contracts/sandbox";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Config from "effect/Config";
+import * as Digest from "effect/crypto/Digest";
+import * as Mac from "effect/crypto/Mac";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-export const POLICY_PROD_DOMAIN = "policy.planasolutions.ai";
+import { policyOrigin } from "./policyOrigin.ts";
 
 // Both stacks must pin the same Worker origin without a circular Worker.ref.
 export const sandboxBackupCredentialsUrl = Effect.fn("SandboxBackup.credentialsUrl")(function* (
@@ -20,12 +25,7 @@ export const sandboxBackupCredentialsUrl = Effect.fn("SandboxBackup.credentialsU
   );
   if (configured.trim()) return configured.trim();
   const policy = yield* Config.String("PLANA_POLICY_URL").pipe(Config.withDefault(""));
-  const origin =
-    policy.trim() ||
-    (stage === "prod"
-      ? "https://" + POLICY_PROD_DOMAIN
-      : `https://plana-policy-api-${stage}.planasolutions.workers.dev`);
-  return new URL("/v1/sandbox-backup-credentials", origin).href;
+  return new URL(sandboxBackupCredentialsPath, policy.trim() || policyOrigin(stage)).href;
 });
 
 export const PlanaSandboxBackups = Cloudflare.R2.Bucket("PlanaSandboxBackups", {
@@ -36,48 +36,41 @@ const TOKEN_DOMAIN = "sandbox-backup-v1:";
 const encoder = new TextEncoder();
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 
-const importHmacKey = (secret: string | Uint8Array, usage: KeyUsage) =>
-  Effect.promise(() =>
-    crypto.subtle.importKey(
-      "raw",
-      typeof secret === "string" ? encoder.encode(secret) : new Uint8Array(secret),
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      [usage],
-    ),
-  );
+const layerMac = Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto));
 
-export const hmacSign = (key: string | Uint8Array, data: string) =>
-  importHmacKey(key, "sign").pipe(
-    Effect.flatMap((k) =>
-      Effect.promise(() => crypto.subtle.sign("HMAC", k, encoder.encode(data))),
-    ),
-    Effect.map((buf) => new Uint8Array(buf)),
-  );
+const hmacKey = (key: string) => Mac.key(Mac.hmacSha256, encoder.encode(key));
 
-export const hmacVerify = (key: string | Uint8Array, signature: Uint8Array, data: string) =>
-  importHmacKey(key, "verify").pipe(
-    Effect.flatMap((k) =>
-      Effect.promise(() =>
-        crypto.subtle.verify("HMAC", k, new Uint8Array(signature), encoder.encode(data)),
-      ),
-    ),
-  );
+export const hmacSign = Effect.fn("SandboxBackup.hmacSign")(
+  function* (key: string, data: string) {
+    return yield* (yield* Mac.Mac).sign(yield* hmacKey(key), encoder.encode(data));
+  },
+  Effect.provide(layerMac),
+  Effect.orDie,
+);
 
-export const tokensEqualPromise = async (left: string, right: string): Promise<boolean> => {
-  const [a, b] = await Promise.all([
-    crypto.subtle.digest("SHA-256", encoder.encode(left)),
-    crypto.subtle.digest("SHA-256", encoder.encode(right)),
+export const hmacVerify = Effect.fn("SandboxBackup.hmacVerify")(
+  function* (key: string, signature: Uint8Array, data: string) {
+    return yield* (yield* Mac.Mac).verify(yield* hmacKey(key), signature, encoder.encode(data));
+  },
+  Effect.provide(layerMac),
+  Effect.orDie,
+);
+
+// Hashing first keeps the comparison constant-time across token lengths.
+export const tokensEqual = Effect.fn("SandboxBackup.tokensEqual")(function* (
+  left: string,
+  right: string,
+) {
+  const digest = yield* Digest.Digest;
+  const [a, b] = yield* Effect.all([
+    digest.digest(Digest.sha256, encoder.encode(left)),
+    digest.digest(Digest.sha256, encoder.encode(right)),
   ]);
-  const x = new Uint8Array(a);
-  const y = new Uint8Array(b);
-  let diff = 0;
-  for (let i = 0; i < x.length; i++) diff |= x[i]! ^ y[i]!;
-  return diff === 0;
-};
+  return Mac.timingSafeEqual(a, b);
+}, Effect.provide(Digest.layerWebCrypto));
 
-export const tokensEqual = (left: string, right: string) =>
-  Effect.promise(() => tokensEqualPromise(left, right));
+export const tokensEqualPromise = (left: string, right: string) =>
+  Effect.runPromise(tokensEqual(left, right));
 
 export const signSandboxBackupToken = Effect.fn("SandboxBackup.signToken")(function* (
   key: Redacted.Redacted<string>,

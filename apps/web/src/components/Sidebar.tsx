@@ -175,7 +175,7 @@ import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/older
 import { usePrimaryUiSurfaces } from "../uiSurfaces";
 import { useThreadSearch } from "../state/queries";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
-import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
+import { readEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
@@ -272,13 +272,12 @@ import {
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { McpAppPagesSidebarGroup } from "../mcpAppPages/McpAppPagesSidebarGroup";
-import { planaNewChat, startPlanaChat } from "../plana/projectChat";
-import { useScratchProject } from "../hooks/useScratchProject";
 import {
   PlanaDrafts,
   PlanaFileLinks,
   PlanaProjectSidebar,
   PlanaSharedChats,
+  usePlanaNewChat,
   usePlanaSidebar,
 } from "../plana/PlanaProjectSidebar";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
@@ -295,6 +294,7 @@ import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import {
   SidebarSearchResultRow,
   SortableThreadRow,
+  useSidebarThreadRename,
   type SidebarProviderEntry,
   type SidebarSweepAction,
 } from "./sidebar/SidebarThreadRow";
@@ -1001,10 +1001,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     markThreadUnread,
     archiveThread,
     deleteThread,
+    confirmAndDeleteThread,
   } = useThreadActions();
-  const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
-    reportFailure: false,
-  });
+  const rename = useSidebarThreadRename();
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
@@ -1055,8 +1054,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const plana = usePlanaSidebar();
-  const scratch = useScratchProject();
-  const chatTarget = useAtomValue(planaNewChat);
+  const closeMobile = () => {
+    if (isMobile) setOpenMobile(false);
+  };
+  const planaChat = usePlanaNewChat(handleNewThread, closeMobile);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
@@ -1103,20 +1104,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const connectedEnvironmentIds = useConnectedEnvironmentIds();
   const queuePendingFileDrop = useSidebarPendingFileDropStore((s) => s.queuePendingFileDrop);
   const clearPendingFileDrop = useSidebarPendingFileDropStore((s) => s.clearPendingFileDrop);
-  const [renamingThreadRef, setRenamingThreadRef] = useState<ScopedThreadRef | null>(null);
-  const canOperateRenamingThread = useEnvironmentScope(
-    renamingThreadRef?.environmentId ?? null,
-    AuthOrchestrationOperateScope,
-  );
-  // Losing operate access cancels the rename without committing the title, so
-  // the editor does not return and take focus when access comes back.
-  if (renamingThreadRef !== null && !canOperateRenamingThread) setRenamingThreadRef(null);
-  const renamingThreadKey =
-    renamingThreadRef !== null && canOperateRenamingThread
-      ? scopedThreadKey(renamingThreadRef)
-      : null;
-  const [renamingTitle, setRenamingTitle] = useState("");
-  const renamingOriginalTitleRef = useRef("");
   const settlingThreadKeysRef = useRef(new Set<string>());
   const threadListRef = useRef<HTMLUListElement | null>(null);
   const searchResultsListRef = useRef<HTMLUListElement | null>(null);
@@ -1403,6 +1390,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     settledThreads,
     snoozeNow,
     searchableThreads,
+    visibleThreads,
     settledVisibleCount,
     settledCount,
     olderSettledShelf,
@@ -1431,11 +1419,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     activeKeysById,
   } = useSidebarThreads({
     projectScopeKey,
-    scopedProjectKeys,
+    scopedProjectKeys: plana && !isSearchingThreads ? null : scopedProjectKeys,
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
-    threads: listedThreads,
+    threads:
+      plana && !isSearchingThreads
+        ? listedThreads.filter((thread) => thread.environmentId === plana.environmentId)
+        : listedThreads,
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
@@ -1681,42 +1672,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const result = threadSearchResults[activeSearchResultIndex];
       if (result) selectThreadSearchResult(result);
     }
-  };
-
-  // The ref write stops the compiler memoizing this, and every row receives it.
-  const startThreadRename = useStableCallback((threadRef: ScopedThreadRef, title: string) => {
-    if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
-    setRenamingThreadRef(threadRef);
-    setRenamingTitle(title);
-    renamingOriginalTitleRef.current = title;
-  });
-  const cancelThreadRename = () => setRenamingThreadRef(null);
-  const commitThreadRename = (threadRef: ScopedThreadRef, title: string) => {
-    const originalTitle = renamingOriginalTitleRef.current;
-    void (async () => {
-      if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
-      const trimmed = title.trim();
-      setRenamingThreadRef(null);
-      if (trimmed.length === 0) {
-        toastManager.add({ type: "warning", title: gt`Thread title cannot be empty` });
-        return;
-      }
-      if (trimmed === originalTitle) return;
-      const result = await updateThreadMetadata({
-        environmentId: threadRef.environmentId,
-        input: { threadId: threadRef.threadId, title: trimmed },
-      });
-      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-        const error = squashAtomCommandFailure(result);
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt`Failed to rename thread`,
-            description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
-          }),
-        );
-      }
-    })();
   };
 
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
@@ -3059,7 +3014,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           }
           case "rename":
-            startThreadRename(threadRef, thread.title);
+            rename.start(threadRef, thread.title);
             return;
           case "share-guest":
             openGuestShareDialog(threadRef);
@@ -3139,19 +3094,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           }
           case "delete": {
-            if (confirmThreadDelete) {
-              const confirmed = await settlePromise(() =>
-                api.dialogs.confirm(
-                  [
-                    gt`Delete thread "${{ title: thread.title }}"?`,
-                    gt`This permanently clears conversation history for this thread.`,
-                  ].join("\n"),
-                  { variant: "destructive" },
-                ),
-              );
-              if (confirmed._tag === "Failure" || !confirmed.value) return;
-            }
-            const result = await deleteThread(threadRef);
+            const result = await confirmAndDeleteThread(threadRef, thread.title);
             if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
               const error = squashAtomCommandFailure(result);
               toastManager.add(
@@ -3551,22 +3494,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   </ComboboxPopup>
                 </Combobox>
               }
-              onNewThread={
-                plana === null
-                  ? handleNewThreadClick
-                  : () => {
-                      if (!chatTarget) return;
-                      void startPlanaChat(chatTarget, {
-                        ...scratch,
-                        router,
-                        handleNewThread,
-                        onNavigate: () => {
-                          if (isMobile) setOpenMobile(false);
-                        },
-                      });
-                    }
-              }
-              newThreadDisabled={plana ? !chatTarget : projects.length === 0}
+              onNewThread={plana === null ? handleNewThreadClick : planaChat.start}
+              newThreadDisabled={plana ? planaChat.disabled : projects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}
               newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
               showNewThreadInProjectHint={
@@ -3598,18 +3527,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ) : null}
         {plana === null && !isSearchingThreads ? <PlanaSharedChats /> : null}
         {plana === null ? (
-          <McpAppPagesSidebarGroup
-            onNavigate={() => {
-              if (isMobile) setOpenMobile(false);
-            }}
-          />
+          <McpAppPagesSidebarGroup onNavigate={closeMobile} />
         ) : isSearchingThreads ? null : (
-          <PlanaProjectSidebar
-            target={plana}
-            onNavigate={() => {
-              if (isMobile) setOpenMobile(false);
-            }}
-          />
+          <PlanaProjectSidebar target={plana} threads={visibleThreads} onNavigate={closeMobile} />
         )}
         <SidebarGroup
           className={plana !== null && !isSearchingThreads ? "hidden" : "flex-1"}
@@ -3791,7 +3711,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           sortableId={threadKey}
                           contextDrag={isContextDrag}
                           sortableDisabled={
-                            renamingThreadKey === threadKey ||
+                            rename.key === threadKey ||
                             !draggableThreadKeys.has(threadKey) ||
                             optimisticDrop !== null
                           }
@@ -3862,12 +3782,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           timestampFormat={timestampFormat}
                           onThreadClick={handleThreadClickStable}
                           onThreadActivate={navigateToThread}
-                          onStartRename={startThreadRename}
-                          onRenameTitleChange={setRenamingTitle}
-                          onCommitRename={commitThreadRename}
-                          onCancelRename={cancelThreadRename}
-                          isRenaming={renamingThreadKey === threadKey}
-                          renamingTitle={renamingThreadKey === threadKey ? renamingTitle : ""}
+                          onStartRename={rename.start}
+                          rename={rename.key === threadKey ? rename.input : null}
                           onContextMenu={handleThreadContextMenu}
                           onSettle={attemptSettleStable}
                           onActionSweepStart={startActionSweep}
@@ -4100,7 +4016,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       </SidebarContent>
       {plana?.app && (
         <PlanaFileLinks
-          target={plana}
+          target={{ ...plana, app: plana.app }}
           onNavigate={() => {
             if (isMobile) setOpenMobile(false);
           }}

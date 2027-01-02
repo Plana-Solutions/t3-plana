@@ -1,8 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
-import { DeveloperSettings } from "../../plana/DeveloperSettings";
-import { useChatViewMode } from "../../plana/inspection";
+import { ChatActivitySettings } from "../../plana/DeveloperSettings";
 import { NotificationSettings } from "./NotificationSettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
@@ -99,7 +98,7 @@ import {
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "../../state/environments";
-import { EMPTY_SERVER_PROVIDERS, globalManagedPolicyAtom } from "../../state/server";
+import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
@@ -1255,14 +1254,8 @@ export function GeneralSettingsPanel() {
 }
 
 export function ChatSettingsPanel() {
-  const environmentId = usePrimaryEnvironmentId();
-  const view = useChatViewMode(environmentId);
   const setting = useSearchableSetting();
   const gt = useGT();
-  const zenActivityDefault = useAtomValue(
-    globalManagedPolicyAtom,
-    (policy) => policy?.clientSettings?.zenActivity?.value ?? DEFAULT_UNIFIED_SETTINGS.zenActivity,
-  );
   const modifierLabel = isMacPlatform(navigator.platform) ? "⌘" : "Ctrl";
   const sendShortcutOptions = [
     { value: "enter", label: "Enter" },
@@ -1483,37 +1476,8 @@ export function ChatSettingsPanel() {
         />
       </SettingsSection>
 
-      <SettingsSection id="activity" title={gt`Activity`}>
-        {view === "standard" ? <ToolCallVisibilityRow /> : null}
-        {view !== "standard" || settings.toolCallVisibility === "zen" ? (
-          <SettingsRow
-            {...setting("zen-activity")}
-            description={gt`Show a preview while the agent works. Turn this off to collapse activity into a row you can expand for details.`}
-            resetAction={
-              settings.zenActivity !== zenActivityDefault ? (
-                <SettingResetButton
-                  ariaLabel={gt`Reset live previews in Zen to default`}
-                  onClick={() => {
-                    updateSettings({ zenActivity: DEFAULT_UNIFIED_SETTINGS.zenActivity });
-                    clearExplicitClientSettingKeys(["zenActivity"]);
-                  }}
-                />
-              ) : null
-            }
-            control={
-              <Switch
-                checked={settings.zenActivity === "preview"}
-                onCheckedChange={(checked) =>
-                  updateSettings({ zenActivity: checked ? "preview" : "collapsed" })
-                }
-                aria-label={gt`Show live previews in Zen`}
-              />
-            }
-          />
-        ) : null}
-      </SettingsSection>
+      <ChatActivitySettings toolCallVisibilityRow={<ToolCallVisibilityRow />} />
 
-      {environmentId ? <DeveloperSettings environmentId={environmentId} /> : null}
       <SettingsSection id="screen-reader" title={gt`Screen reader`}>
         <ScreenReaderAnnouncementsRow />
         <ScreenReaderWindowTitleRow />

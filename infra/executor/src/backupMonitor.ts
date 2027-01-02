@@ -1,4 +1,6 @@
+import type { ListOptions, R2Object } from "alchemy/Workers/Workerd/R2";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -7,21 +9,13 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 const ARCHIVE_PREFIX = "executor-";
-const ARCHIVE_SUFFIX = ".tar.zst.age";
+const archiveName = /^executor-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z\.tar\.zst\.age$/;
 export const BACKUP_MAX_AGE_MS = 26 * 60 * 60 * 1000;
 
 export const HttpsWebhookUrl = Schema.Trim.check(
-  Schema.isNonEmpty(),
-  Schema.makeFilter(
-    (value) => {
-      try {
-        return new URL(value).protocol === "https:";
-      } catch {
-        return false;
-      }
-    },
-    { description: "an https:// webhook URL" },
-  ),
+  Schema.makeFilter((value) => URL.parse(value)?.protocol === "https:", {
+    description: "an https:// webhook URL",
+  }),
 );
 
 export class BackupAlertDeliveryError extends Schema.TaggedError<BackupAlertDeliveryError>()(
@@ -33,29 +27,15 @@ export class BackupAlertDeliveryError extends Schema.TaggedError<BackupAlertDeli
   }
 }
 
-export interface BackupObject {
-  readonly key: string;
-  readonly size: number;
-  readonly uploaded: Date;
-}
+export type BackupObject = Pick<R2Object, "key" | "size" | "uploaded">;
 
-export type BackupListPage =
-  | {
-      readonly objects: ReadonlyArray<BackupObject>;
-      readonly truncated: true;
-      readonly cursor: string;
-    }
-  | {
-      readonly objects: ReadonlyArray<BackupObject>;
-      readonly truncated: false;
-      readonly cursor?: undefined;
-    };
+type BackupListPage = { readonly objects: ReadonlyArray<BackupObject> } & (
+  | { readonly truncated: true; readonly cursor: string }
+  | { readonly truncated: false }
+);
 
 export interface BackupBucket<E, R = never> {
-  readonly list: (options: {
-    readonly prefix: string;
-    readonly cursor?: string;
-  }) => Effect.Effect<BackupListPage, E, R>;
+  readonly list: (options: ListOptions) => Effect.Effect<BackupListPage, E, R>;
 }
 
 export type BackupCheck =
@@ -63,23 +43,41 @@ export type BackupCheck =
   | { readonly status: "missing" }
   | { readonly status: "error" };
 
+// Upload time alone would make a retried old backup look new. Round-trip the
+// timestamp to reject impossible dates that Date.parse would silently normalize.
+function capturedAt(obj: BackupObject, nowMs: number) {
+  const match = archiveName.exec(obj.key);
+  if (!match || obj.size <= 0) return -Infinity;
+  const [, year, month, day, hour, minute, second] = match;
+  const iso = `${year}-${month}-${day}T${hour}:${minute}:${second}.000Z`;
+  const captured = Date.parse(iso);
+  const uploaded = obj.uploaded.getTime();
+  if (
+    !Number.isFinite(captured) ||
+    !Number.isFinite(uploaded) ||
+    DateTime.formatIso(DateTime.makeUnsafe(captured)) !== iso ||
+    captured > Math.min(nowMs, uploaded) + 5 * 60_000
+  )
+    return -Infinity;
+  return Math.min(captured, uploaded);
+}
+
 export const evaluateBackups = (
   objects: ReadonlyArray<BackupObject>,
   nowMs: number,
+  previous?: BackupObject,
 ): BackupCheck => {
-  let newest: BackupObject | undefined;
+  let newest = previous;
+  let latest = previous ? capturedAt(previous, nowMs) : -Infinity;
   for (const obj of objects) {
-    if (
-      obj.key.startsWith(ARCHIVE_PREFIX) &&
-      obj.key.endsWith(ARCHIVE_SUFFIX) &&
-      obj.size > 0 &&
-      (!newest || obj.uploaded.getTime() > newest.uploaded.getTime())
-    ) {
+    const captured = capturedAt(obj, nowMs);
+    if (captured > latest) {
       newest = obj;
+      latest = captured;
     }
   }
-  if (!newest) return { status: "missing" };
-  const ageMs = Math.max(0, nowMs - newest.uploaded.getTime());
+  if (!newest || latest === -Infinity) return { status: "missing" };
+  const ageMs = Math.max(0, nowMs - latest);
   return { status: ageMs > BACKUP_MAX_AGE_MS ? "stale" : "fresh", newest, ageMs };
 };
 
@@ -91,9 +89,9 @@ const backupAlert = (stage: string, check: BackupCheck) => {
     return `${prefix}: could not list the bucket. Check the backup monitor Worker's logs.`;
   }
   if (check.status === "missing") {
-    return `${prefix}: no ${ARCHIVE_PREFIX}*${ARCHIVE_SUFFIX} archive in the bucket. Check the ExecutorBackup unit's journal on the server.`;
+    return `${prefix}: no ${ARCHIVE_PREFIX}*.tar.zst.age archive in the bucket. Check the ExecutorBackup unit's journal on the server.`;
   }
-  return `${prefix}: the newest backup ${check.newest.key} (${check.newest.size} bytes) was uploaded at ${check.newest.uploaded.toISOString()}, ${hours(check.ageMs)} ago (limit ${hours(BACKUP_MAX_AGE_MS)}). Check the ExecutorBackup unit's journal on the server.`;
+  return `${prefix}: the newest backup ${check.newest.key} (${check.newest.size} bytes) is ${hours(check.ageMs)} old (limit ${hours(BACKUP_MAX_AGE_MS)}). Check the ExecutorBackup unit's journal on the server.`;
 };
 
 export const checkBackups = Effect.fn("ExecutorBackupMonitor.check")(function* <E, R>(input: {
@@ -102,17 +100,18 @@ export const checkBackups = Effect.fn("ExecutorBackupMonitor.check")(function* <
   readonly webhookUrl: Redacted.Redacted<string>;
 }) {
   const check = yield* Effect.gen(function* () {
-    const objects: Array<BackupObject> = [];
+    let newest: BackupObject | undefined;
     let cursor: string | undefined;
-    do {
+    while (true) {
       const page = yield* input.bucket.list({
         prefix: ARCHIVE_PREFIX,
         ...(cursor ? { cursor } : {}),
       });
-      objects.push(...page.objects);
-      cursor = page.truncated ? page.cursor : undefined;
-    } while (cursor !== undefined);
-    return evaluateBackups(objects, yield* Clock.currentTimeMillis);
+      const result = evaluateBackups(page.objects, yield* Clock.currentTimeMillis, newest);
+      if (!page.truncated) return result;
+      newest = "newest" in result ? result.newest : undefined;
+      cursor = page.cursor;
+    }
   }).pipe(
     Effect.catch((error) =>
       Effect.logError("Could not list the executor backup bucket", error).pipe(

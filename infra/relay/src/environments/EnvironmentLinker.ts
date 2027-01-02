@@ -9,6 +9,7 @@ import {
   RELAY_LINK_PROOF_TYP,
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Context from "effect/Context";
 import * as Signature from "effect/crypto/Signature";
 import * as DateTime from "effect/DateTime";
@@ -245,8 +246,10 @@ const make = Effect.gen(function* () {
       });
       if (
         challenge === null ||
-        (challenge.environmentId !== undefined &&
-          challenge.environmentId !== verified.environmentId)
+        // Only the relay's sandbox provisioner issues a challenge bound to this reserved ID.
+        (challenge.environmentId === undefined
+          ? verified.environmentId === sandboxEnvironmentIdForUser(input.userId)
+          : challenge.environmentId !== verified.environmentId)
       ) {
         return yield* new EnvironmentLinkProofInvalid({
           userId: input.userId,
@@ -279,7 +282,7 @@ const make = Effect.gen(function* () {
         });
       }
       const consumedChallenge = yield* proofReplay.consume({
-        thumbprint: "relay-environment-link-challenge",
+        thumbprint: RelayTokens.LINK_CHALLENGE_THUMBPRINT,
         jti: challenge.jti,
         iat: challenge.iat,
         // Keep the challenge spent through verifyRelayJwt's clock tolerance and second rounding.

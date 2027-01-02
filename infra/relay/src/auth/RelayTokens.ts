@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import * as RelayConfiguration from "../Config.ts";
 import * as CloudMintSigner from "./CloudMintSigner.ts";
 
+export const LINK_CHALLENGE_THUMBPRINT = "relay-environment-link-challenge";
 const LINK_CHALLENGE_TYP = "t3-link-challenge+jwt";
 const ACCESS_TOKEN_TYP = "t3-relay-dpop-access+jwt";
 const LINK_CHALLENGE_KIND = "environment_link_challenge";
@@ -37,6 +38,7 @@ const LinkChallengeClaims = Schema.Struct({
   managedTunnelsEnabled: Schema.Boolean,
   /** Set on a link grant: only this environment may link with it, and without a bearer. */
   environmentId: Schema.optionalKey(EnvironmentId),
+  orgId: Schema.optionalKey(Schema.NonEmptyString),
 });
 export type LinkChallengeClaims = typeof LinkChallengeClaims.Type;
 
@@ -89,6 +91,7 @@ export class RelayTokens extends Context.Service<
       readonly issuedAtEpochSeconds: number;
       readonly expiresAtEpochSeconds: number;
       readonly environmentId?: EnvironmentId;
+      readonly orgId?: string;
     }) => Effect.Effect<string, RelayJwtError>;
     readonly verifyLinkChallenge: (input: {
       readonly token: string;
@@ -130,6 +133,7 @@ const make = Effect.gen(function* () {
         iat: input.issuedAtEpochSeconds,
         exp: input.expiresAtEpochSeconds,
         ...input.request,
+        ...(input.orgId === undefined ? {} : { orgId: input.orgId }),
         ...(input.environmentId === undefined ? {} : { environmentId: input.environmentId }),
       },
     });

@@ -134,7 +134,6 @@ import {
   retryAttachmentUpload,
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
-import { initialCaseLink } from "../../plana/projectSidebarState";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
   countPreparingComposerImages,
@@ -1038,6 +1037,12 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const threadIdForSend = activeThread.id;
+    const initialIssue =
+      draftThread?.environmentId === environmentId &&
+      draftThread.threadId === threadIdForSend &&
+      draftThread.projectId === activeProject.id
+        ? draftThread.initialIssue
+        : undefined;
     const outgoing = snapshotComposerSend({
       prompt: promptForSend,
       images: composerImages,
@@ -1497,6 +1502,7 @@ export function useComposerSend(input: ComposerSendInput) {
     });
     if (multipleModelSelections !== null) {
       await sendToMultipleModels({
+        initialIssue,
         threadId: threadIdForSend,
         project: activeProject,
         branch: activeThreadBranch!,
@@ -1643,11 +1649,7 @@ export function useComposerSend(input: ComposerSendInput) {
               ...(isLocalDraftThread
                 ? {
                     createThread: {
-                      ...initialCaseLink(
-                        appAtomRegistry,
-                        scopeThreadRef(environmentId, threadIdForSend),
-                        activeProject.id,
-                      ),
+                      ...(initialIssue ? { initialIssue } : {}),
                       projectId: activeProject.id,
                       title,
                       modelSelection: threadCreateModelSelection,
@@ -1717,14 +1719,14 @@ export function useComposerSend(input: ComposerSendInput) {
       if (backgroundThreadRef) {
         try {
           backgroundDraftOpened = Boolean(
-            await handleNewThread(
-              scopeProjectRef(activeProject.environmentId, activeProject.id),
-              resolveBackgroundDraftWorkspaceOptions({
+            await handleNewThread(scopeProjectRef(activeProject.environmentId, activeProject.id), {
+              ...resolveBackgroundDraftWorkspaceOptions({
                 envMode: sendEnvMode,
                 branch: activeThreadBranch,
                 startFromOrigin,
               }),
-            ),
+              ...(initialIssue ? { initialIssue } : {}),
+            }),
           );
         } catch (error) {
           clearBackgroundDraftSubmissionByRef(backgroundThreadRef);

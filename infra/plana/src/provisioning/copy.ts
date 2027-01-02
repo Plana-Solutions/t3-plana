@@ -1,5 +1,8 @@
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
+
+import { policyOrigin } from "../policyOrigin.ts";
 
 const files = Schema.NonEmptyArray(
   Schema.Struct({
@@ -15,11 +18,7 @@ const workspace = Schema.decodeUnknownEffect(
   Schema.Struct({ revision: Schema.Struct({ commit: Schema.NonEmptyString }), files }),
 );
 const created = Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.NonEmptyString }));
-const legacyOrigins = {
-  prod: "https://policy.planasolutions.ai",
-  staging: "https://plana-policy-api-staging.plana-marketing-site.workers.dev",
-  dev: "https://plana-policy-api-dev.plana-marketing-site.workers.dev",
-};
+const legacyOrigins = ["prod", "staging", "dev"].map(policyOrigin);
 const managed = Schema.decodeUnknownEffect(
   Schema.Struct({
     apps: Schema.Array(
@@ -36,24 +35,9 @@ const managed = Schema.decodeUnknownEffect(
   }),
 );
 
-const identical = (
-  original: ReadonlyArray<(typeof files.Type)[number]>,
-  candidate: typeof files.Type,
-) => {
-  const paths = new Map(original.map((file) => [file.path, file]));
-  return (
-    paths.size === original.length &&
-    candidate.length === original.length &&
-    candidate.every((file) => {
-      const match = paths.get(file.path);
-      return (
-        match &&
-        match.content === file.content &&
-        match.encoding === file.encoding &&
-        paths.delete(file.path)
-      );
-    })
-  );
+const byPath = (entries: ReadonlyArray<(typeof files.Type)[number]>) => {
+  const paths = new Map(entries.map((file) => [file.path, file]));
+  return paths.size === entries.length ? paths : undefined;
 };
 
 export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, R>(
@@ -107,16 +91,18 @@ export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, 
     return yield* Effect.fail("Base deployment changed");
   // Only pinned legacy copies used a one-line policy.ts. Settings-based copies stay byte-identical.
   const policy = running.files.find((file) => file.path === "policy.ts" && !file.encoding);
-  const legacy = Object.values(legacyOrigins).find(
+  const legacy = legacyOrigins.find(
     (origin) => policy?.content.trim() === `export const policyOrigin = "${origin}";`,
   );
   if (input.requireLegacyPolicy && !legacy)
     return yield* Effect.fail("Incompatible property template");
   const snapshotFiles = running.files.map((file) =>
     input.stage && legacy && file === policy
-      ? { ...file, content: file.content.replace(legacy, legacyOrigins[input.stage]) }
+      ? { ...file, content: file.content.replace(legacy, policyOrigin(input.stage)) }
       : file,
   );
+  const pinned = byPath(snapshotFiles);
+  if (!pinned) return yield* Effect.fail("Duplicate base file");
   let copy = matches[0];
   if (!intent && !copy) {
     yield* remember(source + "/" + commit);
@@ -128,15 +114,20 @@ export const ensureCopy = Effect.fn("Provisioning.ensureCopy")(function* <E, F, 
 
   const target = root + "/" + copy.id;
   const snapshot = yield* workspace(yield* request(target + "/workspace"));
-  if (!identical(snapshotFiles, snapshot.files)) return yield* Effect.fail("Working files changed");
+  if (!Equal.equals(pinned, byPath(snapshot.files)))
+    return yield* Effect.fail("Working files changed");
   if (!copy.hostDeployment) {
     yield* request(target + "/deploy", { commit: snapshot.revision.commit });
+    const { id, slug } = copy;
+    copy = (yield* listManaged).find((a) => a.id === id && a.slug === slug);
+    if (!copy || copy.repository === base.repository)
+      return yield* Effect.fail("Company assignment changed");
   }
   const deployed = yield* deployment(yield* request(target + "/source"));
   if (
-    (copy.hostDeployment && copy.hostDeployment !== deployed.id) ||
+    copy.hostDeployment !== deployed.id ||
     deployed.sourceCommit !== snapshot.revision.commit ||
-    !identical(snapshotFiles, deployed.files)
+    !Equal.equals(pinned, byPath(deployed.files))
   )
     return yield* Effect.fail("Check deployed copy");
   return { ...copy, hostDeployment: deployed.id };

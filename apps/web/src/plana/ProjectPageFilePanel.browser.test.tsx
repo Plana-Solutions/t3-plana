@@ -13,7 +13,7 @@ vi.mock("../hooks/useHandleNewThread", () => ({ useNewThreadHandler: () => vi.fn
 vi.mock("../hooks/useScratchProject", () => ({ useScratchProject: () => ({}) }));
 vi.mock("./projectChat", async () => {
   const { Atom } = await import("effect/reactivity");
-  return { planaNewChat: Atom.make(null) };
+  return { planaNewChat: Atom.make(null), useProjectChatActions: () => ({}) };
 });
 vi.mock("./projectSidebarState", async () => {
   const { Atom } = await import("effect/reactivity");
@@ -33,18 +33,34 @@ vi.mock("./projectSidebarState", async () => {
       id,
       pages: [{ pageTool: id + ".show_case" }, { pageTool: id + ".show_property" }],
     })),
-    pages: { server: "executor" },
+    livePages: { server: "executor" },
   });
   return {
     projectPageFile: Atom.make({ ...modelContext, environmentId, appId }),
     planaSidebarView: () => view,
     planaCatalogFor: () => catalog,
-    presignProjectFile: async () => ({
-      modelContext,
-      url: "data:text/html," + encodeURIComponent("<!doctype html><h1>Project report</h1>"),
-    }),
   };
 });
+vi.mock("../state/use-atom-command", () => ({
+  useAtomCommand: () => async () => ({
+    _tag: "Success",
+    value: {
+      structuredContent: {
+        modelContext: {
+          desk: "general",
+          caseKey: "1",
+          key: "outputs/report.html",
+          name: "report.html",
+        },
+        url: "https://preview.example/report",
+      },
+    },
+  }),
+}));
+vi.mock("../components/files/readBoundedDocument", () => ({
+  readBoundedDocument: async () =>
+    new TextEncoder().encode("<!doctype html><h1>Project report</h1>"),
+}));
 
 it("restricts HTML from a second visible app and attaches it to the populated draft", async ({
   onTestFinished,

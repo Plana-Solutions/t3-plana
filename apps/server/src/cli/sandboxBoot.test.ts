@@ -47,15 +47,14 @@ const makeDeps = Effect.fn("SandboxBootTest.makeDeps")(function* (
         Prefix: "env-1/",
       }),
     restoreFiles: () => Ref.update(restoreCount, (n) => n + 1),
-    syncFiles: (_dir, _target, mode) => Ref.update(syncModes, (modes) => [...modes, mode]),
+    syncFiles: (_target, mode) => Ref.update(syncModes, (modes) => [...modes, mode]),
     runCommand: ({ command, args }) =>
       Ref.update(commands, (list) => [...list, `${command} ${args.join(" ")}`]),
     probeServerReady: () => Effect.succeed(true),
     startLongLived: ({ command }) =>
-      Effect.succeed({
-        exited: Effect.never,
-        stop: Ref.update(stopped, (list) => [...list, command]),
-      }),
+      Effect.addFinalizer(() => Ref.update(stopped, (list) => [...list, command])).pipe(
+        Effect.as({ exited: Effect.never }),
+      ),
     awaitShutdownSignal: Deferred.await(shutdown),
     ...overrides,
   };
@@ -86,22 +85,7 @@ describe("runSandboxBoot", () => {
       }),
   );
 
-  it.effect("keeps the organization files mounted while t3 runs and unmounts them last", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeDeps();
-      const fiber = yield* Effect.forkChild(
-        runSandboxBoot({ ...BASE_CONFIG, filesCommand: "plana-sandbox-files" }, harness.deps),
-      );
-
-      yield* Effect.yieldNow;
-      yield* Deferred.succeed(harness.shutdown, undefined);
-      yield* Fiber.join(fiber);
-
-      expect(yield* Ref.get(harness.stopped)).toEqual(["t3", "litestream", "plana-sandbox-files"]);
-    }),
-  );
-
-  it.effect("flushes before stopping a recovered replica and unmounts files last", () =>
+  it.effect("skips restore for an existing db, flushes first and unmounts files last", () =>
     Effect.gen(function* () {
       const harness = yield* makeDeps({ dbExists: () => Effect.succeed(true) });
       const order: Array<string> = [];
@@ -120,12 +104,11 @@ describe("runSandboxBoot", () => {
               : harness.deps.fetchBackupTarget(url, token),
           ),
         startLongLived: ({ command }) =>
-          Effect.succeed({
-            exited: Effect.never,
-            stop: Effect.sync(() => {
+          Effect.addFinalizer(() =>
+            Effect.sync(() => {
               order.push(command);
             }),
-          }),
+          ).pipe(Effect.as({ exited: Effect.never })),
         syncFiles: () =>
           Effect.sync(() => {
             order.push("flush");
@@ -139,6 +122,13 @@ describe("runSandboxBoot", () => {
       yield* Deferred.succeed(harness.shutdown, undefined);
       yield* Fiber.join(fiber);
       expect(order).toEqual(["t3", "flush", "litestream", "mount"]);
+      expect((yield* Ref.get(harness.phases)).map((entry) => entry.phase)).toEqual([
+        "starting",
+        "serving",
+      ]);
+      expect(
+        (yield* Ref.get(harness.commands)).some((cmd) => cmd.startsWith("litestream restore")),
+      ).toBe(false);
     }),
   );
 
@@ -160,10 +150,7 @@ describe("runSandboxBoot", () => {
       });
 
       const fiber = yield* Effect.forkChild(runSandboxBoot(BASE_CONFIG, harness.deps));
-      for (let i = 0; i < 4; i += 1) {
-        yield* Effect.yieldNow;
-        yield* TestClock.adjust("2 seconds");
-      }
+      yield* TestClock.adjust("8 seconds");
       const exit = yield* Fiber.await(fiber);
       expect(Exit.isFailure(exit)).toBe(true);
       expect(yield* Ref.get(fetchAttempts)).toBe(5);
@@ -193,10 +180,7 @@ describe("runSandboxBoot", () => {
       });
 
       const fiber = yield* Effect.forkChild(runSandboxBoot(BASE_CONFIG, harness.deps));
-      for (let i = 0; i < 3; i += 1) {
-        yield* Effect.yieldNow;
-        yield* TestClock.adjust("3 seconds");
-      }
+      yield* TestClock.adjust("9 seconds");
       const exit = yield* Fiber.await(fiber);
       expect(Exit.isFailure(exit)).toBe(true);
       expect(yield* Ref.get(restoreAttempts)).toBe(4);
@@ -206,24 +190,6 @@ describe("runSandboxBoot", () => {
       if (lastPhase?.phase === "failed") {
         expect(lastPhase.reason).toBe("backup_restore_failed");
       }
-    }),
-  );
-
-  it.effect("skips restore when statev2.sqlite already exists", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeDeps({
-        dbExists: () => Effect.succeed(true),
-      });
-      const fiber = yield* Effect.forkChild(runSandboxBoot(BASE_CONFIG, harness.deps));
-      yield* Effect.yieldNow;
-      yield* Deferred.succeed(harness.shutdown, undefined);
-      yield* Fiber.join(fiber);
-
-      const phases = (yield* Ref.get(harness.phases)).map((entry) => entry.phase);
-      expect(phases).toEqual(["starting", "serving"]);
-      expect(
-        (yield* Ref.get(harness.commands)).some((cmd) => cmd.startsWith("litestream restore")),
-      ).toBe(false);
     }),
   );
 });

@@ -6,9 +6,13 @@ import {
   readHostedPairingRequest,
 } from "./hostedPairing";
 
+const pairing = vi.hoisted(() => ({ allowed: false }));
+vi.mock("@t3tools/shared/planaConfig", () => ({ isManualPairingAllowed: () => pairing.allowed }));
+
 describe("hostedPairing", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
+    pairing.allowed = false;
   });
 
   it("disables hosted manual pairing by default and parses host and token when explicitly enabled", () => {
@@ -16,12 +20,13 @@ describe("hostedPairing", () => {
 
     expect(readHostedPairingRequest(url)).toBeNull();
     expect(hasHostedPairingRequest(url)).toBe(false);
-    expect(readHostedPairingRequest(url, true)).toEqual({
+    pairing.allowed = true;
+    expect(readHostedPairingRequest(url)).toEqual({
       host: "100.64.1.2:3773",
       token: "ABCD1234",
       label: "",
     });
-    expect(hasHostedPairingRequest(url, true)).toBe(true);
+    expect(hasHostedPairingRequest(url)).toBe(true);
   });
 
   it("prefers hash tokens so generated hosted links do not put credentials in search params", () => {

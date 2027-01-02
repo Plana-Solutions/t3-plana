@@ -1,9 +1,8 @@
-import { useAtomValue } from "@effect/atom-react";
+import { readBoundedDocument } from "../components/files/readBoundedDocument";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   type EnvironmentId,
-  type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { mcpAppResourceContextRecord } from "@t3tools/shared/composerContextReferences";
 import { filePreviewKind, isWorkspacePreviewEntryPath } from "@t3tools/shared/filePreview";
@@ -13,48 +12,31 @@ import { useState } from "react";
 
 import { resolveAssetUrl } from "../assets/assetUrls";
 import { AttachmentFilePreview } from "../components/files/AttachmentFilePreview";
-import { readBoundedDocument } from "../components/files/readBoundedDocument";
 import { FileSurfaceFailure } from "../components/files/fileSurfaceChrome";
 import { toastManager } from "../components/ui/toast";
-import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
+import { useComposerDraftStore, type ComposerThreadTarget } from "../composerDraftStore";
 import { useStableCallback } from "../hooks/useStableCallback";
-import { appAtomRegistry } from "../rpc/atomRegistry";
+import { mcpAppEnvironment } from "../state/mcpApps";
+import { useAtomCommand } from "../state/use-atom-command";
 import { assetEnvironment } from "../state/assets";
 import { useEnvironmentScope, usePreparedConnection } from "../state/session";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
-import { findPropertyApp, type ProjectFileTarget } from "./projectSidebar.logic";
-import { planaCatalogFor, presignProjectFile } from "./projectSidebarState";
+import { decodeProjectFileAccess, type ProjectFileTarget } from "./projectSidebar.logic";
 
 const createUrlOptions = {
   refresh: true,
   reportFailure: false,
 } as const;
 
-function candidateSandboxPath(key: string): string | null {
-  if (!/^orgs\/[^/]+\//.test(key)) return null;
-  const path = key.split("/").slice(2).join("/");
-  if (
-    !/^(files|outputs|projects)\//.test(path) ||
-    path.includes("\\") ||
-    path.includes("\0") ||
-    path.split("/").some((part) => part === "" || part === "." || part === "..")
-  ) {
-    return null;
-  }
-  return path;
-}
-
 export default function ProjectFilePreview(props: {
   readonly environmentId: EnvironmentId;
   readonly file: ProjectFileTarget;
-  readonly draft?: ScopedThreadRef | DraftId;
-  readonly onNewChat?: (() => Promise<DraftId | undefined>) | undefined;
+  readonly onNewChat?: (() => Promise<ComposerThreadTarget | undefined>) | undefined;
   readonly onClose?: () => void;
 }) {
-  const { environmentId, file, draft, onNewChat } = props;
+  const { environmentId, file, onNewChat } = props;
   const { appId, desk, caseKey, key, name } = file;
   const gt = useGT();
-  const catalog = useAtomValue(planaCatalogFor(environmentId));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canRead = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const connection = usePreparedConnection(environmentId);
@@ -64,15 +46,20 @@ export default function ProjectFilePreview(props: {
   );
   const pageTool = `${appId}.show_case`;
   const [direct, setDirect] = useState(false);
+  const callTool = useAtomCommand(mcpAppEnvironment.callTool, { reportFailure: false });
   const sign = async () => {
-    const access = await presignProjectFile(appAtomRegistry, {
+    const result = await callTool({
       environmentId,
-      pageTool,
-      name: `${appId}.files.presign`,
-      desk,
-      caseKey,
-      key,
+      input: {
+        pageTool,
+        readOnlyName: `${appId}.page.files.presign`,
+        arguments: { desk, caseKey, key },
+      },
     });
+    const access =
+      result._tag === "Success" &&
+      !result.value.isError &&
+      decodeProjectFileAccess(result.value.structuredContent, file);
     if (!access) throw new Error(gt`Could not open file.`);
     return access;
   };
@@ -90,24 +77,9 @@ export default function ProjectFilePreview(props: {
     }
   };
   const html = filePreviewKind({ name }) === "html";
-  const resolveOriginal = async (disposition?: "attachment") => {
-    const candidate = canRead && connection._tag === "Some" ? candidateSandboxPath(key) : null;
-    const mintSandboxUrl = (path: string) =>
-      createUrl({
-        environmentId,
-        input: {
-          resource: {
-            _tag: "draft-workspace-file",
-            cwd: SANDBOX_FILES_ROOT,
-            path,
-            ...(disposition || !isWorkspacePreviewEntryPath(path)
-              ? { disposition: "attachment" as const }
-              : {}),
-          },
-        },
-      });
-    // Overlap sandbox URL minting with Executor files.presign; only adopt if presign confirms the exact path.
-    const speculativeAsset = candidate ? mintSandboxUrl(candidate).catch(() => null) : null;
+  const resolveUrl = useStableCallback(async (disposition?: "attachment") => {
+    const render = html && !disposition;
+    if (render) disposition = "attachment";
     const access = await sign();
     const { sandboxPath, modelContext } = access;
     setContext(
@@ -127,45 +99,40 @@ export default function ProjectFilePreview(props: {
 
     // Hosted sandboxes mount R2. T3's exact-file grants support remote range reads without R2 CORS.
     if (sandboxPath && canRead && connection._tag === "Some") {
-      const result =
-        speculativeAsset !== null && sandboxPath === candidate
-          ? await speculativeAsset
-          : await mintSandboxUrl(sandboxPath);
-      if (result?._tag === "Success") {
+      const result = await createUrl({
+        environmentId,
+        input: {
+          resource: {
+            _tag: "draft-workspace-file",
+            cwd: SANDBOX_FILES_ROOT,
+            path: sandboxPath,
+            ...(disposition || !isWorkspacePreviewEntryPath(sandboxPath)
+              ? { disposition: "attachment" as const }
+              : {}),
+          },
+        },
+      });
+      if (result._tag === "Success") {
         setDirect(false);
-        return resolveAssetUrl(connection.value.httpBaseUrl, result.value.relativeUrl);
+        const url = resolveAssetUrl(connection.value.httpBaseUrl, result.value.relativeUrl);
+        return render && url ? loadReport(url) : url;
       }
     }
     setDirect(true);
-    return access.url;
-  };
-  const resolveUrl = useStableCallback(async (disposition?: "attachment") => {
-    if (!html || disposition) return resolveOriginal(disposition);
-    // Never navigate a project frame to untrusted HTML without the report policy.
-    const url = await resolveOriginal("attachment");
-    if (!url) throw new Error(gt`Could not open file.`);
-    return loadReport(url);
+    return render ? loadReport(access.url) : access.url;
   });
   const attach =
-    context && (draft || onNewChat)
+    context && onNewChat
       ? async () => {
           try {
-            const target = draft ?? (await onNewChat?.());
+            const target = await onNewChat();
             if (target) useComposerDraftStore.getState().addEnvironmentContexts(target, [context]);
           } catch {
             toastManager.add({ type: "error", title: gt`Unable to add to chat` });
           }
         }
       : undefined;
-  if (
-    !canOperate ||
-    (draft &&
-      (catalog?.environmentId !== environmentId ||
-        !catalog.app ||
-        !findPropertyApp(catalog.shown, appId) ||
-        catalog.pages?.server !== "executor"))
-  )
-    return <FileSurfaceFailure message={gt`Could not open file.`} />;
+  if (!canOperate) return <FileSurfaceFailure message={gt`Could not open file.`} />;
   return (
     <AttachmentFilePreview
       name={name}
@@ -182,12 +149,9 @@ export default function ProjectFilePreview(props: {
 }
 
 async function loadReport(url: string) {
-  const [{ htmlSource }, bytes] = await Promise.all([
-    import("./localDocuments/NativePreview"),
-    readBoundedDocument(url, AbortSignal.timeout(60_000), 26 * 1024 * 1024),
-  ]);
+  const bytes = await readBoundedDocument(url, AbortSignal.timeout(60000), 26 * 1024 * 1024);
+  const policy = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'">`;
   return (
-    "data:text/html;charset=utf-8," +
-    encodeURIComponent(htmlSource(new TextDecoder().decode(bytes), "[]"))
+    "data:text/html;charset=utf-8," + encodeURIComponent(policy + new TextDecoder().decode(bytes))
   );
 }

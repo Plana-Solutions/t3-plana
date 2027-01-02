@@ -16,7 +16,6 @@ import {
   AZURE_GPT63_ASTRA_MODEL,
   PLANA_AI_GATEWAY_AUTH_ENV,
   PLANA_AZURE_CODEX_PROVIDER_ID,
-  PlanaAzureOpenAiConfig,
   resolveEnabledAiGatewayProviders,
   resolveClaudeRoute,
 } from "./aiGateway.ts";
@@ -59,27 +58,6 @@ it("keeps Anthropic production-only even with explicit provider overrides", () =
     assert.deepEqual(resolveEnabledAiGatewayProviders("none", options), []);
   }
 });
-
-it.effect("defaults blank AZURE_OPENAI_DEPLOYMENT_NAME to gpt-6.3-astra", () =>
-  Effect.gen(function* () {
-    const resolved = yield* PlanaAzureOpenAiConfig.pipe(
-      Effect.provide(
-        ConfigProvider.layer(
-          ConfigProvider.fromEnv({
-            env: {
-              AZURE_OPENAI_RESOURCE_NAME: " plana-solutions-1477-resource ",
-              AZURE_OPENAI_DEPLOYMENT_NAME: "   ",
-            },
-          }),
-        ),
-      ),
-    );
-    assert.deepEqual(resolved, {
-      resourceName: "plana-solutions-1477-resource",
-      deploymentName: AZURE_GPT63_ASTRA_MODEL,
-    });
-  }),
-);
 
 const claude = ProviderDriverKind.make("claudeAgent");
 const codex = ProviderDriverKind.make("codex");
@@ -190,7 +168,7 @@ it("overlays Codex Azure OpenAI gpt-6.3-astra routing through AI Gateway without
   ]);
 });
 
-it("preserves Braintrust instructions and unrelated pins while replacing conflicting Codex routing args", () => {
+it("preserves organization instructions and unrelated pins while replacing conflicting Codex routing args", () => {
   const withOrgPins: ManagedPolicyDocument = {
     ...baseDocument,
     limits: {
@@ -308,7 +286,7 @@ it("shares dev with internal tools while keeping prod and previews separate", ()
   };
   const args = applyAiGatewayPolicy(baseDocument, ctx).limits?.providers?.instances?.[codex]
     ?.launchArgs;
-  assert.include(args ?? "", '"cf-aig-collect-log-payload"="true"');
+  assert.include(tokenizeCliArgs(args ?? "").join(" "), '"cf-aig-collect-log-payload"="true"');
   assert.equal(
     aiGatewayAzureEmbeddingsUrl({ ...ctx, resourceName: ctx.azureOpenAi.resourceName }),
     "https://gateway.ai.cloudflare.com/v1/cf-account-123/plana-internal-dev/azure-openai/plana-solutions-1477-resource/openai/v1/embeddings",

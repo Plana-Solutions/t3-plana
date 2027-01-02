@@ -1,4 +1,7 @@
+import { resolvePermissionGroup } from "@alchemy.run/cloudflare/ApiToken";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as ConfigProvider from "effect/ConfigProvider";
+import { provisioningConfigForStage } from "./workflow.ts";
 import * as Clock from "effect/Clock";
 import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import { workspaceMcp, workspaceToken } from "./workspace.ts";
@@ -14,7 +17,8 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { companyFileId, orgPrefix } from "../projectFiles.ts";
 import { ensureCopy } from "./copy.ts";
-import { ensureCompanyConnection } from "./executor.ts";
+import { ensureCompanyConnection, verifyDevAccess, verifyDevAssignment } from "./executor.ts";
+import { executorNextOrigin, type ExistingDevConfig } from "./model.ts";
 import { provisionStorage, verifyAccess, type StorageConfig } from "./storage.ts";
 import { matchesReader } from "./verify.ts";
 
@@ -44,7 +48,7 @@ interface FakeToken {
 }
 
 const permName = (id: string) =>
-  id === "6a018a9f2fc74eb6b293b0c548f38b39"
+  id === resolvePermissionGroup("Workers R2 Storage Bucket Item Read").id
     ? "Workers R2 Storage Bucket Item Read"
     : "Workers R2 Storage Bucket Item Write";
 
@@ -99,23 +103,31 @@ const makeFakeStorageClient = (state: {
               return json(200, { success: true, result: created });
             }
           }
-          if (url.pathname === `/client/v4/accounts/${storageConfig.accountId}/tokens`) {
+          const tokensPath = `/client/v4/accounts/${storageConfig.accountId}/tokens`;
+          if (url.pathname === tokensPath || url.pathname.startsWith(tokensPath + "/")) {
             if (request.method === "GET") {
-              return json(200, {
-                success: true,
-                result_info: { total_pages: 1 },
-                result: state.tokens.map((token) => ({
-                  ...token,
-                  policies: token.policies.map((policy) => ({
-                    id: "policy",
-                    ...policy,
-                    permission_groups: policy.permission_groups.map((group) => ({
-                      id: "group",
-                      ...group,
-                    })),
+              const tokens = state.tokens.map((token) => ({
+                ...token,
+                policies: token.policies.map((policy) => ({
+                  id: "policy",
+                  ...policy,
+                  permission_groups: policy.permission_groups.map((group) => ({
+                    id: "group",
+                    ...group,
                   })),
                 })),
-              });
+              }));
+              if (url.pathname === tokensPath) {
+                return json(200, {
+                  success: true,
+                  result_info: { total_pages: 1 },
+                  result: tokens,
+                });
+              }
+              const token = tokens.find((item) => url.pathname === tokensPath + "/" + item.id);
+              return token
+                ? json(200, { success: true, result: token })
+                : json(404, { success: false });
             }
             if (request.method === "POST") {
               const id = `tok_${++seq}`;
@@ -261,6 +273,22 @@ it.effect("provisions EU R2 bucket, scoped tokens, and Infisical secrets idempot
     }).pipe(Effect.provide(layer));
     assert.deepEqual(second, first);
     assert.equal(state.writes.length, 5);
+
+    for (const [path, mismatched] of [
+      ["executor-files", { ...readerJson, R2_ORG_PREFIX: orgPrefix("org_south") }],
+      ["plana-parents", { ...parentJson, accessKeyId: first.reader }],
+    ] as const) {
+      const key = `/${path}/${first.secret}`;
+      const original = state.secrets.get(key)!;
+      state.secrets.set(key, JSON.stringify(mismatched));
+      const error = yield* provisionStorage(storageConfig, {
+        orgId: "org_north",
+        stage: "prod",
+      }).pipe(Effect.provide(layer), Effect.flip);
+      assert.equal(error, "Ambiguous one-time token");
+      assert.equal(state.writes.length, 5);
+      state.secrets.set(key, original);
+    }
   }),
 );
 
@@ -289,14 +317,135 @@ it.effect("refuses to create a duplicate token when Cloudflare and Infisical dis
       secrets: new Map<string, string>(),
       writes: [] as string[],
     };
-    const error = yield* Effect.flip(
-      provisionStorage(storageConfig, { orgId: "org_split", stage: "dev" }).pipe(
-        Effect.provide(makeFakeStorageClient(state)),
-      ),
+    const provision = provisionStorage(storageConfig, { orgId: "org_split", stage: "dev" }).pipe(
+      Effect.provide(makeFakeStorageClient(state)),
+      Effect.flip,
     );
-    assert.equal(error, "Ambiguous one-time token");
+    assert.equal(yield* provision, "Ambiguous one-time token");
+    state.tokens[0]!.name = "";
+    assert.equal(yield* provision, "Incomplete token inventory");
     assert.deepEqual(state.writes, []);
   }),
+);
+
+it.effect(
+  "only accepts the pinned development app, key and bucket for the internal organization",
+  () =>
+    Effect.gen(function* () {
+      const orgId = "org_dev";
+      const id = yield* companyFileId(orgId);
+      const storage = {
+        bucket: "plana-files-dev-" + id,
+        account: storageConfig.accountId,
+        reader: "reader",
+        parent: "parent",
+        secret: "R2_" + id.toUpperCase(),
+      };
+      const executor = {
+        app: company.app,
+        source: company.source,
+        slug: "north",
+        bot: "bot",
+        group: "group",
+        deployment: "deployment",
+        commit: "commit",
+        connection: "plana-dev-" + id,
+        fileKey: "a".repeat(43),
+      };
+      const config: ExistingDevConfig = {
+        ...storageConfig,
+        nextOrigin: executorNextOrigin,
+        nextOrg: "org",
+        nextDevelopers: "developers",
+        propertyBase: executor.source,
+        propertyCommit: executor.commit,
+        assignment: {
+          orgId,
+          storage,
+          executor,
+          assessment: { app: executor.app, deployment: executor.deployment, profile: "property" },
+        },
+      };
+      const input = { orgId, storage, executor, outcomeProfile: null, stage: "dev" as const };
+      assert.deepEqual(yield* verifyDevAssignment(config, { ...input, executor: null }), executor);
+      assert.deepEqual(yield* verifyDevAssignment(config, input), executor);
+      const env = {
+        PLANA_DEV_ASSIGNMENT: JSON.stringify(config.assignment),
+        PLANA_INTERNAL_ORG_ID: orgId,
+        PLANA_PROVISION_CF_ACCOUNT_ID: storage.account,
+        PLANA_NEXT_ORG: config.nextOrg,
+        PLANA_NEXT_DEVELOPERS: config.nextDevelopers,
+        PLANA_PROPERTY_BASE: executor.source,
+        PLANA_PROPERTY_COMMIT: executor.commit,
+        PLANA_DEV_FILE_READER: "reader",
+        PLANA_DEV_TOKEN_READER: "inventory",
+        PLANA_PARENT_READER: "parent",
+      };
+      const load = (stage: string, overrides: Record<string, string> = {}) =>
+        provisioningConfigForStage(stage).pipe(
+          Effect.provide(
+            ConfigProvider.layer(ConfigProvider.fromUnknown({ ...env, ...overrides })),
+          ),
+        );
+      assert.isNotNull(yield* load("dev"));
+      assert.isNull(yield* load("prod"));
+      for (const invalid of [
+        { PLANA_DEV_TOKEN_READER: "" },
+        { PLANA_INTERNAL_ORG_ID: "other" },
+        { PLANA_PROPERTY_COMMIT: "" },
+        {
+          PLANA_DEV_ASSIGNMENT: JSON.stringify({
+            ...config.assignment,
+            assessment: { ...config.assignment.assessment, deployment: "other" },
+          }),
+        },
+      ]) {
+        assert.isFalse(yield* Effect.isSuccess(load("dev", invalid).pipe(Effect.sandbox)));
+      }
+      yield* verifyDevAssignment(config, { ...input, outcomeProfile: "property" });
+      assert.equal(
+        yield* Effect.flip(verifyDevAssignment(config, { ...input, outcomeProfile: "standard" })),
+        "settings",
+      );
+      const access = (role: string, canUse = true, canManage = false) =>
+        verifyDevAccess(
+          (path) =>
+            Effect.succeed(
+              path.endsWith("/access")
+                ? {
+                    app: executor.app,
+                    creator: "owner",
+                    revision: "1",
+                    audience: { kind: "groups" },
+                    canUse,
+                    canManage,
+                  }
+                : { members: [{ id: executor.bot, role }] },
+            ),
+          config.nextOrg,
+          "user",
+          executor,
+        );
+      yield* access("member");
+      for (const role of ["owner", "admin", "member,admin"]) {
+        assert.equal(yield* Effect.flip(access(role)), "bot");
+      }
+      assert.equal(yield* Effect.flip(access("member", true, true)), "bot");
+      assert.equal(yield* Effect.flip(access("member", false)), "bot");
+      for (const change of [
+        { stage: "prod" as const },
+        { stage: "staging" as const },
+        { orgId: "other" },
+        { storage: { ...storage, bucket: "plana-files-prod-" + id } },
+        { executor: { ...executor, app: company.source } },
+        { executor: { ...executor, fileKey: "b".repeat(43) } },
+      ]) {
+        assert.equal(
+          yield* Effect.flip(verifyDevAssignment(config, { ...input, ...change })),
+          "conflict",
+        );
+      }
+    }),
 );
 
 it.effect("rejects mis-scoped token policies during verifyAccess", () =>
@@ -431,7 +580,7 @@ it.effect("uses running Apps v2 source and reconciles a lost create without anot
       name: company.key,
       slug: "north",
       repository: null,
-      hostDeployment: null,
+      hostDeployment: null as string | null,
     };
     const source = [
       { path: "index.ts", content: "approved" },
@@ -484,6 +633,7 @@ it.effect("uses running Apps v2 source and reconciles a lost create without anot
           };
         if (path.endsWith("/app_north/deploy")) {
           assert.deepEqual(body, { commit: "fresh" });
+          copy.hostDeployment = "deployed";
           return {};
         }
         if (path.endsWith("/app_north/source"))
@@ -511,6 +661,8 @@ it.effect("uses running Apps v2 source and reconciles a lost create without anot
     assert.equal(yield* Effect.flip(run()), "Working files changed");
     drift = false;
     assert.equal((yield* run()).hostDeployment, "deployed");
+    copy.hostDeployment = "other";
+    assert.equal(yield* Effect.flip(run()), "Check deployed copy");
     assert.deepEqual(writes, [
       "/api/organizations/test/apps",
       "/api/organizations/test/apps/app_north/deploy",

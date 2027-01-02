@@ -1,24 +1,24 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
-import {
-  createSandboxBackupSyncState,
-  restoreSandboxFiles,
-  signS3Request,
-  syncSandboxFiles,
-} from "./sandboxBackupSync.ts";
+import { makeSandboxBackupSync } from "./sandboxBackupSync.ts";
 
-vi.mock(import("node:fs"), async (original) => ({ ...(await original()) }));
+const TestLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest);
+
+vi.mock(import("node:fs/promises"), async (original) => ({ ...(await original()) }));
 
 const TEST_CREDS: SandboxBackupCredentials = {
   AccessKeyId: "AKIA_TEST_KEY",
@@ -40,7 +40,9 @@ function makeFakeR2(initial: Record<string, string | Uint8Array> = {}, pageSize 
   const httpClient = HttpClient.make((request) =>
     Effect.sync(() => {
       requests.push({ method: request.method, url: request.url });
-      expect(request.headers.authorization).toMatch(/^AWS4-HMAC-SHA256 Credential=AKIA_TEST_KEY\//);
+      expect(request.headers.authorization).toMatch(
+        /^AWS4-HMAC-SHA256 Credential=AKIA_TEST_KEY\/\d{8}\/auto\/s3\/aws4_request,/,
+      );
       expect(request.headers["x-amz-security-token"]).toBe("test-session-token");
 
       const parsed = new URL(request.url);
@@ -102,32 +104,8 @@ function makeFakeR2(initial: Record<string, string | Uint8Array> = {}, pageSize 
 }
 
 describe("sandboxBackupSync", () => {
-  it.effect("signs path-style R2 requests with AWS4-HMAC-SHA256 and sorted query params", () =>
-    Effect.gen(function* () {
-      const signed = yield* signS3Request({
-        method: "GET",
-        credentials: TEST_CREDS,
-        query: { prefix: "env-1/files/", "list-type": "2" },
-        nowMs: Date.UTC(2026, 11, 10, 12, 0, 0),
-      });
-      expect(signed.url).toBe(
-        "https://acct.eu.r2.cloudflarestorage.com/plana-backups?list-type=2&prefix=env-1%2Ffiles%2F",
-      );
-      expect(signed.headers["x-amz-date"]).toBe("20261210T120000Z");
-      expect(signed.headers.authorization).toContain(
-        "Signature=803c3bdf0b70c8c7a5aa719a4d7661d5b39f2314bb5df73a2ec5de4b8fc8d6d5",
-      );
-      expect(signed.headers.authorization).toContain(
-        "Credential=AKIA_TEST_KEY/20261210/auto/s3/aws4_request",
-      );
-      expect(signed.headers.authorization).toContain(
-        "SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-security-token",
-      );
-    }),
-  );
-
   it.effect(
-    "restores paginated objects with private permissions, blocks traversal, and populates digests",
+    "restores paginated objects with private permissions, blocks traversal, and avoids reuploading restored files",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -141,14 +119,11 @@ describe("sandboxBackupSync", () => {
           },
           2,
         );
-        const syncState = createSandboxBackupSyncState();
+        const backup = yield* makeSandboxBackupSync(stateDir).pipe(
+          Effect.provideService(HttpClient.HttpClient, r2.httpClient),
+        );
 
-        yield* restoreSandboxFiles({
-          stateDir,
-          credentials: TEST_CREDS,
-          httpClient: r2.httpClient,
-          syncState,
-        });
+        yield* backup.restore(TEST_CREDS);
 
         expect(NodeFS.readFileSync(NodePath.join(stateDir, "settings.json"), "utf8")).toBe(
           '{"theme":"plana"}',
@@ -160,7 +135,6 @@ describe("sandboxBackupSync", () => {
           "hello attachment",
         );
         expect(NodeFS.existsSync(NodePath.join(stateDir, "..", "escape.txt"))).toBe(false);
-        expect(syncState.digests.size).toBe(3);
 
         // Unfinished uploads and secret writes must not trigger a backup.
         const countBefore = r2.requests.length;
@@ -173,14 +147,9 @@ describe("sandboxBackupSync", () => {
           "unfinished",
         );
 
-        yield* syncSandboxFiles({
-          stateDir,
-          credentials: TEST_CREDS,
-          httpClient: r2.httpClient,
-          syncState,
-        });
+        yield* backup.sync(TEST_CREDS);
         expect(r2.requests.length).toBe(countBefore);
-      }).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer)),
+      }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 
   it.effect("skips warm attachment reads until shutdown verifies the contents", () =>
@@ -195,27 +164,24 @@ describe("sandboxBackupSync", () => {
       metadata.ino = 2n;
       metadata.ctimeNs = 1_000_000_001n;
       yield* TestClock.setTime(5_000);
-      using _stat = vi.spyOn(NodeFS, "lstatSync").mockReturnValue(metadata);
-      using read = vi.spyOn(NodeFS, "readFileSync");
+      using _stat = vi.spyOn(NodeFSP, "lstat").mockResolvedValue(metadata);
+      using read = vi.spyOn(fs, "readFile");
       const r2 = makeFakeR2();
-      const input = {
-        stateDir,
-        credentials: TEST_CREDS,
-        syncState: createSandboxBackupSyncState(),
-        httpClient: r2.httpClient,
-      };
+      const backup = yield* makeSandboxBackupSync(stateDir).pipe(
+        Effect.provideService(HttpClient.HttpClient, r2.httpClient),
+      );
       const reads = () => read.mock.calls.filter(([name]) => name === path).length;
-      yield* syncSandboxFiles(input);
+      yield* backup.sync(TEST_CREDS);
       expect(reads()).toBe(1);
-      yield* syncSandboxFiles(input);
+      yield* backup.sync(TEST_CREDS);
       expect(reads()).toBe(1);
       NodeFS.writeFileSync(path, "new");
-      yield* syncSandboxFiles({ ...input, mode: "shutdown" });
+      yield* backup.sync(TEST_CREDS, "shutdown");
       expect(reads()).toBe(2);
       expect(new TextDecoder().decode(r2.objects.get("env-1/files/attachments/file.pdf"))).toBe(
         "new",
       );
-    }).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer)),
+    }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 
   it.effect(
@@ -231,36 +197,38 @@ describe("sandboxBackupSync", () => {
           NodeFS.utimesSync(target, 1, 1);
         };
         const r2 = makeFakeR2();
-        const input = {
-          stateDir,
-          credentials: TEST_CREDS,
-          syncState: createSandboxBackupSyncState(),
-          httpClient: r2.httpClient,
-        };
+        let offline = false;
+        const client = HttpClient.make((request) =>
+          offline
+            ? Effect.succeed(
+                HttpClientResponse.fromWeb(request, new Response(null, { status: 403 })),
+              )
+            : r2.httpClient.execute(request),
+        );
+        const backup = yield* makeSandboxBackupSync(stateDir).pipe(
+          Effect.provideService(HttpClient.HttpClient, client),
+        );
         write(path, "old");
         yield* TestClock.setTime(Math.ceil(NodeFS.statSync(path).ctimeMs) + 3_000);
-        yield* syncSandboxFiles(input);
+        yield* backup.sync(TEST_CREDS);
         write(path + ".part", "new");
         NodeFS.renameSync(path + ".part", path);
-        const offline = HttpClient.make((request) =>
-          Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 503 }))),
-        );
-        expect(
-          (yield* Effect.flip(syncSandboxFiles({ ...input, httpClient: offline }))).operation,
-        ).toBe("put");
-        yield* syncSandboxFiles(input);
+        offline = true;
+        expect((yield* Effect.flip(backup.sync(TEST_CREDS))).operation).toBe("put");
+        offline = false;
+        yield* backup.sync(TEST_CREDS);
         const key = "env-1/files/attachments/file.tmp";
         expect(new TextDecoder().decode(r2.objects.get(key))).toBe("new");
 
         yield* TestClock.setTime(Math.floor(NodeFS.statSync(path).ctimeMs));
-        yield* syncSandboxFiles(input);
+        yield* backup.sync(TEST_CREDS);
         write(path, "end");
-        yield* syncSandboxFiles(input);
+        yield* backup.sync(TEST_CREDS);
         expect(new TextDecoder().decode(r2.objects.get(key))).toBe("end");
         NodeFS.unlinkSync(path);
-        yield* syncSandboxFiles(input);
+        yield* backup.sync(TEST_CREDS);
         expect(r2.objects.has(key)).toBe(false);
-      }).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer)),
+      }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 
   it.effect(
@@ -270,7 +238,9 @@ describe("sandboxBackupSync", () => {
         const fs = yield* FileSystem.FileSystem;
         const stateDir = yield* fs.makeTempDirectoryScoped();
         const r2 = makeFakeR2({ "env-1/files/secrets/stale.json": "old-secret" });
-        const syncState = createSandboxBackupSyncState();
+        const backup = yield* makeSandboxBackupSync(stateDir).pipe(
+          Effect.provideService(HttpClient.HttpClient, r2.httpClient),
+        );
 
         NodeFS.mkdirSync(NodePath.join(stateDir, "attachments"), { recursive: true });
         NodeFS.mkdirSync(NodePath.join(stateDir, "secrets"), { recursive: true });
@@ -280,12 +250,7 @@ describe("sandboxBackupSync", () => {
         NodeFS.writeFileSync(NodePath.join(stateDir, "statev2.sqlite"), "ignored-sqlite");
         NodeFS.writeFileSync(NodePath.join(stateDir, "secrets/partial.tmp.123"), "ignored-tmp");
 
-        yield* syncSandboxFiles({
-          stateDir,
-          credentials: TEST_CREDS,
-          httpClient: r2.httpClient,
-          syncState,
-        });
+        yield* backup.sync(TEST_CREDS);
 
         // First sync reconciles remote inventory and removes stale objects from prior boots.
         expect([...r2.objects.keys()].sort()).toEqual([
@@ -301,12 +266,7 @@ describe("sandboxBackupSync", () => {
         NodeFS.unlinkSync(NodePath.join(stateDir, "secrets/key.json"));
 
         const beforeSecond = r2.requests.length;
-        yield* syncSandboxFiles({
-          stateDir,
-          credentials: TEST_CREDS,
-          httpClient: r2.httpClient,
-          syncState,
-        });
+        yield* backup.sync(TEST_CREDS);
 
         const secondRequests = r2.requests.slice(beforeSecond);
         expect(secondRequests.map((r) => r.method).sort()).toEqual(["DELETE", "PUT"]);
@@ -315,6 +275,6 @@ describe("sandboxBackupSync", () => {
         );
         expect(r2.objects.has("env-1/files/secrets/key.json")).toBe(false);
         expect(r2.objects.has("env-1/files/attachments/doc.tmp")).toBe(true);
-      }).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer)),
+      }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 });

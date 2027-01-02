@@ -1,3 +1,4 @@
+import { EXECUTOR_MCP_SERVER } from "@t3tools/shared/planaExecutor";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -62,15 +63,10 @@ import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
   type McpProviderSessionTools,
 } from "@t3tools/provider-core/server/mcpSession";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import { worktreeExecutor } from "../mcp/worktreeExecutor.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
-import {
-  environmentReferenceNames,
-  expandEnvironmentReferences,
-} from "../mcp/mcpEnvironmentReferences.ts";
-import { readLoginShellVariables } from "../os-jank.ts";
+import { expandServerTransports } from "../mcp/mcpEnvironmentReferences.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -91,7 +87,6 @@ import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
 } from "@t3tools/provider-core/server/subagentProjection";
-import { ResponseObservers } from "../telemetry/ModelResponses.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -511,21 +506,8 @@ export const layerWithOptions = (
       const withEnvironmentReferences = Effect.fn(
         "ProviderSessionManagerV2.withEnvironmentReferences",
       )(function* (threadId: ThreadId, tools: McpProviderSessionTools) {
-        const names = environmentReferenceNames(tools.servers);
-        if (names.length === 0) return tools;
-        const environment = yield* HostProcess.Environment;
-        // Read each time, so a token rotated in the shell profile reaches the next session.
-        const unset = names.filter((name) => environment[name] === undefined);
-        const shell: Partial<Record<string, string>> =
-          unset.length === 0 || Option.isNone(spawner)
-            ? {}
-            : yield* readLoginShellVariables(unset).pipe(
-                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
-              );
-        const expanded = expandEnvironmentReferences(
-          tools.servers,
-          (name) => environment[name] ?? shell[name],
-        );
+        const expanded = yield* expandServerTransports(tools.servers, spawner, "session");
+        if (!expanded.dynamic) return tools;
         if (expanded.missing.length > 0) {
           yield* Effect.logWarning("Left out MCP servers whose environment variables aren't set.", {
             threadId,
@@ -560,7 +542,6 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.promptSuggestionsEnabled),
             Effect.orElseSucceed(() => false),
           );
-      const observers = yield* ResponseObservers;
       // Read per turn, so the feedback instruction follows the setting without a restart.
       const agentFeedbackMode = Option.isNone(serverSettings)
         ? Effect.succeed("off" as const)
@@ -599,7 +580,7 @@ export const layerWithOptions = (
               local === undefined
                 ? resolved
                 : agentTools(
-                    resolved.servers.filter((server) => server.name !== "executor"),
+                    resolved.servers.filter((server) => server.name !== EXECUTOR_MCP_SERVER),
                     resolved.disabledSkills,
                   ),
             );
@@ -3137,13 +3118,7 @@ export const layerWithOptions = (
           startTurn: (input) =>
             busyTurn(input, () =>
               agentFeedbackMode.pipe(
-                Effect.flatMap((agentFeedback) =>
-                  runtime.startTurn({
-                    ...input,
-                    agentFeedback,
-                    onModelResponse: observers?.forTurn?.(input, runtime.driver),
-                  }),
-                ),
+                Effect.flatMap((agentFeedback) => runtime.startTurn({ ...input, agentFeedback })),
                 turnMetrics("send", input.modelSelection.model),
               ),
             ),
@@ -3152,10 +3127,9 @@ export const layerWithOptions = (
             : {
                 resumeTurn: (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
                   busyTurn(input, () =>
-                    runtime.resumeTurn!({
-                      ...input,
-                      onModelResponse: observers?.forTurn?.(input, runtime.driver),
-                    }).pipe(turnMetrics("resume", input.modelSelection.model)),
+                    runtime.resumeTurn!(input).pipe(
+                      turnMetrics("resume", input.modelSelection.model),
+                    ),
                   ),
               }),
           ...(runtime.compactThread === undefined
@@ -3163,10 +3137,9 @@ export const layerWithOptions = (
             : {
                 compactThread: (input: ProviderAdapter.ProviderAdapterV2TurnInput) =>
                   busyTurn(input, () =>
-                    runtime.compactThread!({
-                      ...input,
-                      onModelResponse: observers?.forTurn?.(input, runtime.driver),
-                    }).pipe(turnMetrics("compact", input.modelSelection.model)),
+                    runtime.compactThread!(input).pipe(
+                      turnMetrics("compact", input.modelSelection.model),
+                    ),
                   ),
               }),
           steerTurn: (input) =>

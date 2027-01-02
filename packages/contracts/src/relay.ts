@@ -17,6 +17,7 @@ import {
 } from "./baseSchemas.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import { ManagedPolicyDocument } from "./managedPolicy.ts";
+import { HostPolicyRequestHeaders } from "./planaPolicyApi.ts";
 import { SandboxEnsureResult } from "./sandbox.ts";
 import {
   RelayApproveHostRequestPayload,
@@ -1038,6 +1039,9 @@ export const RelayHealthResponse = Schema.Struct({
 });
 export type RelayHealthResponse = typeof RelayHealthResponse.Type;
 
+export const RELAY_ENROLLMENT_POLICY_PATH = "/v1/host/enrollment-policy";
+export const RELAY_HOST_POLICY_PATH = "/v1/host/policy";
+
 const RelayHealthGroup = HttpApiGroup.make("health")
   .add(
     HttpApiEndpoint.get("health", "/health", {
@@ -1357,13 +1361,8 @@ const RelayServerGroup = HttpApiGroup.make("server")
       OpenApi.Summary,
       "Deliver webhook requests held while the environment was offline now",
     ),
-    HttpApiEndpoint.get("getHostPolicy", "/v1/host/policy", {
-      headers: {
-        "if-none-match": Schema.optionalKey(Schema.String),
-        "x-t3-agent-traces": Schema.optionalKey(Schema.String),
-        "x-t3-trace-history": Schema.optionalKey(Schema.String),
-        "x-t3-locked-model": Schema.optionalKey(Schema.String),
-      },
+    HttpApiEndpoint.get("getHostPolicy", RELAY_HOST_POLICY_PATH, {
+      headers: HostPolicyRequestHeaders,
       success: [
         ManagedPolicyDocument.pipe(HttpApiSchema.status(200)),
         HttpApiSchema.NoContent.pipe(HttpApiSchema.status(304)),
@@ -1410,10 +1409,19 @@ const RelayHostEnrollmentGroup = HttpApiGroup.make("hostEnrollment")
       OpenApi.Summary,
       "Claim an approval once and link the machine to the approving account",
     ),
+    HttpApiEndpoint.get("getEnrollmentPolicy", `${RELAY_ENROLLMENT_POLICY_PATH}/:environmentId`, {
+      params: Schema.Struct({ environmentId: EnvironmentId }),
+      headers: RelayBearerRequestHeaders,
+      success: ManagedPolicyDocument,
+      error: RelayAuthAndInternalErrors,
+    }).annotate(
+      OpenApi.Summary,
+      "Read current sandbox policy while redeeming a provisioning grant",
+    ),
     HttpApiEndpoint.post("linkEnvironmentWithGrant", "/v1/host/environment-links", {
       payload: RelayEnvironmentLinkRequest,
       success: RelayEnvironmentLinkResponse,
-      error: RelayEnvironmentLinkErrors,
+      error: [...RelayEnvironmentLinkErrors, RelayHostRequestRateLimitedError],
     })
       .annotate(OpenApi.Summary, "Link a machine with a grant the relay issued for it")
       .annotate(
@@ -1457,9 +1465,32 @@ const RelayMobileTelemetryGroup = HttpApiGroup.make("mobileTelemetry")
   )
   .annotate(OpenApi.Description, "Receive mobile app telemetry from expo-observe.");
 
+export const RELAY_ACCOUNT_WEBHOOK_PATH = "/v1/webhooks/plana";
+
+const AccountMembership = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  orgId: TrimmedNonEmptyString,
+  memberId: Schema.optionalKey(TrimmedNonEmptyString),
+});
+
+export const RelayAccountEvent = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("sandbox.wake"),
+    data: Schema.Struct({ id: Schema.NonEmptyString }),
+  }),
+  Schema.Struct({ type: Schema.Literal("user.created"), data: AccountMembership }),
+  Schema.Struct({ type: Schema.Literal("member.removed"), data: AccountMembership }),
+  Schema.Struct({ type: Schema.Literal("member.check"), data: AccountMembership }),
+  Schema.Struct({
+    type: Schema.Literal("user.deleted"),
+    data: Schema.Struct({ id: Schema.NonEmptyString, email: Schema.optional(Schema.String) }),
+  }),
+]).pipe(Schema.toTaggedUnion("type"));
+export type RelayAccountEvent = typeof RelayAccountEvent.Type;
+
 // Signed with Standard Webhooks headers; the handler reads raw bytes to verify the signature.
 const RelayAccountWebhooksGroup = HttpApiGroup.make("accountWebhooks")
-  .add(HttpApiEndpoint.post("plana", "/v1/webhooks/plana"))
+  .add(HttpApiEndpoint.post("plana", RELAY_ACCOUNT_WEBHOOK_PATH))
   .annotate(OpenApi.Description, "Receive Plana account lifecycle events.");
 
 export const RelayApi = HttpApi.make("RelayApi")

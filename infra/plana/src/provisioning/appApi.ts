@@ -1,31 +1,42 @@
+import { PLANA_UPLOAD_MAX_BYTES } from "@t3tools/contracts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Signature from "effect/crypto/Signature";
+import * as Base64Url from "effect/encoding/Base64Url";
+import * as Layer from "effect/Layer";
+import { provideOutboundHttp } from "./parent.ts";
 import * as ByteSize from "effect/ByteSize";
 import type * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
+
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-import { companyFileId } from "../projectFiles.ts";
+import { matchesStorage } from "./storage.ts";
 import { fileOperations, readAppFile } from "./appFiles.ts";
 import { Executor, OrgId, Stage, Storage, signedAppFields, type Runtime } from "./model.ts";
 import { search, type RegistryClient } from "./propertyRegistry.ts";
 
 const command = Schema.Union([
   Schema.Struct({ ...signedAppFields, ...search.fields }),
+  Schema.Struct({
+    ...signedAppFields,
+    operation: Schema.Literal("upload"),
+    folder: Schema.NonEmptyString,
+    name: Schema.NonEmptyString,
+    size: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: PLANA_UPLOAD_MAX_BYTES })),
+  }),
   ...fileOperations,
 ]);
 const parse = Schema.decodeUnknownEffect(Schema.fromJsonString(command));
 export const parseAppRequest = (message: string) =>
   parse(message).pipe(Effect.map((input) => ({ message, input })));
-const envelope = HttpServerRequest.schemaBodyJson(
-  Schema.Struct({
-    message: Schema.String.check(Schema.isMaxLength(8192)),
-    signature: Schema.String.check(Schema.isPattern(/^[\w-]{86}$/)),
-  }),
-);
+export const Envelope = Schema.Struct({
+  message: Schema.String.check(Schema.isMaxLength(8192)),
+  signature: Schema.String.check(Schema.isPattern(/^[\w-]{86}$/)),
+});
 const assignment = Schema.decodeUnknownEffect(
   Schema.Struct({
     orgId: OrgId,
@@ -38,7 +49,23 @@ const assignment = Schema.decodeUnknownEffect(
 const stageOf = Schema.decodeUnknownEffect(Stage);
 const denied = HttpServerResponse.empty({ status: 403 });
 const unavailable = HttpServerResponse.empty({ status: 503 });
-const decodeBytes = Schema.decodeSync(Schema.Uint8ArrayFromBase64Url);
+const signatureLayer = Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto));
+
+const verifyEd25519 = Effect.fn("AppFiles.verifyEd25519")(
+  function* (publicKey: string, signature: string, message: string) {
+    const key = yield* Signature.publicKey(
+      Signature.ed25519,
+      yield* Effect.fromResult(Base64Url.decode(publicKey)),
+    );
+    return yield* (yield* Signature.Signature).verify(
+      key,
+      yield* Effect.fromResult(Base64Url.decode(signature)),
+      new TextEncoder().encode(message),
+    );
+  },
+  Effect.provide(signatureLayer),
+  Effect.mapError(() => "Invalid signature"),
+);
 
 export const authenticateAppRequest = Effect.fn("AppApi.authenticate")(function* (
   { message, input }: Effect.Success<ReturnType<typeof parseAppRequest>>,
@@ -49,24 +76,7 @@ export const authenticateAppRequest = Effect.fn("AppApi.authenticate")(function*
 ) {
   if (input.app !== app || Math.abs(input.timestamp - now) > 60_000)
     return yield* Effect.fail("Invalid request");
-  const valid = yield* Effect.tryPromise({
-    try: async () => {
-      const key = await crypto.subtle.importKey(
-        "raw",
-        Uint8Array.from(decodeBytes(publicKey)),
-        "Ed25519",
-        false,
-        ["verify"],
-      );
-      return crypto.subtle.verify(
-        "Ed25519",
-        key,
-        Uint8Array.from(decodeBytes(signature)),
-        new TextEncoder().encode(message),
-      );
-    },
-    catch: () => "Invalid signature",
-  });
+  const valid = yield* verifyEd25519(publicKey, signature, message);
   if (!valid) return yield* Effect.fail("Invalid signature");
   return input;
 });
@@ -81,7 +91,7 @@ export const appApi = Effect.fn("AppApi.fetch")(
   ) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     if (request.method !== "POST") return denied;
-    const body = yield* envelope.pipe(
+    const body = yield* HttpServerRequest.schemaBodyJson(Envelope).pipe(
       Effect.provideService(HttpServerRequest.MaxBodySize, ByteSize.kibibytes(16)),
     );
     const signed = yield* parseAppRequest(body.message);
@@ -102,13 +112,10 @@ export const appApi = Effect.fn("AppApi.fetch")(
       row.executor.fileKey,
       yield* Clock.currentTimeMillis,
     );
+    if (input.operation === "upload") return denied;
     const { app } = input;
     const environment = yield* stageOf(stage);
-    const id = yield* companyFileId(row.orgId);
-    if (
-      row.storage.bucket !== "plana-files-" + stage + "-" + id ||
-      row.storage.secret !== "R2_" + id.toUpperCase()
-    )
+    if (!(yield* matchesStorage({ orgId: row.orgId, stage: environment, storage: row.storage })))
       return denied;
     const active = yield* runtimeFor(row.orgId);
     const ready =
@@ -145,7 +152,6 @@ export const appApi = Effect.fn("AppApi.fetch")(
       ),
     );
   },
-  Effect.provide(FetchHttpClient.layer),
-  Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+  provideOutboundHttp,
   Effect.orElseSucceed(() => denied),
 );

@@ -7,6 +7,8 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Schema from "effect/Schema";
 import * as Response from "effect/http/HttpClientResponse";
 
+import { policyWorkerName } from "./policyOrigin.ts";
+
 class PolicyRolloutError extends Schema.TaggedError<
   PolicyRolloutError,
   { readonly brand: unique symbol }
@@ -17,7 +19,7 @@ const unauthorized = Response.schemaBodyJson(
   Schema.Struct({ error: Schema.Literal("Unauthorized") }),
 );
 
-const script = "plana-policy-api-dev";
+const script = policyWorkerName("dev");
 class VersionPending extends Schema.TaggedError<
   VersionPending,
   { readonly brand: unique symbol }

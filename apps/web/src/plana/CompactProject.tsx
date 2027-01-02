@@ -3,6 +3,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 
+import { useProjectChatActions } from "./projectChat";
 import { Button } from "../components/ui/button";
 import { McpAppPageFrame } from "../mcpAppPages/McpAppPageView";
 import { mcpAppPages, mcpAppPagesConnectionKey } from "../mcpAppPages/state";
@@ -27,15 +28,21 @@ export default function CompactProject({
   project: ProjectCase;
   threadRef: ScopedThreadRef;
 }) {
+  const chatActions = useProjectChatActions();
   const gt = useGT();
   const { environmentId } = threadRef;
   const { desk, key } = project;
   const pageTool = app.showCaseTool;
   const catalog = useAtomValue(planaCatalogFor(environmentId));
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
-  const catalogChanges = useAtomValue(mcpAppPages.catalogChanges(environmentId));
-  const changes = useAtomValue(mcpAppPages.changesFor(environmentId));
-  const appChanges = useAtomValue(mcpAppPages.changesFor(environmentId, app.id));
+
+  const generation = useAtomValue(
+    mcpAppPages.refreshGeneration({
+      environmentId,
+      pageTool,
+      connection: settings ? mcpAppPagesConnectionKey(settings) : "",
+    }),
+  );
   const result = useEnvironmentQuery(
     catalog?.app && settings && isReadOnlyPageTool(catalog.shown, pageTool)
       ? mcpAppPages.openedPage({
@@ -45,11 +52,11 @@ export default function CompactProject({
           inline: true,
           connection: mcpAppPagesConnectionKey(settings),
           arguments: { desk, key, presentation: "compact" },
-          refreshGeneration: changes + appChanges + catalogChanges,
+          refreshGeneration: generation,
         })
       : null,
   );
-  const entry = result.data?._tag === "Ready" ? result.data.frame : null;
+  const entry = result.data;
   const data = entry?.toolCall.result?.structuredContent;
   if (!catalog?.app || !settings || (result.isPending && !entry)) {
     return (
@@ -78,9 +85,10 @@ export default function CompactProject({
         entry={entry}
         actions={null}
         managedPropertyAppId={undefined}
-        propertyAppId={app.id}
-        state={catalog.pages}
-        hidden={catalog.hidden}
+        propertyApp={app}
+        chatActions={chatActions}
+        state={catalog.livePages ?? null}
+        hidden={settings.mcpAppPages.hidden}
       />
     </div>
   );

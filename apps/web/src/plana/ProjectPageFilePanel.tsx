@@ -1,20 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useRouter } from "@tanstack/react-router";
 import { lazy, Suspense } from "react";
 
 import { FileSurfaceLoading } from "../components/files/fileSurfaceChrome";
 import { PreviewPanelShell } from "../components/preview/PreviewPanelShell";
 import { RightPanelSheet } from "../components/RightPanelSheet";
 import type { ComposerThreadTarget } from "../composerDraftStore";
-import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useMediaQuery } from "../hooks/useMediaQuery";
-import { useScratchProject } from "../hooks/useScratchProject";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { planaNewChat, startProjectChat } from "./projectChat";
-import type { ProjectFileTarget } from "./projectSidebar.logic";
-import { planaSidebarView, projectPageFile } from "./projectSidebarState";
+import { planaNewChat, startProjectChat, useProjectChatActions } from "./projectChat";
+import { findPropertyApp, type ProjectFileTarget } from "./projectSidebar.logic";
+import { planaCatalogFor, planaSidebarView, projectPageFile } from "./projectSidebarState";
 
 const ProjectFilePreview = lazy(() => import("./ProjectFilePreview"));
 
@@ -45,9 +42,15 @@ function PageFile({
   const view = useAtomValue(planaSidebarView(environmentId, file.appId));
   const sheet = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
   const chat = useAtomValue(planaNewChat);
-  const router = useRouter();
-  const handleNewThread = useNewThreadHandler();
-  const { openScratchProject } = useScratchProject();
+  const actions = useProjectChatActions();
+  const catalog = useAtomValue(planaCatalogFor(environmentId));
+  if (
+    draft &&
+    (!catalog?.app ||
+      !findPropertyApp(catalog.shown, file.appId) ||
+      catalog.livePages?.server !== "executor")
+  )
+    return null;
   // ChatView matches the draft's project directly. The sidebar can be on another app.
   if (
     !draft &&
@@ -61,8 +64,7 @@ function PageFile({
     chat.app.id === file.appId &&
     chat.project.desk === file.desk &&
     chat.project.key === file.caseKey
-      ? async () =>
-          (await startProjectChat(chat, { router, handleNewThread, openScratchProject }))?.draftId
+      ? async () => (await startProjectChat(chat, actions))?.draftId
       : undefined;
   const panel = (
     <PreviewPanelShell
@@ -77,7 +79,7 @@ function PageFile({
             key={JSON.stringify([environmentId, file.appId, file.desk, file.caseKey, file.key])}
             file={file}
             environmentId={environmentId}
-            {...(draft ? { draft } : { onNewChat })}
+            onNewChat={draft ? async () => draft : onNewChat}
             onClose={onClose}
           />
         </Suspense>

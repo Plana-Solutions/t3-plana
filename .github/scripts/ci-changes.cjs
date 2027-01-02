@@ -6,6 +6,8 @@ const path = require("node:path");
 const root = path.resolve(__dirname, "../..");
 
 const INERT = [
+  // The unconditional Depot lint job checks this fork metadata with graft:check.
+  /^\.grafts\/plana\/(graft\.md|variants\/fork\.json)$/,
   /^docs\//,
   /^\.(agents|cursor|vscode|devcontainer|macroscope|repos)\//,
   /^[^/]+\.md$/,

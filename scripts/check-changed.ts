@@ -326,6 +326,36 @@ export const docReaderTests = (files: ReadonlyArray<string>) =>
     ? ["apps/server/src/cloud/ConnectReachability.test.ts"]
     : [];
 
+const catalogApps = ["web", "mobile", "desktop"] as const;
+
+// GT scans source files directly, independently of the TypeScript dependency graph.
+// Keep the full check for configs, catalogs, dependencies and unknown paths.
+const changedCatalogs = (files: ReadonlyArray<string>) => {
+  const apps = new Set<string>();
+  for (const file of files) {
+    if (
+      file.endsWith(".md") ||
+      file.startsWith("docs/") ||
+      file.startsWith(".depot/workflows/") ||
+      file.startsWith(".grafts/plana/") ||
+      (file.startsWith("infra/") && !file.endsWith("/package.json"))
+    )
+      continue;
+    const source = /^(apps|packages)\/([^/]+)\/src\//.exec(file);
+    if (!source || file.includes("/i18n/translations/")) return catalogApps;
+    if (!/\.tsx?$/.test(file)) continue;
+    if (source[1] === "packages") {
+      if (source[2] === "shared" || source[2] === "client-runtime") {
+        apps.add("web");
+        apps.add("mobile");
+      }
+    } else if (!/\.test\.tsx?$/.test(file)) {
+      apps.add(source[2] === "mobile-nitro" ? "mobile" : source[2]!);
+    }
+  }
+  return catalogApps.filter((app) => apps.has(app));
+};
+
 const checkChanged = Effect.fn("checkChanged")(function* (input: {
   readonly ref: Option.Option<string>;
   readonly concurrency: Option.Option<number>;
@@ -615,17 +645,28 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     }),
   ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message })));
 
-  // CI's Lint job checks that generated GraphQL operations match their sources.
+  // These generators read .graphql documents and schemas, and verify .graphql.ts
+  // outputs. Ordinary source edits cannot change them. Keep checks for config,
+  // schema, manifest and dependency changes, including deleted inputs.
   const graphql = [
     "apps/server",
     "packages/issue-tracker-linear",
     "packages/source-control-github",
-  ].filter((dir) => files.some((file) => file.startsWith(`${dir}/`)));
-  // CI's Lint job checks the GT catalogs, which gt generates from these apps and the
-  // packages they depend on.
-  const runI18n = ["@t3tools/desktop", "@t3tools/mobile", "@t3tools/web"].some((app) =>
-    affected.includes(app),
+  ].filter((dir) =>
+    files.some(
+      (file) =>
+        file.startsWith(`${dir}/`) &&
+        (runPatchCheck ||
+          !file.startsWith(`${dir}/src/`) ||
+          file.endsWith(".graphql") ||
+          file.endsWith(".graphql.ts")),
+    ),
   );
+  const catalogs = affected.some((pkg) =>
+    ["@t3tools/desktop", "@t3tools/mobile", "@t3tools/mobile-nitro", "@t3tools/web"].includes(pkg),
+  )
+    ? changedCatalogs(files)
+    : [];
   const filters = (names: ReadonlyArray<string>) => names.flatMap((name) => ["--filter", name]);
   const typecheckWorkers = Math.min(concurrency, affected.length);
   const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
@@ -642,7 +683,17 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...graphql.map((dir) =>
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),
     ),
-    ...(runI18n ? [command("i18n", ["run", "i18n:check"])] : []),
+    ...(catalogs.length === catalogApps.length
+      ? [command("i18n", ["run", "i18n:check"])]
+      : catalogs.map((app) =>
+          command(`i18n (${app})`, [
+            "run",
+            "--filter",
+            `./apps/${app}`,
+            "i18n:generate",
+            "--check",
+          ]),
+        )),
     ...(affected.length > 0
       ? [
           {

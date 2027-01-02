@@ -44,7 +44,7 @@ function IndexDraftLanding() {
   const plana = useAtomValue(planaChatEnvironment);
   const canStart = useEnvironmentScope(plana, AuthOrchestrationOperateScope);
   const denied = useEnvironmentScopeDenied(plana, AuthOrchestrationOperateScope);
-  const { openScratchProject, startUnlinkedThread } = useScratchProject();
+  const { openScratchProject } = useScratchProject();
   const projects = useProjects();
   const threads = useVisibleThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
@@ -77,7 +77,7 @@ function IndexDraftLanding() {
           const opened =
             isCurrent() &&
             project &&
-            (await startUnlinkedThread(scopeProjectRef(plana, project.id), { replace: true }));
+            (await handleNewThread(scopeProjectRef(plana, project.id), { replace: true }));
           if (!opened) setStartState((state) => ({ ...state, failed: true }));
         })
         .catch(() => setStartState((state) => ({ ...state, failed: true })));
@@ -106,7 +106,6 @@ function IndexDraftLanding() {
     canStart,
     bootstrapped,
     openScratchProject,
-    startUnlinkedThread,
     router,
   ]);
 

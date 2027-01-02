@@ -1,9 +1,11 @@
 import {
-  isListedThreadLineage,
+  type ScopedThreadRef,
   EXECUTOR_TRACKER,
   EXECUTOR_HOST,
-  ForwardCompatibleArray,
+  ExecutorCase,
   ForwardCompatibleOptional,
+  ForwardCompatibleArray,
+  ExecutorItemsPage,
   executorDeskScope,
   McpAppContextObject,
   threadIssueKeysEqual,
@@ -16,8 +18,8 @@ import * as Schema from "effect/Schema";
 
 export interface PropertyApp {
   readonly id: string;
-  readonly overviewTool: string | null;
   readonly propertyOverviewTool?: string;
+  readonly overviewTool: string | null;
   readonly showCaseTool: string;
   readonly filesTool?: string;
   readonly showPropertyTool: string;
@@ -34,10 +36,10 @@ export function findPropertyApp(
     if (!tools.has(tool("show_case")) || !tools.has(tool("show_property"))) continue;
     return {
       id: app.id,
-      overviewTool: tools.has(tool("overview")) ? tool("overview") : null,
       ...(tools.has(tool("property_overview"))
         ? { propertyOverviewTool: tool("property_overview") }
         : {}),
+      overviewTool: tools.has(tool("overview")) ? tool("overview") : null,
       showCaseTool: tool("show_case"),
       ...(app.pages.some((page) => page.pageTool === tool("show_files") && page.readOnly)
         ? { filesTool: tool("show_files") }
@@ -48,49 +50,19 @@ export function findPropertyApp(
   return null;
 }
 
-export function sidebarAppEntries(entry: McpAppPagesApp, primary: PropertyApp): McpAppPagesApp {
-  if (entry.id !== primary.id) return entry;
-  const isOverview = (tool: string) =>
-    tool === primary.overviewTool || tool === primary.propertyOverviewTool;
-  return {
-    ...entry,
-    pages: entry.pages.filter((page) => !isOverview(page.pageTool)),
-    rows: entry.rows.filter(
-      (row) =>
-        !isOverview(row.pageTool) &&
-        row.pageTool !== primary.showPropertyTool &&
-        (row.action === "create" || row.pageTool !== primary.showCaseTool),
-    ),
-  };
-}
-
 const Text = Schema.optional(Schema.NullOr(Schema.String));
 export const PropertyRef = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
   modelContext: Schema.optionalKey(McpAppContextObject),
 });
-export type PropertySelection = typeof PropertyRef.Type;
 
-const ProjectState = Schema.Struct({
-  name: Schema.String,
-  displayName: Text,
-  category: Schema.String,
-  closeReason: Text,
-});
 const ProjectCase = Schema.Struct({
-  key: Schema.String,
-  displayKey: Text,
-  title: Schema.String,
-  url: Text,
-  desk: Schema.String,
-  state: ProjectState,
-  states: Schema.optional(Schema.Array(ProjectState)),
+  ...ExecutorCase.fields,
   properties: Schema.optional(Schema.Array(PropertyRef)),
   sidebarSections: Schema.optional(
     Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
   ),
-  supportsPropertyLinks: Schema.optional(Schema.Boolean),
   supportsCompactView: Schema.optional(Schema.Boolean),
   chatShortcuts: ForwardCompatibleOptional(
     ForwardCompatibleArray(
@@ -100,83 +72,50 @@ const ProjectCase = Schema.Struct({
       }),
     ),
   ),
-  body: Schema.optional(Schema.String),
-  projectDetails: Schema.optional(
-    Schema.Struct({
-      revision: Schema.Int,
-      lead: Schema.String,
-      start: Schema.String,
-      end: Schema.String,
-    }),
-  ),
-  supportsProjectDeletion: Schema.optional(Schema.Boolean),
   deletedAt: Text,
 });
 export type ProjectCase = typeof ProjectCase.Type;
 
 const Property = Schema.Struct({
   ...PropertyRef.fields,
-  sourceFolder: Text,
   subtitle: Text,
-  archived: Schema.optional(Schema.Boolean),
 });
-const decodeItemsPage = Schema.decodeUnknownOption(
-  Schema.Struct({ items: Schema.Array(Schema.Unknown) }),
-);
+export type PropertySelection = typeof Property.Type;
+
+const ListPage = Schema.Struct({
+  ...ExecutorItemsPage.fields,
+  nextCursor: Schema.optional(Schema.Unknown),
+  hasClosed: Schema.optional(Schema.Unknown),
+});
+const decodeListPageOption = Schema.decodeUnknownOption(ListPage);
+export const decodeListPage = (raw: unknown) => Option.getOrUndefined(decodeListPageOption(raw));
 const decodeItems = <A>(item: Schema.Codec<A, unknown>) => {
   const decodeItem = Schema.decodeUnknownOption(item);
   return (structured: unknown): ReadonlyArray<A> =>
-    Option.match(decodeItemsPage(structured), {
-      onNone: () => [],
-      onSome: (page) => page.items.flatMap((raw) => Option.toArray(decodeItem(raw))),
-    });
+    decodeListPage(structured)?.items.flatMap((raw) => Option.toArray(decodeItem(raw))) ?? [];
 };
 
 export const decodeProjectCases = decodeItems(ProjectCase);
 const decodeOneCase = Schema.decodeUnknownOption(ProjectCase);
-export const decodeProjectCase = (structured: unknown): ReadonlyArray<ProjectCase> =>
-  Option.toArray(decodeOneCase(structured));
-const decodeCasePage = Schema.decodeUnknownOption(
-  Schema.Struct({
-    view: Schema.Literal("case"),
-    case: ProjectCase,
-    section: Text,
-  }),
-);
-
-// Earlier Executor replies carry the resolved project but no pageLink.
-export function legacyProjectLink(tool: string, data: unknown) {
-  if (!tool.endsWith(".show_case")) return undefined;
-  const page = decodeCasePage(data);
-  if (Option.isNone(page)) return undefined;
-  const {
-    case: { desk, key, title, deletedAt },
-    section,
-  } = page.value;
-  if (deletedAt || !desk || !key || !title) return undefined;
-  return { title, arguments: { desk, key, ...(section ? { section } : {}) } };
+export function decodeProjectCase(structured: unknown, desk: string, key: string) {
+  const item = Option.getOrUndefined(decodeOneCase(structured));
+  return item?.desk === desk && item.key === key ? item : undefined;
 }
 
+export function projectFromPage(data: unknown, { desk, key }: { desk: string; key: string }) {
+  return data && typeof data === "object" && "case" in data
+    ? decodeProjectCase(data.case, desk, key)
+    : undefined;
+}
 export const decodeProperties = decodeItems(Property);
 
-function safeHttpsUrl(raw: unknown): string | undefined {
-  if (typeof raw !== "string") return undefined;
-  try {
-    return new URL(raw).protocol === "https:" ? raw : undefined;
-  } catch {
-    return undefined;
-  }
+export interface ProjectFileTarget {
+  readonly appId: string;
+  readonly desk: string;
+  readonly caseKey: string;
+  readonly key: string;
+  readonly name: string;
 }
-
-export const ProjectFileTarget = Schema.Struct({
-  appId: Schema.NonEmptyString,
-  desk: Schema.NonEmptyString,
-  caseKey: Schema.NonEmptyString,
-  key: Schema.NonEmptyString,
-  name: Schema.NonEmptyString,
-});
-export type ProjectFileTarget = typeof ProjectFileTarget.Type;
-export const isProjectFileTarget = Schema.is(ProjectFileTarget);
 
 const decodePresignResult = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -193,27 +132,32 @@ const decodePresignResult = Schema.decodeUnknownOption(
     ),
   }),
 );
+function candidateSandboxPath(key: string): string | null {
+  if (!/^orgs\/[^/]+\//.test(key)) return null;
+  const path = key.split("/").slice(2).join("/");
+  if (
+    !/^(files|outputs|projects)\//.test(path) ||
+    path.includes("\\") ||
+    path.includes("\0") ||
+    path.split("/").some((part) => part === "" || part === "." || part === "..")
+  ) {
+    return null;
+  }
+  return path;
+}
+
 export function decodeProjectFileAccess(
   structured: unknown,
   file: Pick<ProjectFileTarget, "desk" | "caseKey" | "key">,
 ) {
   const grant = Option.getOrNull(decodePresignResult(structured));
-  const url = safeHttpsUrl(grant?.presignedUrl ?? grant?.url);
-  if (!grant || !url) return null;
+  const url = grant?.presignedUrl ?? grant?.url;
+  if (!grant || !url || URL.parse(url)?.protocol !== "https:") return null;
   const path = grant.sandboxPath;
   const context = grant.modelContext;
   return {
     url,
-    sandboxPath:
-      path &&
-      /^(files|outputs|projects)\//.test(path) &&
-      !path.includes("\\") &&
-      !path.includes("\0") &&
-      !path.split("/").some((part) => part === "" || part === "." || part === "..") &&
-      /^orgs\/[^/]+\//.test(file.key) &&
-      file.key.split("/").slice(2).join("/") === path
-        ? path
-        : null,
+    sandboxPath: path && path === candidateSandboxPath(file.key) ? path : null,
     modelContext:
       context &&
       context.key === file.key &&
@@ -251,32 +195,25 @@ export function linkedCase(links: EnvironmentThreadShell["issues"], appId: strin
   return preferred.length === 1 ? preferred[0] : undefined;
 }
 
-const isListedChat = (shell: EnvironmentThreadShell) =>
-  shell.archivedAt === null && isListedThreadLineage(shell.lineage);
-
 const newestFirst = (left: EnvironmentThreadShell, right: EnvironmentThreadShell) =>
   right.updatedAt.localeCompare(left.updatedAt);
 
 /** While loading, null defers linked chats. Without a project provider, show every chat. */
 export const looseChats = (
   shells: ReadonlyArray<EnvironmentThreadShell>,
-  environmentId: EnvironmentThreadShell["environmentId"],
   appId: string | null | undefined,
 ): ReadonlyArray<EnvironmentThreadShell> =>
   shells
     .filter(
       (shell) =>
-        shell.environmentId === environmentId &&
-        isListedChat(shell) &&
-        (appId === undefined ||
-          !(shell.issues ?? []).some((link) => isExecutorAppLink(link, appId))),
+        appId === undefined || !(shell.issues ?? []).some((link) => isExecutorAppLink(link, appId)),
     )
     .toSorted(newestFirst);
 
 /** A project's chats: loaded shells carrying its link plus remote linked threads. */
 export function projectChats(input: {
   readonly shells: ReadonlyArray<EnvironmentThreadShell>;
-  readonly environmentId: EnvironmentThreadShell["environmentId"];
+  readonly loadedThreadRefs: ReadonlyArray<ScopedThreadRef>;
   readonly key: ThreadIssueKey;
   readonly linked: ReadonlyArray<{
     readonly id: EnvironmentThreadShell["id"];
@@ -285,20 +222,13 @@ export function projectChats(input: {
   }>;
 }): ReadonlyArray<{ readonly id: EnvironmentThreadShell["id"]; readonly title: string }> {
   const local = input.shells
-    .filter(
-      (shell) =>
-        shell.environmentId === input.environmentId &&
-        isListedChat(shell) &&
-        (shell.issues ?? []).some((link) => threadIssueKeysEqual(link, input.key)),
-    )
+    .filter((shell) => (shell.issues ?? []).some((link) => threadIssueKeysEqual(link, input.key)))
     .toSorted(newestFirst);
-  const known = new Set(
-    input.shells.filter((s) => s.environmentId === input.environmentId).map((s) => s.id),
-  );
+  const known = new Set(input.loadedThreadRefs.map((ref) => ref.threadId));
   const remote = input.linked.filter(
     (thread) => thread.archivedAt === null && !known.has(thread.id),
   );
-  return [...local, ...remote].map(({ id, title }) => ({ id, title }));
+  return [...local, ...remote];
 }
 
 export type PlanaSidebarView =

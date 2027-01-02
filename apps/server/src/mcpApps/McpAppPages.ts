@@ -1,22 +1,24 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NodeCrypto from "node:crypto";
 
 import {
+  ExecutorItemsPage,
+  McpAppProjectRef,
   McpAppRequestError,
   mcpServerVariableRecord,
   type McpAppListPagesInput,
   type McpAppOpenPageInput,
   type McpAppPageOpened,
-  type McpAppPageRow,
-  type McpAppPagesApp,
+  McpAppPageRow,
+  type McpAppPage,
   type McpAppPagesChangedEvent,
   type McpAppPagesState,
-  type McpServerConfig,
   type ResolvedMcpServer,
 } from "@t3tools/contracts";
-import { unwrapExecutorCall } from "@t3tools/issue-tracker-executor/server/ExecutorMcp";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
+  pageAppId,
   mcpAppToolResourceUri,
   mcpAppToolCallableByApp,
   type McpAppReference,
@@ -33,22 +35,21 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
+import * as Result from "effect/Result";
+import * as Struct from "effect/Struct";
 import * as Schema from "effect/Schema";
 import * as RcRef from "effect/RcRef";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { McpClient, McpClientError, McpProtocol, McpSchema } from "effect/ai";
-import { HttpClient } from "effect/http";
+import { Headers, HttpClient } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { MCP_APP_PAGE_ATTACHMENT_PREFIX } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
-import {
-  environmentReferenceNames,
-  expandServerTransport as sharedExpandServerTransport,
-} from "../mcp/mcpEnvironmentReferences.ts";
+import { expandServerTransports } from "../mcp/mcpEnvironmentReferences.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { snapshotMcpApp } from "./McpAppSnapshot.ts";
 
@@ -57,20 +58,16 @@ import { snapshotMcpApp } from "./McpAppSnapshot.ts";
  * its provider session; a page's from `McpAppPages`, which refuses hidden apps and other apps' tools.
  */
 export interface McpAppSource {
-  readonly listTools: Effect.Effect<
-    ReadonlyArray<ProviderAdapter.ProviderAdapterV2McpTool>,
-    McpAppRequestError
-  >;
+  readonly findTool: (
+    name: string,
+  ) => Effect.Effect<ProviderAdapter.ProviderAdapterV2McpTool | undefined, McpAppRequestError>;
   readonly callTool: (
     name: string,
     args: Record<string, unknown>,
-    structuredOnly?: boolean,
   ) => Effect.Effect<ProviderAdapter.ProviderAdapterV2McpCallToolResult, McpAppRequestError>;
   readonly readResource: (
     uri: string,
   ) => Effect.Effect<{ readonly contents: ReadonlyArray<unknown> }, McpAppRequestError>;
-  /** True when `name` is an unlisted app tool reachable through Executor's gateway `call` tool. */
-  readonly gatewayCallable?: (name: string) => boolean;
 }
 
 export interface McpAppPagesResolvedServer {
@@ -118,22 +115,6 @@ export class McpAppPages extends Context.Service<
     readonly activeSubscriberChanges: Stream.Stream<number>;
     /** Resolved HTTP endpoint & auth headers of the configured pages server, if any. */
     readonly resolveActiveServer: Effect.Effect<McpAppPagesResolvedServer | undefined>;
-    /**
-     * The configured server's address, the apps hidden from T3, and the fingerprint that changes
-     * with its entry or credential, without connecting to it.
-     */
-    readonly activeServer: Effect.Effect<
-      | { readonly url: string; readonly fingerprint: string; readonly hidden: ReadonlySet<string> }
-      | undefined
-    >;
-    /**
-     * Calls a tool the server lists for T3 itself, with no page or thread behind it. Leaving
-     * hidden apps alone is the caller's to honor: T3 cannot tell which app a call reaches.
-     */
-    readonly callServerTool: (
-      name: string,
-      args: Record<string, unknown>,
-    ) => Effect.Effect<ProviderAdapter.ProviderAdapterV2McpCallToolResult, McpAppRequestError>;
   }
 >()("t3/mcpApps/McpAppPages") {}
 
@@ -143,15 +124,8 @@ const REQUEST_TIMEOUT = "30 seconds";
 const TOOLS_CACHE_TTL_MS = 60_000;
 const WATCHED_TOOLS_CACHE_TTL_MS = 5 * 60_000;
 
-/** Executor's app slug: the tool-name prefix before the first ".". */
-const appIdOf = (toolName: string) => {
-  const dot = toolName.indexOf(".");
-  return dot <= 0 ? toolName : toolName.slice(0, dot);
-};
-const rowsToolOf = (appId: string) => `${appId}.list_items`;
-
-const shortHash = (value: string) =>
-  NodeCrypto.createHash("sha256").update(value).digest("hex").slice(0, 12);
+const hash = (value: string) => NodeCrypto.createHash("sha256").update(value).digest("hex");
+const shortHash = (value: string) => hash(value).slice(0, 12);
 
 /** Names the server and app, so a document stops being served once either changes. */
 const pageSegment = (server: PagesServer, appId: string) =>
@@ -159,143 +133,124 @@ const pageSegment = (server: PagesServer, appId: string) =>
 
 const encodeTool = Schema.encodeSync(McpSchema.Tool);
 
-const visibleToModel = (tool: McpSchema.Tool) => {
-  const visibility =
-    Predicate.isObject(tool._meta) && Predicate.isObject(tool._meta.ui)
-      ? tool._meta.ui.visibility
-      : undefined;
-  return !Array.isArray(visibility) || visibility.includes("model");
+/** App-only tools are unavailable to the host, even if they advertise a UI. */
+const pageUriOf = (tool: McpSchema.Tool) => {
+  const ui = tool._meta?.ui;
+  if (Predicate.isObject(ui) && Array.isArray(ui.visibility) && !ui.visibility.includes("model")) {
+    return undefined;
+  }
+  return mcpAppToolResourceUri(tool._meta);
 };
-
-/** A tool T3 opens as a page: one with a UI that a host may invoke itself (not app-only). */
-const pageUriOf = (tool: McpSchema.Tool) =>
-  visibleToModel(tool) ? mcpAppToolResourceUri(tool._meta) : undefined;
 
 const isAppRead = (tool: McpSchema.Tool) =>
   tool.annotations?.readOnlyHint === true && mcpAppToolCallableByApp(tool._meta);
 
-const requiresNothing = (schema: unknown) =>
-  !Predicate.isObject(schema) || !Array.isArray(schema.required) || schema.required.length === 0;
+const PROJECT_FIELDS = Object.keys(McpAppProjectRef.fields);
 
-const PROJECT_FIELDS = ["app", "desk", "key"] as const;
-
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  Predicate.isObject(value) && !Array.isArray(value);
-
-const requiredNames = (schema: Record<string, unknown>): ReadonlyArray<unknown> =>
-  Array.isArray(schema.required) ? schema.required : [];
-
-/**
- * A tool Plana can open for one project: `project` is an object whose `app`, `desk` and `key`
- * take any string, and nothing but `project` (or its three fields) is required.
- */
-const acceptsProject = (schema: unknown) => {
-  if (!isPlainObject(schema) || !isPlainObject(schema.properties)) return false;
-  if (requiredNames(schema).some((name) => name !== "project")) return false;
-  const project = schema.properties.project;
-  if (!isPlainObject(project) || project.type !== "object" || !isPlainObject(project.properties)) {
+// A project page must accept any app, desk and key, with no other required inputs.
+function acceptsProject(schema: McpSchema.ToolJson) {
+  if (schema.required?.some((name) => name !== "project")) return false;
+  const project = schema.properties?.project;
+  if (!Predicate.isObject(project) || project.type !== "object") return false;
+  if (
+    Array.isArray(project.required) &&
+    project.required.some((name) => !PROJECT_FIELDS.includes(name))
+  ) {
     return false;
   }
   const fields = project.properties;
   return (
-    requiredNames(project).every((name) => PROJECT_FIELDS.some((field) => field === name)) &&
+    Predicate.isObject(fields) &&
     PROJECT_FIELDS.every((field) => {
       const spec = fields[field];
       return (
-        isPlainObject(spec) &&
+        Predicate.isObject(spec) &&
         spec.type === "string" &&
         spec.enum === undefined &&
         spec.const === undefined
       );
     })
   );
-};
+}
 
-const toolTitle = (tool: McpSchema.Tool) =>
-  tool.title ??
-  (Predicate.isObject(tool.annotations) && typeof tool.annotations.title === "string"
-    ? tool.annotations.title
-    : tool.name.slice(tool.name.indexOf(".") + 1));
+const decodeListItems = Schema.decodeUnknownOption(ExecutorItemsPage);
+const decodeListItem = Schema.decodeUnknownOption(
+  Schema.Struct({
+    ...Struct.omit(McpAppPageRow.fields, ["pageTool"]),
+    id: Schema.Trimmed.check(Schema.isNonEmpty()),
+    collection: Schema.optionalKey(Schema.Unknown),
+    tool: Schema.String,
+  }),
+);
 
-const ListItems = Schema.Struct({ items: Schema.Array(Schema.Unknown) });
-const ListItem = Schema.Struct({
-  id: Schema.Trimmed.check(Schema.isNonEmpty()),
-  title: Schema.String,
-  subtitle: Schema.optionalKey(Schema.String),
-  collection: Schema.optionalKey(Schema.Unknown),
-  action: Schema.optionalKey(Schema.Literal("create")),
-  tool: Schema.String,
-  arguments: Schema.Record(Schema.String, Schema.Unknown),
-});
-const decodeListItems = Schema.decodeUnknownOption(ListItems);
-const decodeListItem = Schema.decodeUnknownOption(ListItem);
-
-function pagesFromTools(input: {
-  readonly tools: ReadonlyArray<McpSchema.Tool>;
-  readonly rowsByApp: ReadonlyMap<string, unknown>;
-  readonly hidden: ReadonlySet<string>;
-}): ReadonlyArray<McpAppPagesApp> {
-  const apps = new Map<
-    string,
-    { pages: Array<McpAppPagesApp["pages"][number]>; projectTools: Array<string> }
-  >();
-  for (const tool of input.tools) {
-    const resourceUri = pageUriOf(tool);
-    if (resourceUri === undefined) continue;
-    const appId = appIdOf(tool.name);
-    const app = apps.get(appId) ?? { pages: [], projectTools: [] };
-    if (acceptsProject(tool.inputSchema)) app.projectTools.push(tool.name);
-    app.pages.push({
-      pageTool: tool.name,
-      title: toolTitle(tool),
-      resourceUri,
-      sidebar: requiresNothing(tool.inputSchema),
-      ...(isAppRead(tool) ? { readOnly: true as const } : {}),
-    });
-    apps.set(appId, app);
-  }
-  return [...apps].map(([id, { pages, projectTools }]) => {
-    const hidden = input.hidden.has(id);
-    // Sorted, so the choice does not depend on the order Executor lists tools in.
-    const projectTool = hidden ? undefined : projectTools.toSorted()[0];
-    const pageTools = new Map(pages.map((page) => [page.pageTool, page]));
-    const listed = Option.getOrUndefined(decodeListItems(input.rowsByApp.get(id)))?.items ?? [];
-    const rows = hidden
-      ? []
-      : listed.flatMap((raw): ReadonlyArray<McpAppPageRow> => {
-          const row = Option.getOrUndefined(decodeListItem(raw));
-          if (row === undefined) return [];
-          // An app names its own tools without the slug Executor gave it at install.
-          const pageTool = `${id}.${row.tool}`;
-          const page = pageTools.get(pageTool);
-          if (!page || (row.action === "create" && !page.readOnly)) return [];
-          const collection = typeof row.collection === "string" ? row.collection.trim() : "";
-          return [
-            {
-              id: row.id,
-              title: row.title,
-              ...(collection ? { collection } : {}),
-              ...(row.action === "create" ? { action: row.action } : {}),
-              ...(row.subtitle === undefined ? {} : { subtitle: row.subtitle }),
-              pageTool,
-              arguments: row.arguments,
-            },
-          ];
-        });
-    return { id, pages, ...(projectTool === undefined ? {} : { projectTool }), rows };
+function pageRows(
+  id: string,
+  pages: ReadonlyArray<McpAppPage>,
+  data: unknown,
+): ReadonlyArray<McpAppPageRow> {
+  const items = Option.getOrUndefined(decodeListItems(data))?.items ?? [];
+  const byName = new Map(pages.map((page) => [page.pageTool, page]));
+  return items.flatMap((item) => {
+    const decoded = Option.getOrUndefined(decodeListItem(item));
+    if (!decoded) return [];
+    const { tool, collection, ...row } = decoded;
+    // The app knows its own tool names, but not the slug assigned on install.
+    const pageTool = `${id}.${tool}`;
+    const page = byName.get(pageTool);
+    if (!page || (row.action === "create" && !page.readOnly)) return [];
+    const group = typeof collection === "string" ? collection.trim() : "";
+    return [{ ...row, pageTool, ...(group ? { collection: group } : {}) }];
   });
+}
+
+function pageCatalog(tools: ReadonlyArray<McpSchema.Tool>, hidden: ReadonlySet<string>) {
+  const byName = new Map(tools.map((tool) => [tool.name, tool]));
+  const pages = tools.flatMap((tool) => {
+    const resourceUri = pageUriOf(tool);
+    if (resourceUri === undefined) return [];
+    const page: McpAppPage = {
+      pageTool: tool.name,
+      title: tool.title ?? tool.annotations?.title ?? tool.name.slice(tool.name.indexOf(".") + 1),
+      resourceUri,
+      sidebar: !tool.inputSchema.required?.length,
+      ...(isAppRead(tool) ? { readOnly: true } : {}),
+    };
+    return [{ page, project: acceptsProject(tool.inputSchema) }];
+  });
+  return Array.from(
+    Map.groupBy(pages, ({ page }) => pageAppId(page.pageTool)),
+    ([id, entries]) => {
+      const visible = !hidden.has(id);
+      // Pick the same project tool regardless of discovery order.
+      const projectTool = visible
+        ? entries
+            .filter((entry) => entry.project)
+            .map(({ page }) => page.pageTool)
+            .sort()[0]
+        : undefined;
+      const candidate = visible ? byName.get(`${id}.list_items`) : undefined;
+      const rowTool = candidate && isAppRead(candidate) ? candidate : undefined;
+      return {
+        id,
+        pages: entries.map(({ page }) => page),
+        ...(projectTool === undefined ? {} : { projectTool }),
+        rowTool,
+        ...(rowTool?.inputSchema.required?.includes("rowId") ? { lookupOnly: true as const } : {}),
+      };
+    },
+  );
 }
 
 interface PagesServer {
   readonly name: string;
-  readonly config: McpServerConfig & { readonly transport: { readonly type: "http" } };
+  readonly url: string;
+  readonly ready: ResolvedMcpServer | undefined;
+  readonly missing: ReadonlyArray<string>;
   /** Changes with the saved config, so a changed server gets a new connection. */
   readonly fingerprint: string;
   /** Changes with the server's name and address, so its documents stop being served. */
   readonly key: string;
   readonly hidden: ReadonlySet<string>;
-  readonly ready: ResolvedMcpServer | undefined;
-  readonly missing: ReadonlyArray<string>;
 }
 
 interface LiveConnection {
@@ -309,34 +264,8 @@ interface LiveConnection {
   discovery: Effect.Success<ReturnType<typeof makeDiscovery>>;
 }
 
-function readTools(tools: ReadonlyArray<McpSchema.Tool>, server: string) {
-  const listed = new Map(tools.map((tool) => [tool.name, tool.annotations?.readOnlyHint === true]));
-  const reads = new Set(tools.filter((tool) => listed.get(tool.name)).map((tool) => tool.name));
-  // These are the property app contract's gateway reads, not a permission grant.
-  if (server === "executor") {
-    for (const name of listed.keys()) {
-      if (!name.endsWith(".show_case")) continue;
-      const app = appIdOf(name);
-      if (!reads.has(name) || !reads.has(`${app}.show_property`)) continue;
-      for (const read of [
-        "cases.get",
-        "cases.list",
-        "properties.get",
-        "properties.list",
-        "desks.list",
-        "files.list",
-      ]) {
-        const path = `${app}.${read}`;
-        if (!listed.has(path)) reads.add(path);
-      }
-    }
-  }
-  return reads;
-}
-
 const makeDiscovery = Effect.fn("McpAppPages.makeDiscovery")(function* (
   client: McpClient.McpClient,
-  serverName: string,
 ) {
   let snapshot:
     | { tools: ReadonlyArray<McpSchema.Tool>; reads: ReadonlySet<string>; listedAt: number }
@@ -352,7 +281,9 @@ const makeDiscovery = Effect.fn("McpAppPages.makeDiscovery")(function* (
       startedAt = begun;
       snapshot = {
         tools,
-        reads: readTools(tools, serverName),
+        reads: new Set(
+          tools.filter((tool) => tool.annotations?.readOnlyHint === true).map((tool) => tool.name),
+        ),
         listedAt: yield* Clock.currentTimeMillis,
       };
       return tools;
@@ -374,74 +305,18 @@ const makeDiscovery = Effect.fn("McpAppPages.makeDiscovery")(function* (
   };
 });
 
-const reasonOf = (cause: unknown) =>
-  McpClientError.isMcpClientError(cause) ? cause.reason : undefined;
-const isAuthDenial = (cause: unknown) => {
-  const reason = reasonOf(cause);
-  return reason?._tag === "HttpError" && (reason.status === 401 || reason.status === 403);
-};
-const isSessionEnd = (cause: unknown) => reasonOf(cause)?._tag === "ClosedError";
-const isSessionExpired = (cause: unknown) => {
-  const reason = reasonOf(cause);
-  return reason?._tag === "ClosedError" && reason.sessionExpired === true;
-};
+const isAuthDenial = ({ reason }: McpClientError.McpClientError) =>
+  reason._tag === "HttpError" && (reason.status === 401 || reason.status === 403);
 
 /** A connection's failure, with the OAuth token it carried, so a refusal can refresh it. */
 class ConnectionFailure extends Schema.TaggedError<ConnectionFailure>()(
   "McpAppPagesConnectionFailure",
-  { cause: Schema.Defect(), token: Schema.UndefinedOr(Schema.String) },
+  { cause: McpClientError.McpClientError, token: Schema.UndefinedOr(Schema.String) },
 ) {}
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-const toCallResult = (
-  result: McpSchema.CallToolResult,
-): ProviderAdapter.ProviderAdapterV2McpCallToolResult => ({
-  content: result.content,
-  ...(result.structuredContent === undefined
-    ? {}
-    : { structuredContent: result.structuredContent }),
-  ...(result.isError === undefined ? {} : { isError: result.isError }),
-  ...(result._meta === undefined ? {} : { _meta: result._meta }),
-});
-
-/** Executor's gateway tool: it reaches app tools that `tools/list` leaves out. */
-const GATEWAY_TOOL = "call";
-const APP_SLUG = /^[A-Za-z0-9][\w-]*$/u;
-const TOOL_PATH = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/u;
-
-/** The `call` path for `<appId>.<tool>`, or nothing when either part could escape the app. */
-const gatewayPathOf = (appId: string, name: string) => {
-  const rest = name.slice(appId.length + 1);
-  return APP_SLUG.test(appId) && TOOL_PATH.test(rest)
-    ? `tools[${JSON.stringify(appId)}].${rest}`
-    : undefined;
-};
-
-const fromGateway = (
-  name: string,
-  result: McpSchema.CallToolResult,
-  structuredOnly: boolean,
-): ProviderAdapter.ProviderAdapterV2McpCallToolResult | undefined => {
-  if (result.isError === true) return toCallResult(result);
-  const unwrapped = unwrapExecutorCall(name, result.structuredContent);
-  if (!unwrapped.ok) {
-    if (unwrapped.unknownTool) return undefined;
-    const rawMsg = Predicate.isObject(unwrapped.error) ? unwrapped.error["message"] : undefined;
-    const text =
-      unwrapped.message ??
-      (typeof rawMsg === "string" ? rawMsg : `Executor could not run ${name}.`);
-    return { content: [{ type: "text", text }], isError: true };
-  }
-  return {
-    content:
-      structuredOnly || unwrapped.value === undefined
-        ? []
-        : [{ type: "text", text: encodeJson(unwrapped.value) }],
-    ...(unwrapped.value !== undefined ? { structuredContent: unwrapped.value } : {}),
-    isError: false,
-  };
-};
+const toCallResult = Schema.encodeSync(McpSchema.CallToolResult);
 
 const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -451,15 +326,13 @@ const make = Effect.gen(function* () {
   const oauth = yield* Effect.serviceOption(McpClientOAuth.McpClientOAuth);
   const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
   const connecting = yield* Semaphore.make(1);
+  const snapshotLocks = yield* KeyedLock.make<string>();
   const changesPubSub = yield* PubSub.sliding<McpAppPagesChangedEvent>({ capacity: 64 });
   const activeSubscribers = yield* SubscriptionRef.make(0);
   let live: LiveConnection | undefined;
 
   const fail = (reason: McpAppRequestError["reason"], cause?: unknown) =>
     new McpAppRequestError({ reason, ...(cause === undefined ? {} : { cause }) });
-
-  const expandServerTransport = (name: string, transport: PagesServer["config"]["transport"]) =>
-    sharedExpandServerTransport(name, transport, spawner);
 
   let memoizedServer:
     | { readonly settings: object; readonly value: PagesServer | undefined }
@@ -476,29 +349,36 @@ const make = Effect.gen(function* () {
       if (current !== undefined) memoizedServer = { settings: current, value: undefined };
       return undefined;
     }
-    const httpEntry = entry as PagesServer["config"];
-    const hasEnvRefs =
-      environmentReferenceNames([{ name, transport: httpEntry.transport }]).length > 0;
-    const { ready, missing } = yield* expandServerTransport(name, httpEntry.transport);
-    const credentialKey =
-      ready !== undefined && ready.transport.type === "http"
-        ? encodeJson(
-            Object.entries(mcpServerVariableRecord(ready.transport.headers))
-              .map(([key, value]) => [key.toLowerCase(), value] as const)
-              .toSorted(([a], [b]) => a.localeCompare(b)),
-          )
-        : encodeJson(httpEntry.transport.headers);
-    const resolved: PagesServer = {
+    const { transport } = entry;
+    const { servers, missing, dynamic } = yield* expandServerTransports(
+      [{ name, transport }],
+      spawner,
+      "ui",
+    );
+    const ready = missing.length ? undefined : servers[0];
+    const resolved = ready?.transport.type === "http" ? ready.transport : undefined;
+    const url = resolved?.url ?? transport.url;
+    const credentialKey = resolved
+      ? encodeJson(
+          Object.entries(mcpServerVariableRecord(resolved.headers))
+            .map(([key, value]) => [key.toLowerCase(), value] as const)
+            .toSorted(([a], [b]) => a.localeCompare(b)),
+        )
+      : encodeJson(transport.headers);
+    const server: PagesServer = {
       name,
-      config: httpEntry,
-      fingerprint: encodeJson([name, httpEntry.transport, credentialKey]),
-      key: shortHash(`${name}\u0000${httpEntry.transport.url}\u0000${credentialKey}`),
-      hidden: new Set(current.mcpAppPages.hidden),
+      url,
       ready,
       missing,
+      fingerprint: hash(encodeJson([name, transport, resolved])),
+      key: shortHash(`${name}\u0000${url}\u0000${credentialKey}`),
+      hidden: new Set(current.mcpAppPages.hidden),
     };
-    if (!hasEnvRefs) memoizedServer = { settings: current, value: resolved };
-    return resolved;
+    // An environment variable can change while the settings stay the same.
+    if (!dynamic) {
+      memoizedServer = { settings: current, value: server };
+    }
+    return server;
   });
 
   /** T3's OAuth token for the server, if it holds a sign-in. */
@@ -537,16 +417,11 @@ const make = Effect.gen(function* () {
       );
     }
     const token = yield* tokenFor(ready, refusedToken);
-    const baseHeaders = mcpServerVariableRecord(ready.transport.headers);
+    const baseHeaders = Headers.fromInput(mcpServerVariableRecord(ready.transport.headers));
     const headers =
       token === undefined
         ? baseHeaders
-        : {
-            ...Object.fromEntries(
-              Object.entries(baseHeaders).filter(([key]) => key.toLowerCase() !== "authorization"),
-            ),
-            authorization: `Bearer ${token}`,
-          };
+        : Headers.set(baseHeaders, "authorization", `Bearer ${token}`);
     return {
       resolved: ready,
       url: ready.transport.url,
@@ -595,7 +470,7 @@ const make = Effect.gen(function* () {
         resolved: resolved.resolved,
         client,
         token: resolved.token,
-        discovery: yield* makeDiscovery(client, server.name),
+        discovery: yield* makeDiscovery(client),
       };
       live = connection;
       if (
@@ -608,13 +483,6 @@ const make = Effect.gen(function* () {
       return connection;
     }),
   });
-
-  yield* Effect.addFinalizer(() =>
-    Effect.suspend(() => {
-      live = undefined;
-      return RcRef.invalidate(connections);
-    }),
-  );
 
   const invalidate = (connection: LiveConnection) =>
     Effect.suspend(() => {
@@ -645,49 +513,39 @@ const make = Effect.gen(function* () {
    * Runs `use` on the server's connection. An expired session, or a refused OAuth token T3 can
    * refresh, rebuilds the connection once; neither ran the request. Any other refusal is final.
    */
-  const withConnection = <A>(
+  const withConnection = Effect.fn("McpAppPages.withConnection")(function* <A>(
     server: PagesServer,
     use: (connection: LiveConnection) => Effect.Effect<A, McpClientError.McpClientError>,
-  ): Effect.Effect<A, McpAppRequestError> => {
-    const attempt = (
-      retried: boolean,
-      refusedToken: string | undefined,
-    ): Effect.Effect<A, McpAppRequestError> =>
-      acquire(server, refusedToken).pipe(
-        Effect.flatMap((connection) =>
-          use(connection).pipe(
-            Effect.catch((cause) =>
-              (isSessionEnd(cause) || isAuthDenial(cause)
-                ? invalidate(connection).pipe(connecting.withPermits(1))
-                : Effect.void
-              ).pipe(
-                Effect.andThen(
-                  Effect.fail(new ConnectionFailure({ cause, token: connection.token })),
-                ),
-              ),
-            ),
+  ) {
+    let refusedToken: string | undefined;
+    for (let retried = false; ; retried = true) {
+      const result = yield* Effect.gen(function* () {
+        const connection = yield* acquire(server, refusedToken);
+        return yield* use(connection).pipe(
+          Effect.tapError((cause) =>
+            cause.reason._tag === "ClosedError" || isAuthDenial(cause)
+              ? invalidate(connection).pipe(connecting.withPermits(1))
+              : Effect.void,
           ),
-        ),
-        Effect.scoped,
-        Effect.catch((error) => {
-          if (error._tag === "McpAppRequestError") return Effect.fail(error);
-          const denied = isAuthDenial(error.cause);
-          if (
-            !retried &&
-            (isSessionExpired(error.cause) || (denied && error.token !== undefined))
-          ) {
-            return attempt(true, denied ? error.token : undefined);
-          }
-          return Effect.fail(fail(denied ? "unauthorized" : "request-failed", error.cause));
-        }),
-      );
-    return attempt(false, undefined);
-  };
+          Effect.mapError((cause) => new ConnectionFailure({ cause, token: connection.token })),
+        );
+      }).pipe(Effect.scoped, Effect.result);
+      if (Result.isSuccess(result)) return result.success;
+      const error = result.failure;
+      if (error._tag === "McpAppRequestError") return yield* error;
+      const denied = isAuthDenial(error.cause);
+      refusedToken = denied ? error.token : undefined;
+      const { reason } = error.cause;
+      const expired = reason._tag === "ClosedError" && reason.sessionExpired;
+      if (retried || (refusedToken === undefined && !expired)) {
+        return yield* fail(denied ? "unauthorized" : "request-failed", error.cause);
+      }
+    }
+  });
 
   const dropToolCache = Effect.gen(function* () {
     const connection = live;
-    if (connection)
-      connection.discovery = yield* makeDiscovery(connection.client, connection.resolved.name);
+    if (connection) connection.discovery = yield* makeDiscovery(connection.client);
   });
 
   const watchCatalog = (server: McpAppPagesResolvedServer, listenStartedAt?: number) =>
@@ -767,86 +625,71 @@ const make = Effect.gen(function* () {
       connection.client.callTool({ tool, arguments: args }, { timeout: REQUEST_TIMEOUT }),
     );
 
-  const rowsOf = Effect.fn("McpAppPages.rows")(function* (
-    server: PagesServer,
-    rowTools: ReadonlyArray<McpSchema.Tool>,
-  ) {
-    const entries = yield* Effect.forEach(
-      rowTools,
-      (tool): Effect.Effect<ReadonlyArray<readonly [string, unknown]>> => {
-        const appId = appIdOf(tool.name);
-        // One app that never answers must not hold up the whole list.
-        return withConnection(server, (connection) =>
-          connection.client.callTool({ tool, arguments: {} }, { timeout: REQUEST_TIMEOUT }),
-        ).pipe(
-          Effect.map((result) =>
-            result.isError === true ? [] : [[appId, result.structuredContent] as const],
-          ),
-          Effect.catch((cause) =>
-            Effect.logWarning("An app's rows could not be listed.", { appId, cause }).pipe(
-              Effect.as([]),
-            ),
-          ),
-        );
-      },
-      { concurrency: 4 },
-    );
-    return new Map<string, unknown>(entries.flat());
-  });
-
   const list: McpAppPages["Service"]["list"] = Effect.fn("McpAppPages.list")(function* (
     input: McpAppListPagesInput = {},
   ) {
     const server = yield* currentServer;
     if (server === undefined) return { _tag: "off" } as const;
     const requested = input.rowApps && new Set(input.rowApps);
-    return yield* withConnection(server, (connection) => {
-      const watched = isWatched(connection);
-      return requested && requested.size > 0
+    const discovery = yield* withConnection(server, (connection) =>
+      requested?.size
         ? connection.discovery
-            .cached(watched)
+            .cached(isWatched(connection))
             .pipe(Effect.filterOrElse(Predicate.isNotUndefined, () => connection.discovery.list))
-        : connection.discovery.list;
-    }).pipe(
-      Effect.flatMap((tools) => {
-        const pageApps = new Set(
-          tools.filter((tool) => pageUriOf(tool) !== undefined).map((tool) => appIdOf(tool.name)),
-        );
-        const rowTools = [...pageApps].flatMap((id) => {
-          if (server.hidden.has(id)) return [];
-          const tool = tools.find((candidate) => candidate.name === rowsToolOf(id));
-          return tool ? [tool] : [];
-        });
-        const selected = requested
-          ? rowTools.filter((tool) => requested.has(appIdOf(tool.name)))
-          : rowTools;
-        return rowsOf(server, selected).pipe(
-          Effect.map((rowsByApp): McpAppPagesState => ({
-            _tag: "ready",
-            server: server.name,
-            apps: pagesFromTools({ tools, rowsByApp, hidden: server.hidden }),
-            ...(requested
-              ? {
-                  rowApps: rowTools
-                    .map((tool) => appIdOf(tool.name))
-                    .filter((id) => !requested.has(id)),
-                }
-              : {}),
-          })),
-        );
+        : connection.discovery.list,
+    ).pipe(Effect.result);
+    if (Result.isFailure(discovery)) {
+      const { reason, cause, message } = discovery.failure;
+      return {
+        _tag: reason === "unauthorized" ? "denied" : "unreachable",
+        server: server.name,
+        // A client error can carry the server's own text. Send only T3's messages.
+        detail:
+          cause instanceof Error && !McpClientError.isMcpClientError(cause)
+            ? cause.message
+            : message,
+      } as const;
+    }
+    const catalog = pageCatalog(discovery.success, server.hidden);
+    const apps = yield* Effect.forEach(
+      catalog,
+      Effect.fnUntraced(function* ({ rowTool, ...app }) {
+        if (
+          !rowTool ||
+          (requested && !requested.has(app.id)) ||
+          (app.lookupOnly && (!requested || !input.rowId))
+        )
+          return { ...app, rows: [] };
+        const args = app.lookupOnly ? { rowId: input.rowId } : {};
+        const result = yield* callTool(server, rowTool, args).pipe(Effect.result);
+        if (Result.isFailure(result)) {
+          yield* Effect.logWarning("An app's rows could not be listed.", {
+            appId: app.id,
+            cause: result.failure,
+          });
+          return { ...app, rows: [] };
+        }
+        return {
+          ...app,
+          rows: result.success.isError
+            ? []
+            : pageRows(app.id, app.pages, result.success.structuredContent),
+        };
       }),
-      Effect.catch((error): Effect.Effect<McpAppPagesState> =>
-        Effect.succeed({
-          _tag: error.reason === "unauthorized" ? "denied" : "unreachable",
-          server: server.name,
-          // A client error can carry the server's own text; only T3's messages go on the wire.
-          detail:
-            error.cause instanceof Error && !McpClientError.isMcpClientError(error.cause)
-              ? error.cause.message
-              : error.message,
-        }),
-      ),
+      { concurrency: 4 },
     );
+    return {
+      _tag: "ready",
+      server: server.name,
+      apps,
+      ...(requested
+        ? {
+            rowApps: catalog
+              .filter(({ id, rowTool, lookupOnly }) => rowTool && !lookupOnly && !requested.has(id))
+              .map(({ id }) => id),
+          }
+        : {}),
+    } as const;
   });
 
   /** The page's server and tool, refusing what pages may not open. */
@@ -856,7 +699,7 @@ const make = Effect.gen(function* () {
   ) {
     const server = yield* currentServer;
     if (server === undefined) return yield* fail("pages-off");
-    const appId = appIdOf(pageTool);
+    const appId = pageAppId(pageTool);
     if (server.hidden.has(appId)) return yield* fail("app-hidden");
     const { tool, tools, warm, discovery } = yield* findTool(server, pageTool, open);
     const resourceUri = tool === undefined ? undefined : pageUriOf(tool);
@@ -880,6 +723,7 @@ const make = Effect.gen(function* () {
     );
     const document = yield* snapshotMcpApp({
       attachmentsDir: config.attachmentsDir,
+      locks: snapshotLocks,
       pageSegment: pageSegment(page.server, page.appId),
       server: page.server.name,
       tool: page.tool.name,
@@ -890,7 +734,12 @@ const make = Effect.gen(function* () {
       Effect.mapError((cause) => fail("request-failed", cause)),
     );
     if (document === undefined) return yield* fail("unsupported-content");
-    page.discovery.documents.set(page.tool, document);
+    // A single app resource can render several page tools. Keep their calls and permissions separate.
+    for (const tool of page.tools) {
+      if (pageAppId(tool.name) === page.appId && pageUriOf(tool) === page.resourceUri) {
+        page.discovery.documents.set(tool, { ...document, tool: tool.name });
+      }
+    }
     return { document, result };
   });
 
@@ -898,7 +747,7 @@ const make = Effect.gen(function* () {
     const page = yield* resolvePage(input.pageTool, input);
     const { document, result } = page.warm ?? (yield* loadPage(page, input));
     const readOnlyTools = page.tools
-      .filter((tool) => appIdOf(tool.name) === page.appId && isAppRead(tool))
+      .filter((tool) => pageAppId(tool.name) === page.appId && isAppRead(tool))
       .map((tool) => tool.name);
     return {
       document,
@@ -913,48 +762,24 @@ const make = Effect.gen(function* () {
 
   const source: McpAppPages["Service"]["source"] = Effect.fn("McpAppPages.source")(
     function* (pageTool) {
-      const { server, appId, tools, resourceUri } = yield* resolvePage(pageTool);
+      const { server, appId, tools } = yield* resolvePage(pageTool);
       const namespaced = pageTool.indexOf(".") > 0;
-      const inApp = (name: string) => !namespaced || appIdOf(name) === appId;
-      const appPageUris = new Set(
-        tools.flatMap((tool) => {
-          const uri = inApp(tool.name) ? mcpAppToolResourceUri(tool._meta) : undefined;
-          return uri === undefined ? [] : [uri];
-        }),
-      );
-      appPageUris.add(resourceUri);
-      const gateway = namespaced
-        ? tools.find((candidate) => candidate.name === GATEWAY_TOOL)
-        : undefined;
-      const gatewayCallable = (name: string) =>
-        gateway !== undefined && inApp(name) && gatewayPathOf(appId, name) !== undefined;
+      const inApp = (name: string) => !namespaced || name.startsWith(`${appId}.`);
+      const lookup = (name: string) =>
+        inApp(name) ? tools.find((tool) => tool.name === name) : undefined;
       return {
-        // RPCs carry the tool as JSON, and McpClient's tools are class instances.
-        listTools: Effect.succeed(
-          tools.filter((tool) => inApp(tool.name)).map((tool) => encodeTool(tool)),
-        ),
-        gatewayCallable,
-        callTool: Effect.fn("McpAppPages.source.callTool")(function* (
-          name,
-          args,
-          structuredOnly = false,
-        ) {
-          if (!inApp(name)) return yield* fail("tool-not-callable");
-          const tool = tools.find((candidate) => candidate.name === name);
-          if (tool !== undefined) return toCallResult(yield* callTool(server, tool, args));
-          // Executor lists only page tools; an app's data tools run through its gateway.
-          const path = gatewayPathOf(appId, name);
-          if (gateway === undefined || path === undefined) return yield* fail("tool-not-callable");
-          const result = fromGateway(
-            name,
-            yield* callTool(server, gateway, { calls: { path, input: args } }),
-            structuredOnly,
-          );
-          if (!result) return yield* fail("tool-not-callable");
-          return result;
+        findTool: (name) => {
+          const tool = lookup(name);
+          return Effect.succeed(tool && encodeTool(tool));
+        },
+        callTool: Effect.fn("McpAppPages.source.callTool")(function* (name, args) {
+          const tool = lookup(name);
+          if (!tool || !mcpAppToolCallableByApp(tool._meta))
+            return yield* fail("tool-not-callable");
+          return toCallResult(yield* callTool(server, tool, args));
         }),
         readResource: (uri) =>
-          appPageUris.has(uri) ||
+          tools.some((tool) => inApp(tool.name) && mcpAppToolResourceUri(tool._meta) === uri) ||
           (namespaced ? uri.startsWith(`ui://${appId}/`) : uri.startsWith("ui://"))
             ? withConnection(server, (connection) =>
                 connection.client.readResource({ uri }, { timeout: REQUEST_TIMEOUT }),
@@ -986,8 +811,7 @@ const make = Effect.gen(function* () {
 
   const notifyChanged: McpAppPages["Service"]["notifyChanged"] = (app) => {
     const trimmed = app?.trim();
-    const event: McpAppPagesChangedEvent =
-      trimmed !== undefined && trimmed.length > 0 ? { app: trimmed } : {};
+    const event: McpAppPagesChangedEvent = trimmed ? { app: trimmed } : {};
     return (event.app === undefined ? dropToolCache : Effect.void).pipe(
       Effect.andThen(PubSub.publish(changesPubSub, event)),
       Effect.asVoid,
@@ -1023,29 +847,6 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const activeServer: McpAppPages["Service"]["activeServer"] = Effect.gen(function* () {
-    const server = yield* currentServer;
-    if (server === undefined) return undefined;
-    return {
-      url:
-        server.ready?.transport.type === "http"
-          ? server.ready.transport.url
-          : server.config.transport.url,
-      fingerprint: server.fingerprint,
-      hidden: server.hidden,
-    };
-  });
-
-  const callServerTool: McpAppPages["Service"]["callServerTool"] = Effect.fn(
-    "McpAppPages.callServerTool",
-  )(function* (name, args) {
-    const server = yield* currentServer;
-    if (server === undefined) return yield* fail("pages-off");
-    const { tool } = yield* findTool(server, name);
-    if (tool === undefined) return yield* fail("tool-not-callable");
-    return toCallResult(yield* callTool(server, tool, args));
-  });
-
   return McpAppPages.of({
     list,
     open,
@@ -1060,8 +861,6 @@ const make = Effect.gen(function* () {
     activeSubscriberCount: SubscriptionRef.get(activeSubscribers),
     activeSubscriberChanges: SubscriptionRef.changes(activeSubscribers),
     resolveActiveServer,
-    activeServer,
-    callServerTool,
   });
 });
 
